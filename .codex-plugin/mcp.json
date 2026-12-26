@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "open-genealogy-mcp": {
+      "command": "uvx",
+      "args": [
+        "open-genealogy-mcp"
+      ]
+    }
+  }
+}

@@ -1,0 +1,120 @@
+name: Publish PyPI, GitHub Release (.mcpb) & Official MCP Registry
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: # builds and checks only; the other jobs need a release
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build & test tools
+        run: |
+          python -m pip install build==1.6.1 pytest==9.2.0 ruff==0.17.8 twine==7.0.0
+          python -m pip install -e packages/open-genealogy-kit
+          python -m pip install --no-deps -e packages/open-genealogy-mcp
+      - name: Validate manifests, lint, and tests
+        run: |
+          python scripts/validate_plugin.py
+          ruff check packages/ scripts/
+          pytest packages/open-genealogy-kit/tests -v
+          pytest packages/open-genealogy-mcp/tests -v
+      - name: Verify release tag matches package version
+        if: github.event_name == 'release'
+        run: |
+          python -c '
+          import os, re
+          from pathlib import Path
+          tag = os.environ["TAG_NAME"]
+          ver = re.search(r"^version\s*=\s*\"([^\"]+)\"", Path("packages/open-genealogy-mcp/pyproject.toml").read_text(), re.M).group(1)
+          assert tag == f"v{ver}", f"Tag {tag} != v{ver}"
+          print(f"Verified tag {tag} matches version {ver}")
+          '
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+      - name: Build distributions and .mcpb bundle
+        run: |
+          python -m build packages/open-genealogy-kit --outdir dist/kit
+          python -m build packages/open-genealogy-mcp --outdir dist/mcp
+          python scripts/build_mcpb.py
+          twine check --strict dist/kit/* dist/mcp/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-distributions
+          path: dist/
+          if-no-files-found: error
+
+  # A job that publishes does nothing else, so it can be run again on its own.
+  publish-kit:
+    needs: build-and-verify
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment: pypi-kit
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-distributions
+          path: dist/
+      - name: Publish open-genealogy-kit to PyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/kit
+
+  publish-mcp:
+    needs: publish-kit
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment: pypi-mcp
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-distributions
+          path: dist/
+      - name: Publish open-genealogy-mcp to PyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/mcp
+
+  attach-bundle:
+    needs: build-and-verify
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-distributions
+          path: dist/
+      # Two files on purpose: Gemini CLI tries to unpack a release asset that is alone.
+      - name: Attach the .mcpb bundle and its checksum to the GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum open-genealogy-mcp-*.mcpb > SHA256SUMS
+          gh release upload "$TAG_NAME" open-genealogy-mcp-*.mcpb SHA256SUMS --clobber
+
+  publish-mcp-registry:
+    needs: publish-mcp
+    if: github.event_name == 'release'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-mcp-registry.yml

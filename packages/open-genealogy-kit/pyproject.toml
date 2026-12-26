@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-genealogy-kit"
+version = "0.1.0"
+description = "Pure-Python genealogy toolkit: GEDCOM 5.5.1/7.0, GPS proof standard, Shared cM v4 DNA, X-DNA, Evidence Explained citations, and open archive search."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
+authors = [
+  { name = "ParaProServices, LLC" }
+]
+keywords = [
+  "genealogy",
+  "gedcom",
+  "dna",
+  "centimorgan",
+  "family-history",
+  "genealogical-proof-standard",
+  "citations",
+  "mcp",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Sociology :: Genealogy",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ParaProServices/open-genealogy-kit"
+Repository = "https://github.com/ParaProServices/open-genealogy-kit"
+Issues = "https://github.com/ParaProServices/open-genealogy-kit/issues"
+
+[project.scripts]
+open-genealogy = "open_genealogy.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+open_genealogy = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

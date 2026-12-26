@@ -1,0 +1,19 @@
+{
+  "name": "open-genealogy-kit",
+  "displayName": "Open Genealogy Kit",
+  "version": "0.1.0",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills for GEDCOM validation, GPS proof arguments, Shared cM v4 DNA analysis, and free public archives.",
+  "author": {
+    "name": "ParaProServices"
+  },
+  "license": "MIT",
+  "logo": "assets/icon-512.svg",
+  "keywords": [
+    "open-genealogy-kit",
+    "genealogy",
+    "gedcom",
+    "family-history"
+  ],
+  "skills": "skills",
+  "mcpServers": "mcp.json"
+}

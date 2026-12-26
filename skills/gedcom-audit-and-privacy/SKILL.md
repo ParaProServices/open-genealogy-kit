@@ -1,0 +1,19 @@
+---
+name: gedcom-audit-and-privacy
+description: "Audit GEDCOM 5.5.1/7.0 trees for broken XREFs, impossible ages, cycles, duplicate profiles, people without sources, brick walls, and safe living-person redaction."
+license: MIT
+metadata:
+  author: "ParaProServices"
+  version: "0.1.0"
+---
+
+# GEDCOM Audit & Privacy Redaction
+
+Use `gedcom_parse_summary`, `gedcom_validate`, `gedcom_trace_lineage`, `gedcom_ahnentafel`, `gedcom_export_atlas`, `gedcom_search_people`, `gedcom_diff_trees`, and `genealogy_parse_date` to systematically audit any `.ged` export:
+
+1. Treat user GEDCOM files as strictly read-only until each proposed edit, merge, or relationship link is explicitly approved by the user.
+2. Run `gedcom_validate` first to identify structural errors (broken `@I...@` / `@F...@` pointers, ancestor cycles, birth-after-death, implausible parent ages, duplicate candidates).
+3. Run `gedcom_search_people` (with Soundex/diacritic folding and living-person protection) to locate target individuals or surname clusters, and `genealogy_parse_date` to normalize historical/dual-calendar date strings.
+4. Run `gedcom_trace_lineage` (`direction="ancestors"`) and `gedcom_ahnentafel` with `redact_living=True` to map Ahnentafel slots (`proposed` vs `source_backed`), detect pedigree collapse, and enumerate exact brick-wall leaves.
+5. When reconciling two relatives' exports, run `gedcom_diff_trees` to isolate conflicting dates/places before proposing any edit, and render a living-redacted offline summary via `gedcom_export_atlas`.
+6. Never disable `redact_living` when producing shareable output or public reports.

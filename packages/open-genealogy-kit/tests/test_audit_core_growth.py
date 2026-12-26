@@ -1,0 +1,258 @@
+"""Audit of the core library: the work grows with the input, not with its square.
+
+All people are invented. A limit in seconds fails on a busy machine and passes on a fast one. So these tests compare
+an input with four times as much of the same kind: sound code needs about four times as much time or memory, and code
+that looks at every pair needs sixteen times as much. Every case failed before its fix, with the published code or
+with a first version of the fix.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+import tracemalloc
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from open_genealogy.atlas import build_atlas_payload
+from open_genealogy.epistemic import apply_atomic_delta
+from open_genealogy.gedcom import GedcomTree, diff_trees, parse_gedcom, validate_gedcom
+from open_genealogy.pii_guard import check_zero_name_outbound, scan_text_for_pii
+from open_genealogy.privacy import redact_tree
+from open_genealogy.vault_validator import validate_markdown_vault
+
+Work = Callable[[], Any]
+
+
+def seconds(work: Work) -> float:
+    """The fastest of five runs, or of fewer when they take long: other programs can only slow a run down."""
+    runs: list[float] = []
+    while len(runs) < 5 and sum(runs) < 1:
+        start = time.perf_counter()
+        work()
+        runs.append(time.perf_counter() - start)
+    return min(runs)
+
+
+def memory(work: Work) -> int:
+    """The most memory that ``work`` held at one time, in bytes."""
+    tracemalloc.start()
+    try:
+        work()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def answer(work: Work) -> int:
+    """The length of the answer."""
+    return len(json.dumps(work()))
+
+
+NOISE = {seconds: 0.05, memory: 100_000, answer: 0}  # what a busy machine or a cache may add
+
+
+def word(i: int) -> str:
+    return "".join(chr(97 + i // 26**k % 26) for k in range(3)).capitalize()
+
+
+def person(i: int, name: str, *lines: str, born: int | None = 1850, died: int | None = 1910) -> list[str]:
+    birth = ["1 BIRT", f"2 DATE {born}"] if born else []
+    return [f"0 @I{i}@ INDI", f"1 NAME {name}", *birth, *(["1 DEAT", f"2 DATE {died}"] if died else []), *lines]
+
+
+def tree(records: list[list[str]]) -> GedcomTree:
+    return parse_gedcom("\n".join(["0 HEAD", "1 GEDC", "2 VERS 5.5.1", *(line for record in records for line in record), "0 TRLR"]))
+
+
+def redaction(records: list[list[str]]) -> Work:
+    people = tree(records)
+    return lambda: redact_tree(people, reference_year=2026)
+
+
+def validation(records: list[list[str]]) -> Work:
+    people = tree(records)
+    return lambda: validate_gedcom(people, reference_year=2026)
+
+
+def comparison(records: list[list[str]], other_records: list[list[str]]) -> Work:
+    people, others = tree(records), tree(other_records)
+    return lambda: diff_trees(people, others, reference_year=2026)
+
+
+class GrowthTests(unittest.TestCase):
+    def assert_linear(self, measure: Callable[[Work], float], work_for: Callable[[int], Work], size: int) -> None:
+        small, large = measure(work_for(size)), measure(work_for(4 * size))
+        limit = 8 * small + NOISE[measure]
+        self.assertLess(large, limit, f"{measure.__name__}: {small} for {size}, {large} for {4 * size}")
+
+    def test_validation_of_namesakes(self) -> None:
+        """1,000 people called John Smith made 499,500 issues."""
+
+        def namesakes(n: int) -> Work:
+            return validation([person(i, "John /Smith/") for i in range(n)])
+
+        self.assert_linear(answer, namesakes, 100)
+        self.assert_linear(memory, namesakes, 100)
+
+    def test_validation_of_many_circles_in_one_line(self) -> None:
+        """Every circle was written out with all its people."""
+
+        def circles(n: int) -> Work:
+            line = [person(i, f"{word(i)} /Quill/", f"1 FAMC @F{i}@", born=None) for i in range(n)]
+            families = [[f"0 @F{i}@ FAM", f"1 HUSB @I{(i + 1) % n}@", f"1 CHIL @I{i}@"] for i in range(n)]
+            shortcuts = [[f"0 @S{i}@ FAM", f"1 HUSB @I{i}@", f"1 CHIL @I{n - 1}@"] for i in range(1, n // 2)]
+            return validation(line + families + shortcuts)
+
+        self.assert_linear(answer, circles, 100)
+
+    def test_redaction_of_unusual_families_and_names(self) -> None:
+        def living_spouses(n: int) -> Work:
+            return redaction([person(i, f"{word(i)} /{word(7 * i)}zz/", "1 FAMS @F1@", born=1990, died=None) for i in range(n)])
+
+        def long_name(n: int) -> Work:
+            name = " ".join(map(word, range(n))) + " /" + " ".join(word(9999 - i) for i in range(n)) + "/"
+            return redaction([person(1, name, born=1990, died=None), person(2, "Edgar /Quill/", "1 NOTE A smith.")])
+
+        def half_living_children(n: int) -> Work:
+            return redaction([person(i, f"{word(i)} /Quill/", "1 FAMC @F1@", "1 NOTE A smith.", **({"born": 1990, "died": None} if i % 2 else {})) for i in range(n)])
+
+        def one_man_in_many_families(n: int) -> Work:
+            families = [[f"0 @F{i}@ FAM", "1 HUSB @I0@"] for i in range(n)]
+            words = " farm ".join(map(word, range(n)))
+            return redaction([person(0, "Edgar /Quill/", f"1 NOTE {words}"), person(1, "Tamsin /Quill/", born=1990, died=None), *families])
+
+        def many_partners_with_survivors(n: int) -> Work:
+            family = ["0 @F1@ FAM", *["1 NOTE He was survived by three sons."] * n]
+            return redaction([person(i, f"{word(i)} /Quill/", "1 FAMS @F1@", born=1800, died=1860) for i in range(n)] + [family])
+
+        def names_without_spaces(n: int) -> Work:
+            living = [person(i, f"\u5c0f{chr(0x4E00 + i)} /\u738b/", born=1990, died=None) for i in range(1, n)]
+            return redaction([*living, person(0, "Edgar /Quill/", "1 NOTE " + "\u738b\u5c0f, " * 40 * n)])
+
+        for work_for, measure, size in (
+            (living_spouses, memory, 50),
+            (long_name, memory, 50),
+            (half_living_children, seconds, 300),
+            (one_man_in_many_families, memory, 100),
+            (many_partners_with_survivors, seconds, 40),
+            (names_without_spaces, seconds, 150),
+        ):
+            with self.subTest(work_for.__name__):
+                self.assert_linear(measure, work_for, size)
+
+    def test_redaction_of_many_living_people_and_notes(self) -> None:
+        """Each living name was looked for in each note: 10 seconds for 2,000 people and 100 notes."""
+
+        def notes_beside_living(n: int) -> Work:
+            note = "1 NOTE " + "the farm in the valley was sold to a neighbour " * 40
+            living = [person(i, f"{word(i)} /{word(i)}quill/", born=1990, died=None) for i in range(n)]
+            return redaction([*living, person(n, "Edgar /Quill/", *[note] * (n // 20))])
+
+        self.assert_linear(seconds, notes_beside_living, 250)
+
+    def test_long_runs_of_accents(self) -> None:
+        """Python sorts the accents on one letter, and needs quadratic time for a long run."""
+
+        def accents(n: int) -> Work:
+            note = "1 NOTE Ze" + "\u0301\u0323" * n
+            return redaction([person(0, "Edgar /Quill/", note), person(1, "Tamsin /Quill/", born=1990, died=None)])
+
+        self.assert_linear(seconds, accents, 8000)
+
+    def test_one_person_with_very_many_lines(self) -> None:
+        def names_and_notes(n: int) -> Work:
+            lines = [line for i in range(n) for line in (f"1 NAME {word(i)} /{word(7 * i)}/", f"1 NOTE Note {i}", f"2 SOUR @S{i}@")]
+            text = "\n".join(["0 HEAD", *person(0, "Edgar /Quill/", *lines), "0 TRLR"])
+            return lambda: parse_gedcom(text)
+
+        def families_of_one_man(n: int) -> Work:
+            families = [[f"0 @F{i}@ FAM", "1 HUSB @I0@"] for i in range(n)]
+            return redaction([person(0, "Edgar /Quill/"), *families])
+
+        for work_for, size in ((names_and_notes, 2000), (families_of_one_man, 3000)):
+            with self.subTest(work_for.__name__):
+                self.assert_linear(seconds, work_for, size)
+
+    def test_comparison_of_many_namesakes(self) -> None:
+        def nameless(n: int) -> Work:
+            records = [person(i, "//", "1 DEAT Y", born=None, died=None) for i in range(n)]
+            return comparison(records, records)
+
+        def without_dates(n: int) -> Work:
+            records = [person(i, "Unknown //", "1 DEAT Y", born=None, died=None) for i in range(n)]
+            return comparison(records, records)
+
+        def with_other_dates(n: int) -> Work:
+            ours, theirs = (
+                [person(i, "John /Smith/", born=1000 + years + i % 800, died=1060 + 3 * years + i % 700) for i in range(n)] for years in (0, 3)
+            )
+            return comparison(ours, theirs)
+
+        for work_for in (nameless, without_dates, with_other_dates):
+            with self.subTest(work_for.__name__):
+                self.assert_linear(seconds, work_for, 400)
+
+    def test_atlas_of_people_from_one_place(self) -> None:
+        """Each person was looked for among all the others who were born at the same place."""
+
+        class Xref(str):
+            compared = 0
+            __hash__ = str.__hash__
+
+            def __eq__(self, other: object) -> bool:
+                Xref.compared += 1
+                return str.__eq__(self, other)
+
+        def comparisons(n: int) -> int:
+            people = tree([person(i, f"{word(i)} /Quill/", "1 BIRT", "2 PLAC Tulsa", born=None) for i in range(n)])
+            people.individuals = {Xref(xref): record for xref, record in people.individuals.items()}
+            Xref.compared = 0
+            build_atlas_payload(people, redact_living=False, reference_year=2026)
+            return Xref.compared
+
+        self.assertLess(comparisons(400), 8 * comparisons(100))
+
+    def test_new_people_without_ids(self) -> None:
+        """All ids were read again for each new one."""
+
+        def additions(n: int) -> Work:
+            operations = [{"op": "add_person", "name": "Casey"}] * n
+            return lambda: apply_atomic_delta({"people": {}}, {"operations": operations})
+
+        self.assert_linear(seconds, additions, 500)
+
+    def test_outbound_check_with_a_long_name(self) -> None:
+        def long_name(n: int) -> Work:
+            name = " ".join(map(word, range(n)))
+            return lambda: check_zero_name_outbound("https://example.org/", {"place": "Tulsa"}, [name])
+
+        self.assert_linear(memory, long_name, 100)
+
+    def test_scan_of_long_runs(self) -> None:
+        for unit in ("a.", "\n", "a@"):
+
+            def runs(n: int, unit: str = unit) -> Work:
+                return lambda: scan_text_for_pii(unit * n, denylist=["Casey Rivera"])
+
+            with self.subTest(unit):
+                self.assert_linear(seconds, runs, 2500)
+
+    def test_links_that_are_never_closed(self) -> None:
+        """8,000 characters of "[[" kept the validator busy for 0.7 seconds, 60,000 for more than 20."""
+        for before, unit, size in (("", "[[", 1000), ("", "[[a|", 1000), ("", "[[a\n", 1000), ("aliases: [", "[[,", 5000)):
+            with self.subTest(before + unit), tempfile.TemporaryDirectory() as folder:
+
+                def note(n: int, before: str = before, unit: str = unit, folder: str = folder) -> Work:
+                    text = f"---\ntype: context\n{before}{unit * n}]\n---\n" if before else f"---\ntype: context\n---\n{unit * n}"
+                    Path(folder, "note.md").write_text(text, encoding="utf-8")
+                    return lambda: validate_markdown_vault(folder)
+
+                self.assert_linear(seconds, note, size)
+
+
+if __name__ == "__main__":
+    unittest.main()

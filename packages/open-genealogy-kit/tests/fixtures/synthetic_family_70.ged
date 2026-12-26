@@ -1,0 +1,39 @@
+0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @S1@ SOUR
+1 TITL Synthetic Parish Register
+0 @I10@ INDI
+1 NAME Thomas /Alder/
+2 GIVN Thomas
+2 SURN Alder
+1 NAME Tom /Alder/
+1 SEX M
+1 EXID https://example.org/person/alder-thomas
+1 BIRT
+2 DATE 1911
+2 PLAC Willow Creek, Example County, Example State
+1 DEAT
+2 DATE 1988
+1 SOUR @S1@
+1 NOTE @@escaped leading at-sign note
+0 @I11@ INDI
+1 NAME Martha /Byrch/
+1 SEX F
+1 BIRT
+2 DATE 1913
+1 DEAT
+2 DATE 1992
+1 SOUR @S1@
+0 @I12@ INDI
+1 NAME Henry /Cedar/
+1 SEX M
+1 BIRT
+2 DATE 1860
+1 DEAT
+2 DATE 1930
+1 SOUR @S1@
+0 @F10@ FAM
+1 HUSB @I10@
+1 WIFE @I11@
+0 TRLR

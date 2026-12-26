@@ -1,0 +1,27 @@
+{
+  "id": "open-genealogy-kit",
+  "version": "0.1.0",
+  "name": "Open Genealogy Kit",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "mcpServers": {
+    "open-genealogy-mcp": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": [
+        "open-genealogy-mcp"
+      ]
+    }
+  },
+  "skills": [
+    "./skills/genealogy-research-suite",
+    "./skills/gedcom-audit-and-privacy",
+    "./skills/gps-proof-argument",
+    "./skills/dna-cm-analysis",
+    "./skills/evidence-citations"
+  ]
+}

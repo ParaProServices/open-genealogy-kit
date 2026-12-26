@@ -1,0 +1,11 @@
+{
+  "name": "open-genealogy-kit",
+  "version": "0.1.0",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
+  "author": {
+    "name": "ParaProServices"
+  },
+  "license": "MIT",
+  "skills": "./skills",
+  "mcpServers": "./.codex-plugin/mcp.json"
+}

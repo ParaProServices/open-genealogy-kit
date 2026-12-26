@@ -1,0 +1,16 @@
+{
+  "name": "paraproservices-open-genealogy",
+  "description": "Privacy-first open-source genealogy tools.",
+  "owner": {
+    "name": "ParaProServices"
+  },
+  "plugins": [
+    {
+      "name": "open-genealogy-kit",
+      "source": "./",
+      "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
+      "version": "0.1.0",
+      "license": "MIT"
+    }
+  ]
+}

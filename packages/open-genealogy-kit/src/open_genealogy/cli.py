@@ -1,0 +1,421 @@
+"""Command-line interface for open-genealogy-kit (``open-genealogy``).
+
+All commands default to offline execution and living-person privacy redaction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tarfile
+import zipfile
+import zlib
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
+from .archives import build_archive_search_urls, list_open_archives, query_open_archive
+from .atlas import export_atlas_html
+from .citations import SUPPORTED_SOURCE_TYPES, format_citation
+from .dna import analyze_shared_cm, check_xdna_inheritance
+from .epistemic import (
+    _refuse_unknown_fields,
+    apply_atomic_delta,
+    apply_delta_file,
+    evaluate_blind_verification,
+    evaluate_disambiguation,
+    grade_epistemic_claim,
+    summarize_negative_coverage,
+)
+from .gedcom import (
+    MAX_GEDCOM_BYTES,
+    GedcomTree,
+    decode_gedcom,
+    diff_trees,
+    parse_gedcom,
+    parse_genealogy_date,
+    search_people,
+    trace_lineage,
+    validate_gedcom,
+)
+from .gps import evaluate_gps
+from .pii_guard import scan_path_for_pii
+from .privacy import redact_tree
+from .vault_validator import validate_markdown_vault
+
+EXIT_PROBLEM_FOUND = 3  # with --strict; 1 is a command that failed, 2 a wrong option
+
+
+def _read_text(path_str: str) -> str:
+    return Path(path_str).read_text(encoding="utf-8-sig")
+
+
+def _load_tree(path_str: str) -> GedcomTree:
+    with open(path_str, "rb") as fh:
+        data = fh.read(MAX_GEDCOM_BYTES + 1)
+    if len(data) > MAX_GEDCOM_BYTES:
+        raise ValueError(f"{path_str} exceeds the maximum size of {MAX_GEDCOM_BYTES} bytes")
+    return parse_gedcom(decode_gedcom(data))
+
+
+def _load_people(path_str: str) -> GedcomTree:
+    """Like :func:`_load_tree`, but an HTML page or an empty file is an error, not a tree without people."""
+    tree = _load_tree(path_str)
+    if not tree.individuals:
+        raise ValueError(f"No individual record found in {path_str}; this may not be a GEDCOM file")
+    return tree
+
+
+def _living_cutoff(raw: str) -> int:
+    years = int(raw)
+    if years < 110:
+        raise argparse.ArgumentTypeError("must be at least 110; use --no-redact to show living people on purpose")
+    return years
+
+
+def _found_a_problem(command: str, result: dict[str, Any]) -> bool:
+    """What ``--strict`` turns into exit code 3."""
+    if command == "pii-scan":
+        return not (result["clean"] and result["complete"])  # a file that was not read may hold anything
+    return not next(result[key] for key in ("accepted", "valid", "ok") if key in result)
+
+
+def _print_output(data: Any) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="open-genealogy",
+        description="Zero-dependency genealogy toolkit: GEDCOM, GPS evidence, DNA cM, citations, and open archives.",
+    )
+    parser.add_argument("--version", action="version", version=f"open-genealogy {__version__}")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON output")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # parse
+    p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file")
+    p_parse.add_argument("file", help="Path to .ged file")
+    p_parse.add_argument("--no-redact", action="store_true", help="Disable living-person redaction (unsafe for sharing)")
+    p_parse.add_argument("--reference-year", type=int, default=None, help="Reference year for 110-year living heuristic")
+
+    # validate
+    p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts")
+    p_val.add_argument("file", help="Path to .ged file")
+    p_val.add_argument("--no-redact", action="store_true", help="Include living-person dates in validation messages")
+    p_val.add_argument("--reference-year", type=int, default=None)
+
+    # trace
+    p_trace = sub.add_parser("trace", help="Trace ancestors, descendants, or both from an individual XREF")
+    p_trace.add_argument("file", help="Path to .ged file")
+    p_trace.add_argument("xref", help="Individual XREF, e.g. @I1@")
+    p_trace.add_argument("--direction", choices=("ancestors", "descendants", "both"), default="ancestors")
+    p_trace.add_argument("--max-generations", type=int, default=8)
+    p_trace.add_argument("--no-redact", action="store_true")
+    p_trace.add_argument("--reference-year", type=int, default=None)
+
+    # search
+    p_search = sub.add_parser("search", help="Search individuals in a GEDCOM file")
+    p_search.add_argument("file", help="Path to .ged file")
+    p_search.add_argument("query", help="Name, Soundex token, place, or year/range")
+    p_search.add_argument("--limit", type=int, default=25)
+    p_search.add_argument("--no-redact", action="store_true")
+    p_search.add_argument("--reference-year", type=int, default=None)
+
+    # diff
+    p_diff = sub.add_parser("diff", help="Compare two GEDCOM files")
+    p_diff.add_argument("file_a", help="First .ged file")
+    p_diff.add_argument("file_b", help="Second .ged file")
+    p_diff.add_argument("--no-redact", action="store_true")
+    p_diff.add_argument("--reference-year", type=int, default=None)
+
+    # date
+    p_date = sub.add_parser("date", help="Parse and normalize a genealogy date string")
+    p_date.add_argument("raw_date", help="GEDCOM date string, e.g. 'BET 1870 AND 1875'")
+
+    # gps
+    p_gps = sub.add_parser("gps", help="Evaluate a JSON GPS evidence ledger file")
+    p_gps.add_argument("ledger_json", help="Path to JSON file with subject, assertions, and searches")
+
+    # dna
+    p_dna = sub.add_parser("dna", help="Analyze shared autosomal centiMorgans (Shared cM v4)")
+    p_dna.add_argument("shared_cm", type=float, help="Shared cM value (>0 to 3750)")
+    p_dna.add_argument("--segments", type=int, default=None, help="Optional number of shared segments")
+    p_dna.add_argument("--endogamy", action="store_true", help="Flag suspected endogamy / pedigree collapse")
+
+    # xdna
+    p_xdna = sub.add_parser("xdna", help="Validate an X-DNA inheritance path (e.g. M F M F)")
+    p_xdna.add_argument("path", nargs="+", help="Sequence of M/F biological sexes from tester to ancestor")
+
+    # cite
+    p_cite = sub.add_parser("cite", help="Format an Evidence Explained-style genealogy citation")
+    p_cite.add_argument("source_type", choices=SUPPORTED_SOURCE_TYPES)
+    p_cite.add_argument("--fields-json", required=True, help="JSON object string or path to JSON file of citation fields")
+
+    # archives
+    p_arch = sub.add_parser("archives", help="Browse the archive catalog, build search links, or opt-in query")
+    arch_sub = p_arch.add_subparsers(dest="archives_cmd", required=True)
+
+    p_al = arch_sub.add_parser("list", help="List the archives of the catalog")
+    p_al.add_argument("--region", default=None)
+    p_al.add_argument("--category", default=None)
+    p_al.add_argument("--api-only", action="store_true")
+
+    p_au = arch_sub.add_parser("urls", help="Build search links offline")
+    p_au.add_argument("--surname", default="")
+    p_au.add_argument("--given-name", default="")
+    p_au.add_argument("--birth-year", type=int, default=None)
+    p_au.add_argument("--location", default="")
+    p_au.add_argument("--region", default=None)
+
+    p_aq = arch_sub.add_parser("query", help="Opt-in online query against an allowlisted API archive")
+    p_aq.add_argument("archive_id", help="Archive ID from `archives list --api-only`")
+    p_aq.add_argument("--query", default="")
+    p_aq.add_argument("--surname", default="")
+    p_aq.add_argument("--given-name", default="")
+    p_aq.add_argument("--limit", type=int, default=10)
+    p_aq.add_argument("--online", action="store_true", help="Explicitly opt in to HTTPS query")
+    p_aq.add_argument("--timeout", type=float, default=10.0)
+
+    # ahnentafel
+    p_ahn = sub.add_parser("ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker")
+    p_ahn.add_argument("file", help="Path to .ged file")
+    p_ahn.add_argument("xref", help="Root individual XREF, e.g. @I1@")
+    p_ahn.add_argument("--max-generations", type=int, default=6)
+    p_ahn.add_argument("--format", choices=("json", "markdown"), default="json", dest="out_format")
+    p_ahn.add_argument("--no-redact", action="store_true")
+    p_ahn.add_argument("--reference-year", type=int, default=None)
+
+    # export-atlas
+    p_atl = sub.add_parser("export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas")
+    p_atl.add_argument("file", help="Path to .ged file")
+    p_atl.add_argument("--output", "-o", required=True, help="Output .html file path")
+    p_atl.add_argument("--root", default=None, help="Optional root individual XREF for pedigree tab")
+    p_atl.add_argument("--title", default="Genealogy Research Atlas", help="HTML document title")
+    p_atl.add_argument("--max-generations", type=int, default=6)
+    p_atl.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after a birth until which a person counts as living (110 or more)")
+    p_atl.add_argument("--no-redact", action="store_true")
+    p_atl.add_argument("--reference-year", type=int, default=None)
+
+    # epistemic-check
+    p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file")
+    p_epi.add_argument("claim_json", help="Path to JSON file containing a claim (and optional verifier_packet)")
+
+    # disambiguate-check
+    p_dis = sub.add_parser("disambiguate-check", help="Audit a namesake disambiguation ledger JSON file")
+    p_dis.add_argument("ledger_json", help="Path to JSON file with candidate_a, candidate_b, ruling, and facts")
+
+    # coverage-report
+    p_cov = sub.add_parser("coverage-report", help="Summarize negative-search coverage log JSON file")
+    p_cov.add_argument("coverage_json", help="Path to JSON file containing a list of search coverage entries")
+
+    # vault-validate
+    p_vault = sub.add_parser("vault-validate", help="Run deterministic post-edit checks on a Markdown genealogy vault")
+    p_vault.add_argument("vault_dir", help="Path to Markdown vault directory")
+    p_vault.add_argument("--reference-year", type=int, default=None)
+    p_vault.add_argument("--living-cutoff", type=_living_cutoff, default=111)
+
+    # pii-scan
+    p_pii = sub.add_parser("pii-scan", help="Scan a file, directory, .zip/.whl, or .tar.gz for PII and secrets")
+    p_pii.add_argument("target", help="File, directory, or archive path to scan")
+    p_pii.add_argument("--denylist", action="append", default=[], help="Optional denylisted name/term (repeatable)")
+
+    # delta-apply
+    p_del = sub.add_parser("delta-apply", help="Apply an atomic JSON delta patch to a snapshot file with SHA-256 OCC")
+    p_del.add_argument("snapshot_json", help="Path to the snapshot JSON file; it is updated unless --dry-run is given")
+    p_del.add_argument("delta_json", help="Path to delta operations JSON file")
+    p_del.add_argument("--expected-revision", default=None)
+    p_del.add_argument("--dry-run", action="store_true")
+
+    for command in (p_val, p_vault, p_pii, p_epi, p_dis):
+        command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
+    for command in (*sub.choices.values(), *arch_sub.choices.values()):
+        command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        # Windows writes redirected output in the system code page, which lacks most letters outside Western Europe.
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+    trees: list[GedcomTree] = []
+    try:
+        if args.command == "parse":
+            tree = _load_tree(args.file)
+            result = tree.to_dict() if args.no_redact else redact_tree(tree, reference_year=args.reference_year)
+        elif args.command == "validate":
+            tree = _load_tree(args.file)
+            result = validate_gedcom(tree, redact_living=not args.no_redact, reference_year=args.reference_year)
+        elif args.command == "trace":
+            trees = [tree := _load_people(args.file)]
+            result = trace_lineage(
+                tree,
+                args.xref,
+                direction=args.direction,
+                max_generations=args.max_generations,
+                redact_living=not args.no_redact,
+                reference_year=args.reference_year,
+            )
+        elif args.command == "search":
+            trees = [tree := _load_people(args.file)]
+            result = search_people(
+                tree,
+                args.query,
+                limit=args.limit,
+                redact_living=not args.no_redact,
+                reference_year=args.reference_year,
+            )
+        elif args.command == "diff":
+            trees = [_load_people(args.file_a), _load_people(args.file_b)]
+            result = diff_trees(
+                *trees,
+                redact_living=not args.no_redact,
+                reference_year=args.reference_year,
+            )
+        elif args.command == "date":
+            result = parse_genealogy_date(args.raw_date)
+        elif args.command == "gps":
+            payload = json.loads(_read_text(args.ledger_json))
+            if not isinstance(payload, dict):
+                raise ValueError("GPS ledger JSON must be a top-level object")
+            _refuse_unknown_fields("GPS ledger", payload, ("subject", "assertions", "searches", "originals_extant", "notes"))
+            result = evaluate_gps(
+                subject=payload.get("subject", ""),
+                assertions=payload.get("assertions", []),
+                searches=payload.get("searches"),
+                originals_extant=bool(payload.get("originals_extant", True)),
+            )
+        elif args.command == "dna":
+            result = analyze_shared_cm(
+                args.shared_cm,
+                segments=args.segments,
+                endogamy_suspected=args.endogamy,
+            )
+        elif args.command == "xdna":
+            result = check_xdna_inheritance(args.path)
+        elif args.command == "cite":
+            raw_fields = args.fields_json
+            # Preserve file precedence, including filenames beginning with "{".
+            try:
+                is_file = Path(raw_fields).is_file()
+            except OSError:
+                # Inline objects can exceed the filesystem's filename length limit.
+                if not raw_fields.lstrip().startswith("{"):
+                    raise
+                is_file = False
+            if is_file:
+                raw_fields = _read_text(raw_fields)
+            fields_obj = json.loads(raw_fields)
+            result = format_citation(args.source_type, fields_obj)
+        elif args.command == "archives":
+            if args.archives_cmd == "list":
+                result = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
+            elif args.archives_cmd == "urls":
+                result = build_archive_search_urls(
+                    surname=args.surname,
+                    given_name=args.given_name,
+                    birth_year=args.birth_year,
+                    location=args.location,
+                    region=args.region,
+                )
+            else:
+                result = query_open_archive(
+                    args.archive_id,
+                    {
+                        "q": args.query,
+                        "surname": args.surname,
+                        "given_name": args.given_name,
+                        "limit": args.limit,
+                    },
+                    allow_online=args.online,
+                    timeout_s=args.timeout,
+                )
+        elif args.command == "ahnentafel":
+            trees = [tree := _load_people(args.file)]
+            tracker = build_ahnentafel_tracker(
+                tree,
+                args.xref,
+                max_generations=args.max_generations,
+                redact_living=not args.no_redact,
+                reference_year=args.reference_year,
+            )
+            if args.out_format == "markdown":
+                print(render_ahnentafel_markdown(tracker), end="")
+                if tree.warnings:
+                    print(f"\n> {len(tree.warnings)} parts of the GEDCOM file could not be read. Run `open-genealogy validate`.")
+                return 0
+            result = tracker
+        elif args.command == "export-atlas":
+            if Path(args.output).exists() and Path(args.output).samefile(args.file):
+                raise ValueError("--output is the GEDCOM file itself; choose another path")
+            trees = [tree := _load_people(args.file)]
+            result = export_atlas_html(
+                tree,
+                args.output,
+                root_xref=args.root,
+                redact_living=not args.no_redact,
+                reference_year=args.reference_year,
+                max_lifespan=args.living_cutoff,
+                max_generations=args.max_generations,
+                title=args.title,
+            )
+        elif args.command == "epistemic-check":
+            payload = json.loads(_read_text(args.claim_json))
+            if isinstance(payload, dict) and "verifier_packet" in payload:
+                claim = {key: value for key, value in payload.items() if key != "verifier_packet"}
+                if "claim" in claim:
+                    _refuse_unknown_fields("the file", claim, ("claim", "verifier_packet"))
+                    claim = claim["claim"]
+                result = evaluate_blind_verification(claim, payload["verifier_packet"])
+            else:
+                result = grade_epistemic_claim(payload)
+        elif args.command == "disambiguate-check":
+            payload = json.loads(_read_text(args.ledger_json))
+            result = evaluate_disambiguation(payload)
+        elif args.command == "coverage-report":
+            payload = json.loads(_read_text(args.coverage_json))
+            if isinstance(payload, dict) and "entries" in payload:
+                _refuse_unknown_fields("the file", payload, ("entries", "notes"))
+                payload = payload["entries"]
+            result = summarize_negative_coverage(payload)
+        elif args.command == "vault-validate":
+            result = validate_markdown_vault(
+                args.vault_dir,
+                reference_year=args.reference_year,
+                living_cutoff_years=args.living_cutoff,
+            )
+        elif args.command == "pii-scan":
+            result = scan_path_for_pii(args.target, denylist=args.denylist, max_file_bytes=MAX_GEDCOM_BYTES)
+        elif args.command == "delta-apply":
+            delta = json.loads(_read_text(args.delta_json))
+            if args.dry_run:
+                snap = json.loads(_read_text(args.snapshot_json))
+                result = apply_atomic_delta(snap, delta, expected_revision=args.expected_revision, dry_run=True)
+            else:
+                result = apply_delta_file(args.snapshot_json, delta, expected_revision=args.expected_revision)
+        else:
+            parser.error(f"Unknown command: {args.command}")
+            return 2
+    # RuntimeError: encrypted archives, JSON nested too deeply.
+    except (OSError, ValueError, TypeError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+        return 1
+
+    if args.command in ("trace", "delta-apply") and result.get("ok") is False:
+        print(json.dumps(result), file=sys.stderr)
+        return 1
+    if any(tree.warnings for tree in trees):
+        result["parser_warning_count"] = sum(len(tree.warnings) for tree in trees)
+    _print_output(result)
+    return EXIT_PROBLEM_FOUND if getattr(args, "strict", False) and _found_a_problem(args.command, result) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "open-genealogy-kit",
+  "version": "0.1.0",
+  "description": "Privacy-first open-source genealogy toolkit: GEDCOM 5.5.1/7.0 parsing & validation, 110-year living-person redaction, Genealogical Proof Standard (GPS) evidence auditing, Shared cM v4 DNA analysis, Evidence Explained citations, and allowlisted open public archives.",
+  "license": "MIT",
+  "author": {
+    "name": "ParaProServices"
+  },
+  "repository": "https://github.com/ParaProServices/open-genealogy-kit",
+  "homepage": "https://github.com/ParaProServices/open-genealogy-kit",
+  "keywords": [
+    "genealogy",
+    "gedcom",
+    "family-history",
+    "gps",
+    "dna",
+    "archives",
+    "mcp"
+  ]
+}

@@ -1,0 +1,38 @@
+# open-genealogy-mcp
+
+<!-- mcp-name: io.github.ParaProServices/open-genealogy-mcp -->
+
+Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealogy-kit`](https://github.com/ParaProServices/open-genealogy-kit).
+
+## Quickstart
+
+```bash
+# Offline default (zero network egress, 17 read-only tools + 5 Agent Skills)
+uvx open-genealogy-mcp
+
+# Opt-in allowlisted public archive queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata)
+uvx open-genealogy-mcp --online
+
+# Restrict local .ged file reads to an explicit directory
+uvx open-genealogy-mcp --allowed-dir /path/to/gedcoms
+
+# Stateless Streamable HTTP transport (loopback only by default; gedcom_path disabled in HTTP mode)
+uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
+```
+
+## Security & Privacy Defaults
+
+- **Offline by default**: `archives_query_public` is not even registered unless `--online` is passed.
+- **110-year living-person redaction**: enabled by default across all GEDCOM tools (`redact_living=True`).
+- **Strict file boundary**: `gedcom_path` is disabled in `--http` mode; in `stdio` mode only regular `.ged`/`.gedcom` files with a valid `0 HEAD` header (no symlinks, bounded 10 MiB read, optional `--allowed-dir` allowlist) are accepted.
+- **Streamable HTTP hardening**: validates `Host`, `Origin`, `Content-Type: application/json`, `Accept`, socket timeouts, and concurrency caps. It has no login. Behind a reverse proxy, name the public host with `--allow-host` and let the proxy do TLS and the login. `--allow-origin` admits requests that carry this `Origin`; there are no CORS answers, so a web page on another site cannot call the server.
+- **No silent gaps**: inside a ledger, claim or coverage log, a field name that the tool does not know is an error that lists the names it knows. So is an unknown region or category of the archive list.
+- **Errors in the server itself**: the answer says only "Internal tool execution error"; the cause goes to stderr.
+
+## Long answers
+
+Chat apps limit the length of an answer (Claude Desktop and claude.ai: about 150,000 characters). So `gedcom_validate`, `vault_validate_markdown` and `gedcom_diff_trees` list 25 entries of each kind and count the others; `limit` (up to 1,000) and `offset` give the rest. `gedcom_export_atlas` leaves out a page of more than 70,000 characters; `open-genealogy export-atlas TREE.ged --output atlas.html`, from the package `open-genealogy-kit`, writes it to a file.
+
+## Protocol versions
+
+2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, over stdio and HTTP.

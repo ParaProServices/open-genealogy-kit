@@ -1,0 +1,3 @@
+# Allow synthetic test fixtures inside this directory (never commit private family data)
+!*.ged
+!*.txt

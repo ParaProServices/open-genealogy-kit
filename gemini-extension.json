@@ -1,0 +1,14 @@
+{
+  "name": "open-genealogy-kit",
+  "version": "0.1.0",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills for GEDCOM, GPS evidence auditing, DNA cM analysis, citations, and open public archives.",
+  "contextFileName": "skills/genealogy-research-suite/SKILL.md",
+  "mcpServers": {
+    "open-genealogy-mcp": {
+      "command": "uvx",
+      "args": [
+        "open-genealogy-mcp"
+      ]
+    }
+  }
+}

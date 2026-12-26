@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ParaProServices/open-genealogy-mcp",
+  "description": "Offline-first read-only genealogy MCP server: GEDCOM, privacy, GPS, DNA, citations & open archives.",
+  "repository": {
+    "url": "https://github.com/ParaProServices/open-genealogy-kit",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "open-genealogy-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
