@@ -607,6 +607,9 @@ def _rough_pair(given: str, surname: str) -> tuple[str, str]:
 
 
 _MANY_PAIRS = 40  # hardly anybody has more combinations of a given name and a surname
+# The most positions one text may be examined at before it is hidden unread. Far above any real
+# note; it is here so that one enormous text cannot stop a redaction pass from finishing at all.
+_UNSPACED_SCAN_BUDGET = 1_000_000
 
 
 class _NamePairs:
@@ -687,9 +690,20 @@ class _LivingNameScrubber:
                     if _UNSPACED_RE.search(joined) and len(joined) > 1:
                         self._unspaced.add(joined)
                     (self._run_together if given else self._single_names).add(joined)
-        self._unspaced_lengths = set(map(len, self._unspaced))
+        # By first character, so that a position is only examined for the lengths of names that could
+        # begin there. The same answer as trying every length at every position, at a fraction of it.
+        lengths_by_first: dict[str, set[int]] = {}
+        for name in self._unspaced:
+            lengths_by_first.setdefault(name[0], set()).add(len(name))
+        self._unspaced_by_first = {first: tuple(sorted(lengths)) for first, lengths in lengths_by_first.items()}
         # Shorter ones occur inside ordinary words: "jo" + "lie" in "Joliet".
-        self._lengths_inside = sorted({len(name) for name in self._run_together if len(name) >= 8})
+        # By first character again, for the same reason and with the same exactness: a name can
+        # only start where its own first character is.
+        inside_by_first: dict[str, set[int]] = {}
+        for name in self._run_together:
+            if len(name) >= 8:
+                inside_by_first.setdefault(name[0], set()).add(len(name))
+        self._lengths_inside_by_first = {first: tuple(sorted(lengths)) for first, lengths in inside_by_first.items()}
 
     def _is_living_name(self, given: str, surname: str, loose: bool) -> bool:
         """``loose`` also accepts initials and, unless a dead person bears the name, short and inflected forms."""
@@ -713,8 +727,13 @@ class _LivingNameScrubber:
 
     def _is_run_together(self, word: str) -> bool:
         """True for a given name and a surname in one word, also inside a longer one ("CaseyRiveraWedding")."""
-        return word in self._run_together or any(
-            word[i : i + n] in self._run_together for n in self._lengths_inside if n < len(word) for i in range(len(word) - n + 1)
+        if word in self._run_together:
+            return True
+        return any(
+            word[start : start + length] in self._run_together
+            for start, first in enumerate(word)
+            for length in self._lengths_inside_by_first.get(first, ())
+            if length < len(word) and start + length <= len(word)  # shorter than the word and wholly inside it, as before
         )
 
     def _is_camel_case_name(self, raw: str) -> bool:
@@ -729,6 +748,38 @@ class _LivingNameScrubber:
             self._is_living_name(parts[i, i + 1], surname, True) for i in range(len(cuts) - 1) for (a, b), surname in parts.items() if b <= i or a > i
         )
 
+    def _holds_unspaced_name(self, packed: str, relatives: _LivingRelatives | None) -> bool:
+        """Whether ``packed`` holds a living person's name written without spaces between its words.
+
+        Chinese, Japanese, Korean, Thai, Khmer, Lao and Burmese are written without spaces, so there are
+        no word boundaries to look between and a name has to be sought at every position. Only the
+        lengths of names that could begin at that position are tried: a name matches at a position only
+        if it begins with the character there, so this reaches the same answer as trying every length
+        everywhere, and the cost of one text follows its length instead of its length multiplied by the
+        number of different name lengths the tree happens to hold.
+
+        A text that exhausts ``_UNSPACED_SCAN_BUDGET`` is reported as holding a name. What this returns
+        decides whether the text is hidden, so a scan that stops early has to answer "hide": one that
+        gave up and answered "nothing here" would publish the part it never read.
+        """
+        budget = _UNSPACED_SCAN_BUDGET
+        for start, first in enumerate(packed):
+            for length in self._unspaced_by_first.get(first, ()):
+                budget -= 1
+                if budget < 0:
+                    return True
+                if packed[start : start + length] in self._unspaced:
+                    return True
+        if relatives:  # a text may name a living relative by given name alone
+            for start in range(len(packed)):
+                for length in self._unspaced_given_lengths:
+                    budget -= 1
+                    if budget < 0:
+                        return True
+                    if relatives.are_meant(packed[start : start + length]):
+                        return True
+        return False
+
     def _hits(self, text: str, relatives: _LivingRelatives | None) -> list[tuple[int, int, tuple[str, str] | None]]:
         """Return (start, end, (given, surname)) of every living name in ``text``."""
         tokens: list[tuple[int, int, str, bool]] = []
@@ -741,13 +792,8 @@ class _LivingNameScrubber:
                     word = self._folded[raw] = _name_key(raw)
                 tokens.append((m.start(), m.end(), word, no_capitals or not raw[0].islower()))
 
-        if self._unspaced and _UNSPACED_RE.search(text):
-            packed = "".join(token[2] for token in tokens)
-            found = any(packed[i : i + n] in self._unspaced for n in self._unspaced_lengths for i in range(len(packed)))
-            if relatives and not found:
-                found = any(relatives.are_meant(packed[i : i + n]) for n in self._unspaced_given_lengths for i in range(len(packed)))
-            if found:
-                return [(0, len(text), None)]
+        if self._unspaced and _UNSPACED_RE.search(text) and self._holds_unspaced_name("".join(token[2] for token in tokens), relatives):
+            return [(0, len(text), None)]
 
         def gap(i: int) -> str:
             """Text between word i and the one before it, without markup."""

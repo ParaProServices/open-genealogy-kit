@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import struct
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from pathlib import Path
 from open_genealogy.atlas import build_atlas_payload, render_atlas_html
 from open_genealogy.cli import main as cli_main
 from open_genealogy.epistemic import (
+    _atomic_write_json,
     acquire_integration_lock,
     apply_atomic_delta,
     compute_revision,
@@ -479,6 +482,76 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
             sc = scan_path_for_pii(big, max_file_bytes=50)
             self.assertEqual(sc["skipped_oversized"], 1)
             self.assertEqual(sc["files_scanned"], 0)
+
+
+class TestLockTokenComparison(unittest.TestCase):
+    def test_a_token_that_is_not_ascii_is_refused_and_does_not_raise(self) -> None:
+        """Either side of the comparison comes from outside: the caller, or whatever wrote the file."""
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "integration.lock"
+            held = acquire_integration_lock(lock, "seat_a")["token"]
+            self.assertEqual(release_integration_lock(lock, "m\u00fcller")["reason"], "token_mismatch")
+            lock.write_text(
+                json.dumps({"holder": "seat_a", "token": "m\u00fcller", "expires_at": 9e9}), encoding="utf-8"
+            )
+            self.assertEqual(release_integration_lock(lock, held)["reason"], "token_mismatch")
+            self.assertTrue(release_integration_lock(lock, "m\u00fcller")["released"])
+
+    def test_a_token_with_half_a_surrogate_pair_is_refused_and_does_not_raise(self) -> None:
+        """A JSON file can hold "\\ud800", which is half of a pair and not a character any encoder takes."""
+        lone = json.loads('"\\ud800"')
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "integration.lock"
+            held = acquire_integration_lock(lock, "seat_a")["token"]
+            self.assertEqual(release_integration_lock(lock, lone)["reason"], "token_mismatch")
+            lock.write_text(json.dumps({"holder": "seat_a", "token": lone, "expires_at": 9e9}), encoding="utf-8")
+            self.assertEqual(release_integration_lock(lock, held)["reason"], "token_mismatch")
+            self.assertTrue(release_integration_lock(lock, lone)["released"])
+
+
+@unittest.skipIf(os.name == "nt", "Windows has no POSIX permission bits to check")
+class TestLedgerAndLockFileModes(unittest.TestCase):
+    """Who may read a research ledger, a lock file and its mutex on a computer with other users on it.
+
+    The ledger holds the family a person is researching, and the lock file holds the token that
+    releases the lock, so neither is for anybody else on the machine to read.
+    """
+
+    def group_and_other(self, path: Path) -> int:
+        return stat.S_IMODE(path.stat().st_mode) & 0o077
+
+    def test_a_ledger_this_code_creates_is_readable_by_its_owner_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ledger = Path(td) / "ledger.json"
+            _atomic_write_json(ledger, {"persons": {}}, indent=2)
+            self.assertEqual(self.group_and_other(ledger), 0, "a new ledger is open to other users")
+
+    def test_a_lock_and_its_mutex_are_readable_by_their_owner_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "integration.lock"
+            self.assertTrue(acquire_integration_lock(lock, "seat_a")["acquired"])
+            mutex = lock.with_name(lock.name + ".mutex")
+            self.assertTrue(mutex.exists())
+            for path in (lock, mutex):
+                with self.subTest(path.name):
+                    self.assertEqual(self.group_and_other(path), 0, f"{path.name} is open to other users")
+
+    def test_control_a_mode_the_owner_chose_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ledger = Path(td) / "ledger.json"
+            ledger.write_text("{}", encoding="utf-8")
+            ledger.chmod(0o644)
+            _atomic_write_json(ledger, {"persons": {}}, indent=2)
+            self.assertEqual(stat.S_IMODE(ledger.stat().st_mode), 0o644)
+
+    def test_control_the_written_json_is_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ledger = Path(td) / "ledger.json"
+            _atomic_write_json(ledger, {"b": 2, "a": [1, "x"]}, indent=2, ensure_ascii=False)
+            raw = ledger.read_bytes()
+            self.assertNotIn(b"\r\n", raw)
+            self.assertEqual(json.loads(raw.decode("utf-8")), {"b": 2, "a": [1, "x"]})
+            self.assertEqual(list(ledger.parent.iterdir()), [ledger], "a temporary file was left behind")
 
 
 if __name__ == "__main__":

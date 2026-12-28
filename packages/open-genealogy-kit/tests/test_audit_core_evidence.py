@@ -67,6 +67,66 @@ class ClaimTests(unittest.TestCase):
         self.assertTrue(ep.evaluate_blind_verification(claim, packet | {"recommended_status": "verified"})["accepted"])
 
 
+class VerifierCitationReadingTests(unittest.TestCase):
+    """The citations a verifier checked are read once, not once for every citation the claim rests on.
+
+    The check asks whether any checked citation repeats the wording of one the claim cites. Written as
+    a single comprehension over both lists, the inner list is rebuilt for every entry of the outer one,
+    so a claim that rests on many citations reads the verifier's list that many times over. All records
+    here are invented. The verdicts are pinned as well, because the only safe version of this repair is
+    one that changes nothing about what the check decides.
+    """
+
+    def _case(self, n):
+        """A claim resting on n citations, and a verifier who checked n others, none of them its own."""
+        claim = {
+            "author_id": "a",
+            "status": "verified",
+            "basis": "primary_record",
+            "citations": [f"Parish register, volume {i}, entry {i}." for i in range(n)],
+        }
+        packet = {
+            "verifier_id": "b",
+            "blind": True,
+            "verdict": "confirm",
+            "checked_citations": [f"Land patent, certificate {i}, page {i}." for i in range(n)],
+        }
+        return claim, packet
+
+    def _list_readings(self, n):
+        """How many whole lists of citations were read, for a claim and a packet of n citations each."""
+        real = ep._word_sets
+        calls = 0
+
+        def counting(value):
+            nonlocal calls
+            if isinstance(value, (list, tuple, dict)):
+                calls += 1
+            return real(value)
+
+        ep._word_sets = counting
+        try:
+            ep.evaluate_blind_verification(*self._case(n))
+        finally:
+            ep._word_sets = real
+        return calls
+
+    def test_the_checked_citations_are_not_reread_for_every_citation_the_claim_rests_on(self):
+        # A count, not a clock: the same number on every machine. Reading each list once does not
+        # depend on how long the other one is; rebuilding the inner list per entry does.
+        few, many = self._list_readings(50), self._list_readings(200)
+        self.assertEqual(many, few, f"{many} whole-list readings at 200 citations against {few} at 50")
+
+    def test_the_verdict_on_citations_that_do_not_overlap_is_unchanged(self):
+        result = ep.evaluate_blind_verification(*self._case(12))
+        self.assertEqual((result["accepted"], codes(result)), (False, ["checked_citations_not_in_claim"]))
+
+    def test_the_verdict_when_one_checked_citation_is_the_claims_own_is_unchanged(self):
+        claim, packet = self._case(12)
+        packet["checked_citations"].append(claim["citations"][7])
+        self.assertTrue(ep.evaluate_blind_verification(claim, packet)["accepted"])
+
+
 class NamesakeTests(unittest.TestCase):
     def rule(self, a, b, **entry):
         entry = {"candidate_a": a, "candidate_b": b, "ruling": "same_person", "matching_facts": ["F1", "F2"]} | entry

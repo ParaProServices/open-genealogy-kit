@@ -348,8 +348,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if args.out_format == "markdown":
                 print(render_ahnentafel_markdown(tracker), end="")
-                if tree.warnings:
-                    print(f"\n> {len(tree.warnings)} parts of the GEDCOM file could not be read. Run `open-genealogy validate`.")
+                if tree.warning_count:
+                    print(f"\n> {tree.warning_count} parts of the GEDCOM file could not be read. Run `open-genealogy validate`.")
                 return 0
             result = tracker
         elif args.command == "export-atlas":
@@ -411,8 +411,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command in ("trace", "delta-apply") and result.get("ok") is False:
         print(json.dumps(result), file=sys.stderr)
         return 1
-    if any(tree.warnings for tree in trees):
-        result["parser_warning_count"] = sum(len(tree.warnings) for tree in trees)
+    if any(tree.warning_count for tree in trees):  # the count, never len(warnings), which is capped
+        result["parser_warning_count"] = sum(tree.warning_count for tree in trees)
     _print_output(result)
     return EXIT_PROBLEM_FOUND if getattr(args, "strict", False) and _found_a_problem(args.command, result) else 0
 

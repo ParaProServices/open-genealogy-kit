@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import hashlib
 import heapq
 import math
 import re
@@ -35,6 +36,8 @@ MAX_DATE_LEN = 200
 MAX_GEDCOM_BYTES = 50 * 1024 * 1024  # 50 MiB default safety cap
 MAX_TRACE_GENERATIONS = 20
 MAX_TRACE_NODES = 4096
+MAX_PARSE_WARNINGS = 100  # listed; every unreadable line is still counted
+MAX_MATCH_CANDIDATES = 500  # people one person is compared with when two trees are compared
 
 _GREGORIAN_MONTHS: dict[str, int] = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -61,7 +64,27 @@ _GIVEN_VARIANT_TAGS = frozenset({"NICK", "ALIA", "_AKA", "_AKAN", "_SHON", "_OTH
 _FULL_VARIANT_TAGS = frozenset({"TRAN", "FONE", "ROMN"})
 _WRITTEN_AS_NAME_RE = re.compile(r"[^/:\\\d]*/[^/:\\\d]+/[^/:\\\d]*")  # "Casey /Rivera/" under a tag of some other program
 _POINTER_RE = re.compile(r"@[^@]+@")
+# The shape of an identifier this library will put in front of a reader. It is deliberately not a
+# conformance test. 7.0 does write a pointer as @A-Z0-9_@ (1.3.2 "Xref"), but 5.5.1's pointer_char set
+# is almost everything: its non_at admits the space and "#" characters (ch. 1 "non_at", "pointer",
+# "xref_ID"), so @14 Nonesuch Lane@ is a conformant 5.5.1 pointer and free text in a pointer slot
+# cannot be told from a real identifier. Two things follow, and neither judges the file: the parser
+# files a record whose identifier is outside this shape under a neutral name instead, and an audit
+# withholds such a value rather than repeating it. Both exist because free text on the record of a
+# living person is about a living person.
+_NAMEABLE_XREF_RE = re.compile(r"@[A-Za-z0-9_][^@\s]{0,38}@")
+# Whether the file's own version permits an identifier, which decides only whether a rename is also
+# reported. 5.5.1: a leading alphanumeric, then any of non_at -- everything but a control character,
+# "@", "_" and DEL -- to "a maximum of 22 characters, including the enclosing at signs". 7.0 1.3.2:
+# "Xref = atsign 1*tagchar atsign", "tagchar = ucletter / DIGIT / underscore".
+_XREF_551_RE = re.compile(r"@[A-Za-z0-9][^\x00-\x1f\x7f@_]{0,19}@")
+_XREF_70_RE = re.compile(r"@[A-Z0-9_]+@")
 _LINK_TAGS = frozenset({"FAMC", "FAMS", "HUSB", "WIFE", "CHIL"})
+# The tags whose value this parser always reads as a pointer, so one that leads nowhere is renamed
+# even where the file declares no such record. Under every other tag -- NOTE, SNOTE, OBJE, REPO, ALIA,
+# ASSO -- a value is read as text, and is renamed only where it is exactly an identifier the same file
+# declares, because then it names that record and text is what it is not.
+_POINTER_VALUE_TAGS = _LINK_TAGS | {"SOUR"}
 _NAME_FACT_RE = re.compile(r"\b(?:names?|aka|alias|known as)\b", re.IGNORECASE)  # EVEN with the TYPE "Name change"
 # Non-standard flags some programs write (FTW "LVG", Generations "LVNG", "__LIVING", "__PRIVATE").
 _LIVING_FLAG_TAGS = frozenset({"_LIVING", "__LIVING", "LVG", "LVNG"})
@@ -107,6 +130,21 @@ class GedcomTree:
     notes: dict[str, str] = field(default_factory=dict)
     media: dict[str, dict[str, Any]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    warning_count: int = 0
+    renamed_xrefs: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+
+    def warn(self, message: str) -> None:
+        """Record that a part of the file could not be read.
+
+        ``warning_count`` counts every one; ``warnings`` lists the first ``MAX_PARSE_WARNINGS`` of them.
+        A damaged or hostile file can carry a warning on every line, and a reply holding a million lines
+        of complaint is of no use to anybody. The count is kept whole, and separately, because it is the
+        count and not the list that tells a reader how much of their file was lost -- so read
+        ``warning_count``, never ``len(warnings)``, for that.
+        """
+        self.warning_count += 1
+        if len(self.warnings) < MAX_PARSE_WARNINGS:
+            self.warnings.append(message)
 
     def to_dict(self) -> dict[str, Any]:
         """Return JSON-serializable dictionary per docs/INTERFACE-CONTRACT.md."""
@@ -116,6 +154,7 @@ class GedcomTree:
             "families": self.families,
             "sources": self.sources,
             "warnings": list(self.warnings),
+            "warning_count": self.warning_count,
         }
 
 
@@ -628,6 +667,131 @@ def decode_gedcom(data: bytes) -> str:
         ) from exc
 
 
+def _shown_xref(xref: str) -> str:
+    """An identifier as a message may repeat it, or a stand-in where repeating it would say too much.
+
+    A caller may send anything in an identifier slot, and an error text travels: into a reply, a log
+    on the far side, a bug report. So the same shape rule that governs an audit message governs this,
+    and an ordinary name is still named, because withholding is for free text and not for diagnostics.
+    """
+    return xref if isinstance(xref, str) and _NAMEABLE_XREF_RE.fullmatch(xref) else "(withheld)"
+
+
+def _is_conformant_xref(value: str, version: str) -> bool:
+    """Whether ``value`` is an identifier the file's own version permits."""
+    return bool((_XREF_70_RE if version.startswith("7") else _XREF_551_RE).fullmatch(value))
+
+
+def _xref_key(value: str) -> str:
+    """A lookup key for an identifier a file used, which does not itself keep that identifier.
+
+    A caller may hand back the name a record had before :func:`parse_gedcom` renamed it, so the tree
+    carries a table to answer with. The table is keyed by digest rather than by the name, because the
+    name may be free text about a living person: there is then nothing to leak into a dump of the
+    tree, a log line or a traceback, whatever a later reader of this code forgets.
+    """
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def resolve_xref(tree: GedcomTree, xref: str) -> str:
+    """The name ``tree`` files a record under, given a name a caller holds.
+
+    A name the file uses now is returned unchanged. A name :func:`parse_gedcom` replaced resolves to
+    its replacement, so a caller reading an identifier out of the file itself still finds the record.
+    Anything else is returned as it came, for the caller's own "no such record" to answer.
+    """
+    if not isinstance(xref, str):
+        return xref
+    if xref in tree.individuals or xref in tree.families or xref in tree.sources or xref in tree.notes or xref in tree.media:
+        return xref
+    return tree.renamed_xrefs.get(_xref_key(xref), xref)
+
+
+def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list[str], dict[str, str]]:
+    """File every identifier that is not shaped like an xref under a neutral name, pointers with it.
+
+    Whatever stands in an identifier slot becomes the key of that record in every output, the redacted
+    view included -- and that view is written for a reader who must not learn about a living person --
+    so free text written there would be read straight back out. One table for the whole file, so a
+    pointer and the record it names are renamed together, no join is lost and nobody is dropped.
+
+    This is not a judgement on the file. An identifier is a label local to one transmission: 5.5.1 says
+    it "is not retained in the receiving system", and that "no meaning is attributed by the receiver to
+    any part of the xref_ID, other than its unique association with the associated record" (ch. 1,
+    "xref_ID"). So a conformant identifier is renamed as quietly as a malformed one, and only one that
+    the file's own version forbids is also reported, by line number and never by repeating it.
+
+    What is renamed: every declaration; every value under a tag this parser always reads as a pointer,
+    even one leading nowhere; and, under any other tag, a value that is exactly an identifier this file
+    declares, since such a value names that record however the tag is read. Declarations are collected
+    first for that last test. A value matching no declared identifier is the text it looks like and is
+    left alone, and so is a value carrying ``CONT`` or ``CONC`` lines, because a pointer has none and
+    a note that merely begins with an identifier is prose. ``@VOID@`` is shaped like an xref and so is
+    never renamed at all.
+
+    Two limits, both worth knowing before a file is read this way. Such a file no longer compares by
+    identifier against another export of the same tree, so a caller holding an identifier from an
+    earlier read should pass it through :func:`resolve_xref`. And an identifier with no space in it
+    that spells out a name, ``@JohnSmith1990@``, is shaped like an xref and stays exactly as it is; so
+    does any name this parser would file under a tag it reads as text.
+    """
+    nodes: list[_Node] = []
+    pending = list(root_nodes)
+    while pending:  # one walk of every node, as the "@@" pass above does
+        node = pending.pop()
+        nodes.append(node)
+        pending.extend(node.children)
+
+    taken: set[str] = set()
+    declared: set[str] = set()
+    for node in nodes:  # every name the file already uses, so a new one can never land on one of them
+        if node.xref:
+            taken.add(node.xref)
+            if not _NAMEABLE_XREF_RE.fullmatch(node.xref):
+                declared.add(node.xref)  # before any renaming, so a value can still be matched to it
+        if _POINTER_RE.fullmatch(value := node.value.strip()):
+            taken.add(value)
+
+    renamed: dict[str, str] = {}
+    first_line: dict[str, int] = {}
+    counter = 0
+
+    def neutral(old: str, line: int) -> str:
+        nonlocal counter
+        if old not in renamed:
+            new = ""
+            while not new or new in taken:
+                counter += 1
+                new = f"@X{counter}@"
+            taken.add(new)
+            renamed[old] = new
+            first_line[old] = line
+        first_line[old] = min(first_line[old], line)
+        return renamed[old]
+
+    for node in nodes:
+        if node.xref and not _NAMEABLE_XREF_RE.fullmatch(node.xref):
+            node.xref = neutral(node.xref, node.line)
+        value = node.value.strip()
+        # Two cheap tests first, so that the common line -- a tag read as text, holding prose -- costs
+        # a set lookup and no regex. A member of "declared" is already known not to be nameable, so the
+        # last test only has to rule out @VOID@ and an ordinary pointer under a pointer-valued tag.
+        reads_as_pointer = node.tag in _POINTER_VALUE_TAGS and bool(_POINTER_RE.fullmatch(value))
+        # A pointer carries no continuation, so a value that has one is prose opening with an
+        # identifier, and rewriting its first line would damage the text.
+        names_a_record = value in declared and not any(sub.tag in ("CONT", "CONC") for sub in node.children)
+        if (reads_as_pointer or names_a_record) and not _NAMEABLE_XREF_RE.fullmatch(value):
+            node.value = neutral(value, node.line)
+
+    order = sorted(first_line.items(), key=lambda item: (item[1], renamed[item[0]]))
+    warnings = [
+        f"Line {line}: identifier is not valid in GEDCOM {version}, filed as {renamed[old]}"
+        for old, line in order
+        if not _is_conformant_xref(old, version)
+    ]
+    return warnings, {_xref_key(old): new for old, new in renamed.items()}
+
+
 def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
     """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
     if not isinstance(text, str):
@@ -649,7 +813,7 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
             escaped_at = value.startswith("@@")
             node = _Node(int(m.group("level")), m.group("tag").upper(), value[1:] if escaped_at else value, m.group("xref") or "", escaped_at, line_no)
         else:
-            tree.warnings.append(f"Line {line_no}: could not parse GEDCOM line")
+            tree.warn(f"Line {line_no}: could not parse GEDCOM line")
             broken = _BROKEN_LINE_RE.match(line)
             if not broken:
                 continue
@@ -662,11 +826,11 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
             stack = [node]
         else:
             if stack and level > stack[-1].level + 1:
-                tree.warnings.append(f"Line {line_no}: level jump from {stack[-1].level} to {level}")
+                tree.warn(f"Line {line_no}: level jump from {stack[-1].level} to {level}")
             while stack and stack[-1].level >= level:
                 stack.pop()
             if not stack:
-                tree.warnings.append(f"Line {line_no}: orphaned level {level} line")
+                tree.warn(f"Line {line_no}: orphaned level {level} line")
                 root_nodes.append(node)
                 stack = [node]
             else:
@@ -674,7 +838,7 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
                 stack.append(node)
 
     if root_nodes and root_nodes[-1].tag != "TRLR":
-        tree.warnings.append("No TRLR record at the end: the file may be cut off")
+        tree.warn("No TRLR record at the end: the file may be cut off")
 
     for node in root_nodes:
         if node.tag == "HEAD":
@@ -690,6 +854,12 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
             node = pending.pop()
             node.value = node.value.replace("@@", "@")
             pending.extend(node.children)
+
+    # Before any record is read, so that every reader of these nodes -- this one and the public
+    # re-read below -- files each record under the same name.
+    warnings, tree.renamed_xrefs = _rename_odd_identifiers(root_nodes, tree.version)
+    for warning in warnings:
+        tree.warn(warning)
 
     _read_records(tree, root_nodes)
     if _PRIVATE_MARK_RE.search(text):
@@ -712,13 +882,13 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
         if node.tag in ("INDI", "FAM", "SOUR") and not node.xref:  # 7.0 allows it when nothing points to the record
             node.xref = f"@LINE{node.line}@"
             if not tree.version.startswith("7"):
-                tree.warnings.append(f"Line {node.line}: {node.tag} record without an xref, kept as {node.xref}")
+                tree.warn(f"Line {node.line}: {node.tag} record without an xref, kept as {node.xref}")
         for child in node.children if node.tag in ("INDI", "FAM") else ():
             if child.tag in _LINK_TAGS and child.value.strip() and not _POINTER_RE.fullmatch(child.value.strip()):
-                tree.warnings.append(f"Line {child.line}: {child.tag} line without a pointer, its text is left out")
+                tree.warn(f"Line {child.line}: {child.tag} line without a pointer, its text is left out")
         if node.tag == "INDI":
             if node.xref in tree.individuals:
-                tree.warnings.append(f"Duplicate INDI xref {node.xref}; keeping latest")
+                tree.warn(f"Duplicate INDI xref {node.xref}; keeping latest")
             person: dict[str, Any] = {
                 "xref": node.xref,
                 "name": "",
@@ -798,10 +968,10 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
 
         elif node.tag == "FAM":
             if node.xref in tree.families:
-                tree.warnings.append(f"Duplicate FAM xref {node.xref}; keeping latest")
+                tree.warn(f"Duplicate FAM xref {node.xref}; keeping latest")
             husbands, wives = _pointers(node, "HUSB"), _pointers(node, "WIFE")
             if len(husbands) > 1 or len(wives) > 1:
-                tree.warnings.append(f"Line {node.line}: FAM {node.xref} has more than one HUSB or WIFE line")
+                tree.warn(f"Line {node.line}: FAM {node.xref} has more than one HUSB or WIFE line")
             fam: dict[str, Any] = {
                 "xref": node.xref,
                 # A second HUSB (or WIFE) line fills the empty partner slot.
@@ -1009,16 +1179,33 @@ def validate_gedcom(
     def add_timeline_error(code: str, xref: str, private: bool, without_years: str, with_years: str) -> None:
         add("error", code, xref, f"{without_years} (dates redacted)" if private else with_years)
 
-    def add_broken_sources(xref: str, record: dict[str, Any]) -> None:
+    def add_broken_pointer(code: str, xref: str, private: bool, tag: str, what: str, value: str) -> None:
+        """Report a pointer that leads nowhere, naming the value only where naming it tells nothing private.
+
+        A ``SOUR`` line and every link line may hold free text where a pointer belongs, and such text is
+        about the person whose record it sits in, so the message repeats the value only when it is shaped
+        like an xref and the record is not one this audit withholds. Withholding is all this says: 5.5.1
+        lets a pointer hold a space, so an unrepeatable value is not thereby a malformed one.
+        """
+        if private:
+            add("error", code, xref, f"{tag} points to a missing {what} (xref redacted)")
+        elif not _NAMEABLE_XREF_RE.fullmatch(value):
+            add("error", code, xref, f"{tag} points to a missing {what} (xref withheld)")
+        else:
+            add("error", code, xref, f"{tag} points to missing {what} {value}")
+
+    def add_broken_sources(xref: str, record: dict[str, Any], private: bool) -> None:
         for sxref in sorted(_cited_sources([record])):
             if sxref.startswith("@") and sxref.endswith("@") and sxref not in tree.sources:
-                add("error", "broken_source_xref", xref, f"SOUR points to missing source {sxref}")
+                add_broken_pointer("broken_source_xref", xref, private, "SOUR", "source", sxref)
 
     # 0. What the parser could not read. Without this a damaged file would pass as clean.
     if not tree.individuals and not tree.families:
         add("error", "no_records", "", "No individual or family record found; this may not be a GEDCOM file")
     for warning in tree.warnings:
         add("warning", "parse_warning", "", warning)
+    if tree.warning_count > len(tree.warnings):  # the list is capped and the count is not
+        add("warning", "parse_warning", "", f"{tree.warning_count} parts of the file could not be read; the first {len(tree.warnings)} are listed above")
 
     # 1. Broken XREFs & vital sanity on individuals
     birth = {x: _year_bounds(p, "birth") for x, p in tree.individuals.items()}
@@ -1026,11 +1213,11 @@ def validate_gedcom(
     for xref, person in tree.individuals.items():
         for fxref in person.get("famc", []):
             if fxref not in tree.families:
-                add("error", "broken_famc_xref", xref, f"FAMC points to missing family {fxref}")
+                add_broken_pointer("broken_famc_xref", xref, xref in undated, "FAMC", "family", fxref)
         for fxref in person.get("fams", []):
             if fxref not in tree.families:
-                add("error", "broken_fams_xref", xref, f"FAMS points to missing family {fxref}")
-        add_broken_sources(xref, person)
+                add_broken_pointer("broken_fams_xref", xref, xref in undated, "FAMS", "family", fxref)
+        add_broken_sources(xref, person, xref in undated)
 
         (b_low, b_high), (d_low, d_high) = birth[xref], death[xref]
         if b_low > d_high:
@@ -1052,11 +1239,11 @@ def validate_gedcom(
         listed = fam.get("children", [])
         for role, pxref in spouses:
             if pxref and pxref not in tree.individuals:
-                add("error", "broken_spouse_xref", fxref, f"{role} points to missing individual {pxref}")
+                add_broken_pointer("broken_spouse_xref", fxref, fxref in private_families, role, "individual", pxref)
         for cxref in listed:
             if cxref not in tree.individuals:
-                add("error", "broken_child_xref", fxref, f"CHIL points to missing individual {cxref}")
-        add_broken_sources(fxref, fam)
+                add_broken_pointer("broken_child_xref", fxref, fxref in private_families, "CHIL", "individual", cxref)
+        add_broken_sources(fxref, fam, fxref in private_families)
 
         m_low, m_high = _year_bounds(fam, "marriage")
         for role, pxref in spouses:
@@ -1197,10 +1384,13 @@ def trace_lineage(
     max_nodes: int = MAX_TRACE_NODES,
 ) -> dict[str, Any]:
     """Trace ancestors (with Ahnentafel numbers & brick walls), descendants, or both (cycle-safe, bounded)."""
+    xref = resolve_xref(tree, xref)  # a caller may hold the name the file had, which may be free text
     if xref not in tree.individuals:
-        return {"ok": False, "error": f"Unknown individual xref: {xref}"}
+        return {"ok": False, "error": f"Unknown individual xref: {_shown_xref(xref)}"}
     if direction not in ("ancestors", "descendants", "both"):
-        return {"ok": False, "error": f"Invalid direction: {direction!r} (expected 'ancestors', 'descendants', or 'both')"}
+        # The caller's own word is left out for the same reason an unusable xref is: naming the three
+        # that are accepted says everything the reply has to say, and an error text travels.
+        return {"ok": False, "error": "Invalid direction (expected 'ancestors', 'descendants', or 'both')"}
     if isinstance(max_generations, bool) or not isinstance(max_generations, int) or max_generations < 1 or max_generations > MAX_TRACE_GENERATIONS:
         raise ValueError(f"max_generations must be between 1 and {MAX_TRACE_GENERATIONS}")
 
@@ -1498,8 +1688,19 @@ def diff_trees(
     tree_b: GedcomTree,
     redact_living: bool = True,
     reference_year: int | None = None,
+    *,
+    max_candidates: int = MAX_MATCH_CANDIDATES,
 ) -> dict[str, Any]:
-    """Compare two GEDCOM trees (indexed by surname Soundex, privacy-safe)."""
+    """Compare two GEDCOM trees (indexed by surname Soundex, privacy-safe).
+
+    Names are indexed by sound, so a tree in which very many people sound alike puts very many of them
+    in one index entry, and each person of the other tree was compared with all of them: the work then
+    follows the square of the tree. ``max_candidates`` bounds how many one person is compared with, and
+    ``truncated`` in the answer says whether that happened -- it matters, because a comparison that was
+    cut may call somebody unique to one tree who is in fact in both.
+    """
+    if isinstance(max_candidates, bool) or not isinstance(max_candidates, int) or max_candidates < 1:
+        raise ValueError("max_candidates must be a positive integer")
     redact_living = redact_living is not False
     ref_year = _effective_reference_year(reference_year)
     people_a = _diff_candidates(tree_a, redact_living, ref_year)
@@ -1520,6 +1721,7 @@ def diff_trees(
         alike[look].append((place, xb))
 
     matches: dict[str, tuple[str, int]] = {}
+    truncated = False
     # The surest matches come first, so that a namesake who stands earlier in the file cannot take them.
     # With birth years more than 2 apart nobody reaches 120 points, with more than 5 nobody reaches 105.
     for minimum, years_apart in ((120, 2), (105, 5), (60, None)):
@@ -1539,7 +1741,10 @@ def diff_trees(
                 years = (*range(a.birth_year - years_apart, a.birth_year + years_apart + 1), None)
                 pools = [same_name[key] for year in years if (key := (a.surname, a.given, year)) in same_name]
             best_score, best, best_is_namesake = 0, None, False
-            for group in heapq.merge(*map(_unmatched, pools), key=lambda group: group[0][0]):
+            for examined, group in enumerate(heapq.merge(*map(_unmatched, pools), key=lambda group: group[0][0])):
+                if examined >= max_candidates:
+                    truncated = True
+                    break
                 b = people_b[group[0][1]]
                 score = _match_score(a, b)
                 if score < best_score:
@@ -1584,6 +1789,9 @@ def diff_trees(
 
     return {
         "redact_living": redact_living,
+        # A comparison that was cut may call somebody unique to one tree who is in fact in both, so
+        # this says so rather than letting the counts speak as if everybody had been compared.
+        "truncated": truncated,
         "summary": {
             "matched_count": len(matched_pairs),
             "unique_to_a_count": len(unique_to_a),

@@ -32,6 +32,31 @@ _MAX_LIST_DEPTH = 20
 DEFAULT_MAX_FILE_BYTES = 512 * 1024
 DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024
 DEFAULT_MAX_FILES = 5000
+DEFAULT_MAX_ISSUES = 1000  # listed; every issue found is still counted
+
+
+class _BoundedIssues(list):  # type: ignore[type-arg]
+    """The issues of one run: the first ``limit`` of them listed, all of them counted.
+
+    One fault of a vault makes one issue and nothing bounded how many there could be, so a note holding
+    a hundred thousand broken links built a hundred thousand entries in memory and then returned them
+    all. Appending through this type stops the list at ``limit`` while ``total`` and ``by_severity``
+    keep counting, because the counts are the finding: ``valid`` is read from them, and a reader needs
+    to be told how much is wrong and not merely how much was printed.
+    """
+
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.limit = limit
+        self.total = 0
+        self.by_severity: dict[str, int] = {}
+
+    def append(self, issue: dict[str, Any]) -> None:
+        self.total += 1
+        severity = str(issue.get("severity", ""))
+        self.by_severity[severity] = self.by_severity.get(severity, 0) + 1
+        if len(self) < self.limit:
+            super().append(issue)
 
 
 def _strip_comment(raw: str) -> str:
@@ -134,8 +159,10 @@ def _is_deceased(meta: dict[str, Any]) -> bool:
 
 
 def _read_regular_markdown_bounded(fp: Path, max_bytes: int) -> str:
-    """Read a regular markdown file safely with O_NOFOLLOW, S_ISREG, and bounded byte read."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    """Read a regular markdown file safely with O_NOFOLLOW, O_NONBLOCK, S_ISREG, and bounded byte read."""
+    # O_NONBLOCK: opening a named pipe must not wait for somebody to write into it. Without it the
+    # S_ISREG check below cannot help, because it runs after an open that is already waiting.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(str(fp), flags)
     try:
         st = os.fstat(fd)
@@ -164,6 +191,7 @@ def validate_markdown_vault(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
     max_files: int = DEFAULT_MAX_FILES,
+    max_issues: int = DEFAULT_MAX_ISSUES,
 ) -> dict[str, Any]:
     """Run deterministic post-edit checks over a Markdown genealogy vault directory."""
     if reference_year is not None and (isinstance(reference_year, bool) or not isinstance(reference_year, int)):
@@ -182,7 +210,7 @@ def validate_markdown_vault(
         raise FileNotFoundError(f"Vault directory not found: {orig_root}")
 
     ref_year = _effective_reference_year(reference_year)
-    issues: list[dict[str, Any]] = []
+    issues = _BoundedIssues(max_issues)
     notes: dict[str, dict[str, Any]] = {}
     stems: dict[str, str] = {}
     md_files: list[Path] = []
@@ -439,15 +467,16 @@ def validate_markdown_vault(
                 path_set.discard(cur)
                 color[cur] = 2
 
-    errors = [i for i in issues if i["severity"] == "error"]
-    warnings = [i for i in issues if i["severity"] == "warning"]
+    # From the counts, never from the list, which stops at max_issues.
     return {
-        "valid": len(errors) == 0,
+        "valid": issues.by_severity.get("error", 0) == 0,
         "vault_dir": str(root_resolved),
         "notes_checked": len(md_files),
         "people_count": len(people),
         "skipped_symlinks": skipped_symlinks,
-        "error_count": len(errors),
-        "warning_count": len(warnings),
-        "issues": issues,
+        "error_count": issues.by_severity.get("error", 0),
+        "warning_count": issues.by_severity.get("warning", 0),
+        "issue_count": issues.total,
+        "issues_truncated": issues.total > len(issues),
+        "issues": list(issues),
     }

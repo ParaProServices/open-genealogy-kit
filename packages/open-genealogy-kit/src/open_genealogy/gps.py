@@ -80,16 +80,33 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
     ``derived_from`` names the source id of that record. Authored works (online trees, family
     histories) count only with primary information: they retell other sources, and often each other.
     """
-    groups: list[set[tuple[str, str]]] = []
+    # The answer is the number of groups that the shared keys join up, found by keeping, for each key,
+    # which group it belongs to. Written as a list of key-sets rescanned for every entry instead, a
+    # ledger of n entries costs n * groups, so this is the same count arrived at in one pass.
+    leader: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def group_of(key: tuple[str, str]) -> tuple[str, str]:
+        root = key
+        while leader[root] != root:
+            root = leader[root]
+        while leader[key] != root:  # point the keys passed straight at the group, so a later look-up is short
+            leader[key], key = root, leader[key]
+        return root
+
     for item in items:
         if _norm(item.get("source_type")) == "authored" and _norm(item.get("information_type")) != "primary":
             continue
         named = (("id", "source_id"), ("id", "derived_from"), ("text", "citation"))
         keys = {(kind, name) for kind, k in named if (name := " ".join(_norm(item.get(k)).split()).rstrip("."))}
-        if keys:
-            same = [g for g in groups if g & keys]
-            groups = [g for g in groups if not g & keys] + [keys.union(*same)]
-    return len(groups)
+        joined = None
+        for key in keys:  # one entry's own keys name one source, so they all join each other
+            leader.setdefault(key, key)
+            root = group_of(key)
+            if joined is None:
+                joined = root
+            elif root != joined:
+                leader[root] = joined
+    return len({group_of(key) for key in leader})
 
 
 def _support(items: list[dict[str, Any]], originals_extant: bool) -> tuple[int, bool]:
@@ -98,9 +115,15 @@ def _support(items: list[dict[str, Any]], originals_extant: bool) -> tuple[int, 
     Returns the number of independent sources (2 is enough) and whether an original record and
     primary information are among them.
     """
+    # Grouped in one pass. Taking the distinct values first and then filtering the ledger for each of
+    # them reads the whole ledger once per value, which for a ledger of n differing values is n passes.
+    backing_by_value: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for it in items:
+        if value := _claim_value(it).lower():
+            backing_by_value[value].append(it)
+
     best = (0, False)
-    for value in {_claim_value(it).lower() for it in items} - {""}:
-        backing = [it for it in items if _claim_value(it).lower() == value]
+    for backing in backing_by_value.values():
         close = not originals_extant or (
             any(_norm(it.get("source_type")) == "original" for it in backing)
             and any(_norm(it.get("information_type")) == "primary" for it in backing)

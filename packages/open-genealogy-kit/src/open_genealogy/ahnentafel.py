@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .gedcom import GedcomTree, _build_parent_map
+from .gedcom import GedcomTree, _build_parent_map, _shown_xref, resolve_xref
 from .privacy import redact_tree
 
 MAX_AHNENTAFEL_GENERATIONS = 12
@@ -51,6 +51,7 @@ def build_ahnentafel_tracker(
     Detects pedigree collapse (duplicate ``xref`` across multiple Ahnentafel numbers) and
     surfaces brick-wall ancestors (known individuals missing one or both parents).
     """
+    root_xref = resolve_xref(tree, root_xref)  # a caller may hold the name the file had, which may be free text
     if isinstance(max_generations, bool) or not isinstance(max_generations, int) or max_generations < 1:
         raise ValueError("max_generations must be a positive integer")
     capped_gen = min(max_generations, MAX_AHNENTAFEL_GENERATIONS)
@@ -60,7 +61,7 @@ def build_ahnentafel_tracker(
     individuals: dict[str, dict[str, Any]] = data.get("individuals", {})
 
     if root_xref not in individuals:
-        raise ValueError(f"Root XREF {root_xref!r} not found in GEDCOM tree")
+        raise ValueError(f"Root XREF {_shown_xref(root_xref)} not found in GEDCOM tree")
 
     parent_map = _build_parent_map(tree.individuals, tree.families)  # a redacted child no longer tells who adopted it
 

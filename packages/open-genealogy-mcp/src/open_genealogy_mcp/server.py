@@ -237,6 +237,24 @@ def _decode_header(value: str | None) -> str | None:
         return None
 
 
+def _versions_named_in(payload: Any) -> list[str]:
+    """Every protocol version the body itself names: of a lone message, or of each entry of a batch.
+
+    A batch has no single request to read, so reading one left every entry of a batch unexamined. The
+    caller compares each of these with the header and so has to see them all, not the first.
+    """
+    named: list[str] = []
+    for item in payload if isinstance(payload, list) else [payload]:
+        if not isinstance(item, dict):
+            continue
+        params = item.get("params") if isinstance(item.get("params"), dict) else {}
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        stated = meta.get(META_VERSION)
+        if isinstance(stated, str):
+            named.append(stated)
+    return named
+
+
 def _to_wire(message: Any) -> bytes:
     """One line of UTF-8 JSON. Half characters (lone surrogates) have no UTF-8 form and become '?'."""
     return json.dumps(message, ensure_ascii=False, allow_nan=False).encode("utf-8", errors="replace")
@@ -1718,14 +1736,17 @@ def make_http_server(
                 return ", ".join(values).strip(" \t") if values else None
 
             version = header("MCP-Protocol-Version")
+            in_body = _versions_named_in(message)
+            # Named in the header or in the body, it is the same version and it has no batches. The
+            # header alone was read here, so a batch that named it in its own entries was answered.
+            if isinstance(message, list) and (version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in in_body)):
+                raise _RpcError(-32600, "This protocol version has no batches", status=HTTPStatus.BAD_REQUEST)
             request = message if isinstance(message, dict) and "id" in message else {}
             method = request.get("method")
             params = request.get("params") if isinstance(request.get("params"), dict) else {}
-            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
-            pairs = [("MCP-Protocol-Version", version, meta.get(META_VERSION))]
+            # One pair per version the body names, so that every entry of a batch is compared, not one.
+            pairs = [("MCP-Protocol-Version", version, named) for named in in_body]
             if version in STATELESS_PROTOCOL_VERSIONS:
-                if isinstance(message, list):
-                    raise _RpcError(-32600, "This protocol version has no batches", status=HTTPStatus.BAD_REQUEST)
                 pairs.append(("Mcp-Method", header("Mcp-Method"), method))
                 if method in ("tools/call", "resources/read"):
                     target = params.get("name" if method == "tools/call" else "uri")

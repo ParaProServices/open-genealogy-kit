@@ -168,7 +168,8 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
     dawes_record = (_val(fields, "record_type") or "final roll").lower()
     if stype == "dawes_roll":
         if dawes_record not in _DAWES_RECORDS:
-            raise ValueError(f"Unsupported record_type {dawes_record!r}. Supported: {', '.join(_DAWES_RECORDS)}")
+            # The value the caller sent is left out: listing what is supported says all this needs to.
+            raise ValueError(f"Unsupported record_type. Supported: {', '.join(_DAWES_RECORDS)}")
         if dawes_record != "final roll":  # refused and doubtful applicants never got a roll number
             del required["roll_number"]
 

@@ -195,6 +195,44 @@ def test_http_headers_repeat_the_body(post, message, headers, status, code):
     assert (got, reply["id"], reply.get("error", {}).get("code")) == (status, 1, code)
 
 
+def stateless(method, req_id, version=NEW):
+    """One request that names its protocol version in its own body, as a stateless request does."""
+    return rpc(method, None, {VERSION: version, ABILITIES: {}}, req_id=req_id)
+
+
+@pytest.mark.parametrize(
+    ("message", "headers"),
+    [
+        ([stateless("tools/list", 1), stateless("ping", 2)], {}),
+        ([stateless("tools/list", 1), stateless("ping", 2)], heads(version="2025-06-18")),
+        ([rpc("ping", req_id=1), stateless("tools/list", 2)], {}),
+        ([stateless("tools/list", 1)], heads(version=None)),
+    ],
+)
+def test_a_batch_that_names_the_version_without_batches_is_refused(post, message, headers):
+    """The version read was the one in the headers, so a batch whose own items named the version that
+    has no batches was served. Every item is read now, and naming it anywhere refuses the batch."""
+    status, reply = post(message, headers)
+    assert status == 400, f"served with {status}: {reply}"
+    assert reply["error"]["code"] == -32600, reply
+
+
+def test_control_a_batch_under_a_version_that_has_batches_is_still_served(post):
+    """The refusal is of the one version that forbids batches, not of batches."""
+    assert post([rpc("ping", req_id=1)], heads(version="2025-03-26")) == (
+        200,
+        [{"jsonrpc": "2.0", "id": 1, "result": {}}],
+    )
+    status, reply = post([rpc("ping", req_id=1), rpc("ping", req_id=2)], heads(version="2025-11-25"))
+    assert (status, [item["id"] for item in reply]) == (200, [1, 2])
+
+
+def test_control_a_lone_request_under_the_version_without_batches_still_works(post):
+    """It is the batch that is refused, not the version."""
+    status, reply = post(modern("tools/list"), heads("tools/list"))
+    assert (status, "error" in reply) == (200, False)
+
+
 def test_http_batches_and_notifications(post):
     note = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}
     assert post(note, heads()) == (202, None)

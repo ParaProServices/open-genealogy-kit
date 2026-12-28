@@ -19,6 +19,7 @@ from typing import Any
 
 from open_genealogy.atlas import build_atlas_payload
 from open_genealogy.epistemic import apply_atomic_delta
+from open_genealogy import gedcom as gedcom_module
 from open_genealogy.gedcom import GedcomTree, diff_trees, parse_gedcom, validate_gedcom
 from open_genealogy.pii_guard import check_zero_name_outbound, scan_text_for_pii
 from open_genealogy.privacy import redact_tree
@@ -27,10 +28,22 @@ from open_genealogy.vault_validator import validate_markdown_vault
 Work = Callable[[], Any]
 
 
+RUNS = 5  # of every measurement, so that both halves of a comparison are filtered alike
+RUN_BUDGET = 5.0  # seconds, a guard against a case far slower than any here -- not a per-case setting
+
+
 def seconds(work: Work) -> float:
-    """The fastest of five runs, or of fewer when they take long: other programs can only slow a run down."""
+    """The fastest of RUNS runs: other programs can only slow a run down, so the fastest is the truest.
+
+    Both halves of a comparison get the same number of runs. The budget was one second, and the large
+    half reaches a budget first because its runs are the longer ones: on a busy machine it was measured
+    from fewer runs than the small half, so the small number was the better filtered of the two and the
+    ratio between them rose even where the code was linear. The guard that remains is far above any
+    case here, so it bounds a pathological one without deciding an ordinary one. This costs more runs
+    on a busy machine, which is the trade: a suite that reds at random costs every later reader more.
+    """
     runs: list[float] = []
-    while len(runs) < 5 and sum(runs) < 1:
+    while len(runs) < RUNS and sum(runs) < RUN_BUDGET:
         start = time.perf_counter()
         work()
         runs.append(time.perf_counter() - start)
@@ -81,6 +94,33 @@ def validation(records: list[list[str]]) -> Work:
 def comparison(records: list[list[str]], other_records: list[list[str]]) -> Work:
     people, others = tree(records), tree(other_records)
     return lambda: diff_trees(people, others, reference_year=2026)
+
+
+class MeasurementTests(unittest.TestCase):
+    """The harness itself, because a comparison is only as sound as the two numbers it compares."""
+
+    def test_a_quick_and_a_slow_measurement_get_the_same_number_of_runs(self):
+        """The budget in seconds was reached by the large half of a comparison first, its runs being the
+        longer ones: on a busy machine it was measured from fewer runs than the small half, so the small
+        number was the better filtered of the two and the ratio between them rose where the code was
+        linear. Two of the tests below then failed at random rather than on a regression.
+        """
+        counted = {}
+        for label, pause in (("quick", 0.0), ("slow", 0.34)):
+            runs = []
+
+            def work(runs=runs, pause=pause):
+                runs.append(1)
+                time.sleep(pause)
+
+            seconds(work)
+            counted[label] = len(runs)
+        self.assertEqual(
+            counted["quick"],
+            counted["slow"],
+            f"a quick measurement ran {counted['quick']} times and a slow one {counted['slow']}",
+        )
+        self.assertGreaterEqual(counted["slow"], 3, "and a slow measurement is still the fastest of several runs")
 
 
 class GrowthTests(unittest.TestCase):
@@ -196,6 +236,70 @@ class GrowthTests(unittest.TestCase):
             with self.subTest(work_for.__name__):
                 self.assert_linear(seconds, work_for, 400)
 
+    def test_a_person_is_not_compared_with_every_namesake_in_the_other_tree(self) -> None:
+        """Names are indexed by sound, so a tree of people who sound alike put them all in one entry.
+
+        Each person of the other tree was then compared with all of them. Counted rather than timed: at
+        the published code this was 2,500 comparisons for 50 people against 50, 10,000 for 100 and
+        33,400 for 200 -- the square of the tree, exactly.
+        """
+
+        def alike(n: int, year_base: int, parent: str, surname: str, given: str) -> list[list[str]]:
+            # Smith and Smyth share a Soundex code and so do Jon and John, so every pair is a candidate;
+            # the years are far enough apart and the parents different enough that none is ever a match,
+            # which is the case that makes the whole index entry be read for every person.
+            return [
+                record
+                for i in range(n)
+                for record in (
+                    person(i, f"{given} /{surname}/", f"1 FAMC @F{i}@", born=year_base + i, died=year_base + 60 + i),
+                    [f"0 @F{i}@ FAM", f"1 HUSB @P{i}@", f"1 CHIL @I{i}@"],
+                    person(1000 + i, f"Pa /{parent}{i}/", born=800, died=860),
+                )
+            ]
+
+        def comparisons(n: int, **options: Any) -> int:
+            counted = 0
+            real = gedcom_module._match_score
+
+            def counting(a: Any, b: Any) -> int:
+                nonlocal counted
+                counted += 1
+                return real(a, b)
+
+            ours = tree(alike(n, 1000, "Quill", "Smith", "Jon"))
+            theirs = tree(alike(n, 1400, "Rook", "Smyth", "John"))
+            gedcom_module._match_score = counting  # type: ignore[assignment]
+            try:
+                diff_trees(ours, theirs, reference_year=2026, **options)
+            finally:
+                gedcom_module._match_score = real  # type: ignore[assignment]
+            return counted
+
+        small, large = comparisons(50, max_candidates=20), comparisons(200, max_candidates=20)
+        self.assertLess(large, 8 * small, f"{small} comparisons for 50 people, {large} for 200")
+        self.assertLessEqual(large, 200 * 20, "nobody is compared with more candidates than the ceiling allows")
+
+    def test_a_comparison_that_was_cut_short_says_so(self) -> None:
+        def pair(n: int) -> tuple[GedcomTree, GedcomTree]:
+            return (
+                tree([person(i, "Jon /Smith/", born=1000 + i, died=1060 + i) for i in range(n)]),
+                tree([person(i, "John /Smyth/", born=1400 + i, died=1460 + i) for i in range(n)]),
+            )
+
+        ours, theirs = pair(40)
+        self.assertTrue(diff_trees(ours, theirs, reference_year=2026, max_candidates=5)["truncated"])
+        # The control: below the ceiling nothing is cut, and the answer says that too.
+        full = diff_trees(ours, theirs, reference_year=2026)
+        self.assertFalse(full["truncated"])
+        self.assertEqual(full["summary"], diff_trees(ours, theirs, reference_year=2026, max_candidates=1000)["summary"])
+
+    def test_a_ceiling_of_nought_is_refused(self) -> None:
+        ours = tree([person(1, "Jon /Smith/")])
+        with self.assertRaises(ValueError) as raised:
+            diff_trees(ours, ours, reference_year=2026, max_candidates=0)
+        self.assertIn("max_candidates", str(raised.exception))
+
     def test_atlas_of_people_from_one_place(self) -> None:
         """Each person was looked for among all the others who were born at the same place."""
 
@@ -240,6 +344,30 @@ class GrowthTests(unittest.TestCase):
 
             with self.subTest(unit):
                 self.assert_linear(seconds, runs, 2500)
+
+    def test_scan_of_many_addresses_beside_placeholders(self) -> None:
+        """Each address was compared with each placeholder: 600 KB of them, with one tag, took 17 seconds."""
+
+        def one_domain(i: int) -> str:
+            return f"{word(i)}{i}@example.com {word(i)}{i}@family.test"
+
+        def many_domains(i: int) -> str:
+            return f"noreply@{word(i)}{i}.test {word(i)}@{word(i)}{i}.test"
+
+        for pair in (one_domain, many_domains):
+
+            def text(n: int, pair: Callable[[int], str] = pair) -> Work:
+                page = "<br>" + "\n".join(map(pair, range(n)))
+                return lambda: scan_text_for_pii(page)
+
+            with self.subTest(pair.__name__):
+                self.assert_linear(seconds, text, 2_500)
+
+        def long_domain(n: int) -> Work:
+            page = "<br>support@example.com jane@" + "a." * n + "test"
+            return lambda: scan_text_for_pii(page)
+
+        self.assert_linear(seconds, long_domain, 20_000)
 
     def test_links_that_are_never_closed(self) -> None:
         """8,000 characters of "[[" kept the validator busy for 0.7 seconds, 60,000 for more than 20."""

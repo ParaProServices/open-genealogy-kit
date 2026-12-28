@@ -4,7 +4,7 @@ description: "Generate structured Evidence Explained-style footnotes, short note
 license: MIT
 metadata:
   author: "ParaProServices"
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Evidence Explained Citation Formatting

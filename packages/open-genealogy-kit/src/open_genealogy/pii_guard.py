@@ -5,19 +5,24 @@ Zero third-party dependencies — 100% Python standard library.
 
 from __future__ import annotations
 
+import bz2
 import codecs
+import gzip
 import html
 import itertools
+import lzma
 import os
 import re
+import stat
 import struct
 import tarfile
 import urllib.parse
 import zipfile
 import zlib
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from .gedcom import decode_gedcom
 from .privacy import (
@@ -60,6 +65,10 @@ _PNG_KEEP_CHUNKS = frozenset(
     {b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB", b"cICP", b"mDCV", b"cLLI", b"bKGD", b"hIST", b"pHYs", b"sPLT", b"acTL", b"fcTL", b"fdAT"}
 )
 _PNG_MAX_CHUNK_LEN = 0x7FFFFFFF
+DEFAULT_MAX_MEMBERS = 10_000  # read from one archive
+DEFAULT_MAX_TOTAL_BYTES = 200 * 1024 * 1024  # read by one scan, all files together
+DEFAULT_MAX_FILES = 5_000  # read from one folder tree
+DEFAULT_MAX_FINDINGS = 1_000  # listed by one scan; every finding is still counted
 _ZIP_SUFFIXES = (".zip", ".whl", ".mcpb")
 _TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 _NAME_FIELD_RE = re.compile(r"(?:last|first|given|family|maiden|middle|full)[ _-]?names?|surnames?|forenames?|\b[fl]name\b|\bgiven\b|person", re.IGNORECASE)
@@ -294,6 +303,39 @@ def _is_safe_placeholder_email(email: str) -> bool:
     return any(low.endswith(dom) for dom in _SAFE_EMAIL_DOMAINS)
 
 
+def _addresses(text: str) -> Iterator[tuple[str, str]]:
+    """Every e-mail address ``text`` holds, as (whole address, domain)."""
+    for m in _EMAIL_RE.finditer(text):
+        local = _LOCAL_PART_RE.search(text[max(0, m.start() - 64) : m.start()])
+        if local:
+            yield local.group() + m.group(), m.group(1)
+
+
+def _placeholder_finder(placeholders: Iterable[str]) -> Callable[[str], bool]:
+    """Whether an address holds one of ``placeholders``, without comparing it with each of them.
+
+    Both hold one "@", so a placeholder can only stand where the two meet: its domain begins the domain of
+    the address, and its local part ends the local part of the address.
+    """
+    locals_by_domain: defaultdict[str, set[str]] = defaultdict(set)
+    for placeholder in placeholders:
+        local, _, domain = placeholder.partition("@")
+        locals_by_domain[domain].add(local)
+    lengths = sorted({len(domain) for domain in locals_by_domain})
+
+    def holds(address: str) -> bool:
+        local, _, domain = address.partition("@")
+        for length in lengths:
+            if length > len(domain):
+                break
+            known = locals_by_domain.get(domain[:length])
+            if known and any(local[start:] in known for start in range(len(local))):
+                return True
+        return False
+
+    return holds
+
+
 def _deny_patterns(denylist: str | Iterable[str]) -> list[tuple[int, str, re.Pattern[str]]]:
     """Return (length, last word, pattern for folded text) of every term."""
     patterns = []
@@ -328,15 +370,48 @@ def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str
     text = _AT_RE.sub("@", html.unescape(text))
 
     findings: list[dict[str, Any]] = []
-    for m in _EMAIL_RE.finditer(text):
-        local = _LOCAL_PART_RE.search(text[max(0, m.start() - 64) : m.start()])
-        if local and not _is_safe_placeholder_email(local.group() + m.group()):
-            findings.append({"source": source, "kind": "personal_email", "match_preview": f"***@{m.group(1)}"})
-    for _ssn in _SSN_RE.finditer(text):
-        findings.append({"source": source, "kind": "ssn_pattern", "match_preview": "***-**-****"})
-    for kind, pattern in _SECRET_RES:
-        if pattern.search(text):
-            findings.append({"source": source, "kind": kind, "match_preview": "<redacted>"})
+    seen: set[tuple[str, str]] = set()
+
+    def report(kind: str, preview: str, *, only_if_new: bool) -> None:
+        """Record a finding; a further reading of the text adds only what the text itself did not show."""
+        if only_if_new and (kind, preview) in seen:
+            return
+        seen.add((kind, preview))
+        findings.append({"source": source, "kind": kind, "match_preview": preview})
+
+    # The same text, read the ways a person reads it. Markup and a percent escape cut a value in two
+    # without a reader noticing, and a pattern sees only what is written, so each pattern below is run
+    # over every reading -- which is what used to happen for the name list alone. Markup goes twice:
+    # with a space, which keeps two words apart, and without one, which puts a cut word together again.
+    readings: list[tuple[str, bool]] = [(text, False)]
+    if "<" in text:
+        readings += [(_MARKUP_RE.sub(" ", text), False), (_MARKUP_RE.sub("", text), True)]
+    if (as_read := _plain_reading(text)) != text:
+        readings.append((as_read, True))  # it mends a word a tag or a line break cut, so it glues too
+
+    # Reading a text without putting a space in place of what is taken out is what puts a cut address
+    # back together, and it also sticks a neighbouring word to the address beside it. An ordinary page
+    # writes a placeholder address next to a word or a tag, so an address that holds a placeholder the
+    # unglued readings show on its own is that placeholder with a neighbour stuck to it, not a new
+    # address. Only a glued reading is filtered; the text as written and the spaced reading are not,
+    # so an address a reader can see is still reported.
+    holds_placeholder = _placeholder_finder(
+        address for reading, glued in readings if not glued for address, _ in _addresses(reading) if _is_safe_placeholder_email(address)
+    )
+
+    for index, (reading, glued) in enumerate(readings):
+        only_if_new = index > 0
+        for address, domain in _addresses(reading):
+            if _is_safe_placeholder_email(address):
+                continue
+            if glued and holds_placeholder(address):
+                continue
+            report("personal_email", f"***@{domain}", only_if_new=only_if_new)
+        for _ssn in _SSN_RE.finditer(reading):
+            report("ssn_pattern", "***-**-****", only_if_new=only_if_new)
+        for kind, pattern in _SECRET_RES:
+            if pattern.search(reading):
+                report(kind, "<redacted>", only_if_new=only_if_new)
     if deny:
         if "<" in text:  # <given>Casey</given><surname>Rivera</surname>
             text += "\n|\n" + _MARKUP_RE.sub(" ", text)
@@ -384,10 +459,121 @@ def _blob_text(blob: bytes) -> str | None:
         return blob.decode("utf-16", errors="replace") if utf16 else blob.decode("utf-8", errors="open_genealogy.stray_byte")
 
 
+def _read_regular_file_head(fp: Path, max_bytes: int) -> bytes | None:
+    """Up to ``max_bytes`` + 1 bytes of ``fp``, or None when it is not a regular file this may read.
+
+    O_NONBLOCK: opening a named pipe for reading waits until somebody opens the other end, so a scan
+    that walks a folder and opens what it finds stops for as long as the pipe's owner likes. Checking
+    for a regular file cannot help on its own, because the check runs after the open that is already
+    waiting -- the open itself has to say that it will not wait. This is the MCP server's GEDCOM reader
+    (``_read_regular_gedcom_file``), which has done it this way all along.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(str(fp), flags)
+    except OSError:
+        return None  # gone, forbidden, or a door we will not hold open
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while total <= max_bytes:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def _is_link(path: Path) -> bool:
     """True for a symlink, and for a Windows junction, which ``Path.is_symlink`` does not report."""
     # 0xA0000003 is stat.IO_REPARSE_TAG_MOUNT_POINT, a constant that exists only on Windows.
     return path.is_symlink() or (os.path.lexists(path) and getattr(path.lstat(), "st_reparse_tag", 0) == 0xA0000003)
+
+
+class _BoundedFindings(list):  # type: ignore[type-arg]
+    """The findings of one scan: the first ``limit`` of them listed, all of them counted.
+
+    ``clean`` and the count are read from ``total``, never from the length of the list. Bounding the
+    list while a verdict still read its length would make a scan of very many findings answer with a
+    small count, and one bounded to nothing answer clean -- wrong in the direction that looks safe.
+    """
+
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.limit = limit
+        self.total = 0
+
+    def append(self, finding: dict[str, Any]) -> None:
+        self.total += 1  # counted first, so the ceiling can never change the count
+        if len(self) < self.limit:
+            super().append(finding)
+
+    def extend(self, findings: Iterable[dict[str, Any]]) -> None:
+        """The route the scan actually uses: one source's findings at a time."""
+        for finding in findings:
+            self.append(finding)
+
+
+class _CeilingReached(Exception):
+    """A compressed tar would have to be unpacked past what the scan was given to read."""
+
+
+class _Unpacked:
+    """A compressed stream that is unpacked up to ``ceiling`` bytes and no further.
+
+    A tar has no list of its members: finding the next one means unpacking everything before it, and a
+    member's own header may be of any size. So the ceiling has to sit under the tar reader, where every
+    unpacked byte passes, and not beside the members, which are only known once the cost is paid.
+    """
+
+    def __init__(self, stream: Any, ceiling: int) -> None:
+        self._stream = stream
+        self._ceiling = ceiling
+        self.unpacked = 0
+
+    def _within(self, end: int) -> None:
+        if end > self._ceiling:
+            raise _CeilingReached
+        self.unpacked = max(self.unpacked, end)
+
+    def read(self, size: int) -> bytes:
+        self._within(self._stream.tell() + size)
+        try:
+            return self._stream.read(size)
+        except (EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
+            raise tarfile.ReadError(f"the compressed archive could not be read: {exc}") from exc
+
+    def seek(self, position: int) -> int:
+        self._within(position)
+        try:
+            return self._stream.seek(position)
+        except (EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
+            raise tarfile.ReadError(f"the compressed archive could not be read: {exc}") from exc
+
+    def tell(self) -> int:
+        return self._stream.tell()
+
+    def seekable(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+def _open_compressed(path: Path, head: bytes) -> Any:
+    """The unpacked stream of a gzip, bzip2 or xz file, told by its first bytes; None for anything else."""
+    if head.startswith(b"\x1f\x8b"):
+        return gzip.open(path, "rb")
+    if head.startswith(b"BZh"):
+        return bz2.open(path, "rb")
+    if head.startswith((b"\xfd7zXZ", b"\x5d\x00\x00")):
+        return lzma.open(path, "rb")
+    return None
 
 
 def scan_path_for_pii(
@@ -395,15 +581,40 @@ def scan_path_for_pii(
     *,
     denylist: str | Iterable[str] = (),
     max_file_bytes: int = 2_000_000,
+    max_members: int = DEFAULT_MAX_MEMBERS,
+    max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+    max_findings: int = DEFAULT_MAX_FINDINGS,
 ) -> dict[str, Any]:
     """Scan a file, a directory, a zip-based file or a tar archive for PII and secrets.
 
     File and member names are scanned too. ``clean`` speaks only for what was read: ``complete`` is False when
-    something was skipped (too large, binary, a link). Pictures count as binary: their metadata is not read.
+    something was skipped (too large, binary, a link, or past one of the ceilings below). Pictures count as
+    binary: their metadata is not read.
     Directories named .git, __pycache__, .pytest_cache, .ruff_cache and node_modules are left out.
+
+    ``max_file_bytes`` bounds one file, which on its own bounds nothing: a thousand bounded members of an
+    archive, or a folder of a million files, are not bounded by it. ``max_members`` bounds the members read
+    from one archive, ``max_files`` the files read from a folder, and ``max_total_bytes`` what is read
+    altogether -- the last is what an archive that unpacks to far more than it holds runs into. A compressed
+    tar has to be unpacked to be walked at all, so there everything unpacked counts, also what is passed over,
+    and unpacking stops at most one ``max_file_bytes`` beyond the ceiling. Reaching any of them makes
+    ``complete`` False, because the one thing a half-finished scan must never answer is a bare "clean", and
+    counts what was left into ``skipped_over_limit``. The rest of a tar that was not unpacked counts as one,
+    since how many members it holds is not known.
+
+    ``max_findings`` bounds how many findings are listed, never how many are counted: ``finding_count``
+    and ``clean`` speak for every finding, and ``findings_truncated`` says whether the list was cut.
     """
-    if isinstance(max_file_bytes, bool) or not isinstance(max_file_bytes, int) or max_file_bytes < 1:
-        raise ValueError("max_file_bytes must be a positive integer")
+    for name, limit in (
+        ("max_file_bytes", max_file_bytes),
+        ("max_members", max_members),
+        ("max_total_bytes", max_total_bytes),
+        ("max_files", max_files),
+        ("max_findings", max_findings),
+    ):
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError(f"{name} must be a positive integer")
 
     path = Path(target)
     if path.is_symlink():
@@ -412,13 +623,20 @@ def scan_path_for_pii(
         raise FileNotFoundError(f"Scan target not found: {path}")
 
     deny = _deny_patterns(denylist)
-    findings: list[dict[str, Any]] = []
+    findings = _BoundedFindings(max_findings)
     files_scanned = 0
-    skipped = {"oversized": 0, "binary": 0, "symlinks": 0}
+    skipped = {"oversized": 0, "binary": 0, "symlinks": 0, "over_limit": 0, "not_a_file": 0}
+    read_so_far = {"bytes": 0, "files": 0}
+
+    def _spent() -> bool:
+        """Whether everything this scan was given to read has been read."""
+        return read_so_far["bytes"] >= max_total_bytes
+
     ignore_dirs = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules"})
 
     def _scan(label: str, name: str, blob: bytes) -> None:
         nonlocal files_scanned
+        read_so_far["bytes"] += len(blob)
         findings.extend(_scan_text(name, f"{label} (file name)", deny))
         if len(blob) > max_file_bytes:
             skipped["oversized"] += 1
@@ -430,6 +648,35 @@ def scan_path_for_pii(
         files_scanned += 1
         findings.extend(_scan_text(text, label, deny))
 
+    def _scan_tar(fp: Path, head: bytes) -> None:
+        before = read_so_far["bytes"]
+        compressed = _open_compressed(fp, head)
+        # One file's worth over, as for a zip, whose last member may cross the ceiling too.
+        unpacked = _Unpacked(compressed, max_total_bytes - before + max_file_bytes) if compressed is not None else None
+        try:
+            with tarfile.open(fp, "r:") if unpacked is None else tarfile.open(fileobj=unpacked, mode="r:") as tf:
+                position = 0
+                for member in tf:  # one at a time: a list of them would unpack the whole archive first
+                    if not member.isfile():
+                        continue
+                    if position >= max_members or _spent():
+                        skipped["over_limit"] += 1
+                        continue
+                    position += 1
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        with extracted:
+                            # Without the buffer, whose reading ahead differs by Python version and could
+                            # itself run into the ceiling.
+                            data = extracted.raw.read(max_file_bytes + 1)
+                            _scan(f"{fp.name}!{member.name}", member.name, data)
+        except _CeilingReached:
+            skipped["over_limit"] += 1
+        finally:
+            if unpacked is not None:
+                read_so_far["bytes"] = max(read_so_far["bytes"], before + unpacked.unpacked)
+                unpacked.close()
+
     def _scan_file(fp: Path) -> None:
         if _is_link(fp):
             skipped["symlinks"] += 1
@@ -437,21 +684,21 @@ def scan_path_for_pii(
         # Names above the target belong to the machine, not to what is scanned.
         name = fp.relative_to(path).as_posix() if fp != path else fp.name
         suffixes = "".join(fp.suffixes).lower()
-        with fp.open("rb") as fh:
-            blob = fh.read(max_file_bytes + 1)
+        blob = _read_regular_file_head(fp, max_file_bytes)
+        if blob is None:
+            skipped["not_a_file"] += 1
+            return
         if suffixes.endswith(_ZIP_SUFFIXES) or (blob.startswith(b"PK") and zipfile.is_zipfile(fp)):  # also .gdz, .docx, .epub
             with zipfile.ZipFile(fp, "r") as zf:
-                for info in zf.infolist():
-                    if not info.is_dir():
-                        with zf.open(info, "r") as member_fh:
-                            _scan(f"{fp.name}!{info.filename}", info.filename, member_fh.read(max_file_bytes + 1))
+                members = [info for info in zf.infolist() if not info.is_dir()]
+                for position, info in enumerate(members):
+                    if position >= max_members or _spent():
+                        skipped["over_limit"] += len(members) - position
+                        break
+                    with zf.open(info, "r") as member_fh:
+                        _scan(f"{fp.name}!{info.filename}", info.filename, member_fh.read(max_file_bytes + 1))
         elif suffixes.endswith(_TAR_SUFFIXES):
-            with tarfile.open(fp, "r:*") as tf:
-                for member in tf.getmembers():
-                    extracted = tf.extractfile(member) if member.isfile() else None
-                    if extracted is not None:
-                        with extracted:
-                            _scan(f"{fp.name}!{member.name}", member.name, extracted.read(max_file_bytes + 1))
+            _scan_tar(fp, blob)
         else:
             _scan(str(fp), name, blob)
             return
@@ -460,7 +707,7 @@ def scan_path_for_pii(
     def _raise(exc: OSError) -> None:
         raise exc
 
-    if path.is_file():
+    if not path.is_dir():  # a pipe, a device or a socket is not a file, and is refused by _scan_file
         _scan_file(path)
     else:
         for dirpath, dirnames, filenames in os.walk(path, onerror=_raise, followlinks=False):
@@ -475,16 +722,24 @@ def scan_path_for_pii(
                 kept.append(d)
             dirnames[:] = kept
             for fname in sorted(filenames):
+                if read_so_far["files"] >= max_files or _spent():
+                    skipped["over_limit"] += 1
+                    continue
+                read_so_far["files"] += 1
                 _scan_file(cur / fname)
 
+    # From the count, never from the list, which stops at max_findings.
     return {
-        "clean": len(findings) == 0,
+        "clean": findings.total == 0,
         "complete": not any(skipped.values()),
         "target": str(path),
         "files_scanned": files_scanned,
         "skipped_oversized": skipped["oversized"],
         "skipped_binary": skipped["binary"],
         "skipped_symlinks": skipped["symlinks"],
-        "finding_count": len(findings),
-        "findings": findings,
+        "skipped_over_limit": skipped["over_limit"],
+        "skipped_not_a_file": skipped["not_a_file"],
+        "finding_count": findings.total,
+        "findings_truncated": findings.total > len(findings),
+        "findings": list(findings),
     }
