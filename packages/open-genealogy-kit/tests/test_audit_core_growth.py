@@ -345,6 +345,30 @@ class GrowthTests(unittest.TestCase):
             with self.subTest(unit):
                 self.assert_linear(seconds, runs, 2500)
 
+    def test_scan_of_many_addresses_beside_placeholders(self) -> None:
+        """Each address was compared with each placeholder: 600 KB of them, with one tag, took 17 seconds."""
+
+        def one_domain(i: int) -> str:
+            return f"{word(i)}{i}@example.com {word(i)}{i}@family.test"
+
+        def many_domains(i: int) -> str:
+            return f"noreply@{word(i)}{i}.test {word(i)}@{word(i)}{i}.test"
+
+        for pair in (one_domain, many_domains):
+
+            def text(n: int, pair: Callable[[int], str] = pair) -> Work:
+                page = "<br>" + "\n".join(map(pair, range(n)))
+                return lambda: scan_text_for_pii(page)
+
+            with self.subTest(pair.__name__):
+                self.assert_linear(seconds, text, 2_500)
+
+        def long_domain(n: int) -> Work:
+            page = "<br>support@example.com jane@" + "a." * n + "test"
+            return lambda: scan_text_for_pii(page)
+
+        self.assert_linear(seconds, long_domain, 20_000)
+
     def test_links_that_are_never_closed(self) -> None:
         """8,000 characters of "[[" kept the validator busy for 0.7 seconds, 60,000 for more than 20."""
         for before, unit, size in (("", "[[", 1000), ("", "[[a|", 1000), ("", "[[a\n", 1000), ("aliases: [", "[[,", 5000)):

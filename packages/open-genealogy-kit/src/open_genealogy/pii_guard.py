@@ -20,6 +20,7 @@ import urllib.parse
 import zipfile
 import zlib
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -310,6 +311,31 @@ def _addresses(text: str) -> Iterator[tuple[str, str]]:
             yield local.group() + m.group(), m.group(1)
 
 
+def _placeholder_finder(placeholders: Iterable[str]) -> Callable[[str], bool]:
+    """Whether an address holds one of ``placeholders``, without comparing it with each of them.
+
+    Both hold one "@", so a placeholder can only stand where the two meet: its domain begins the domain of
+    the address, and its local part ends the local part of the address.
+    """
+    locals_by_domain: defaultdict[str, set[str]] = defaultdict(set)
+    for placeholder in placeholders:
+        local, _, domain = placeholder.partition("@")
+        locals_by_domain[domain].add(local)
+    lengths = sorted({len(domain) for domain in locals_by_domain})
+
+    def holds(address: str) -> bool:
+        local, _, domain = address.partition("@")
+        for length in lengths:
+            if length > len(domain):
+                break
+            known = locals_by_domain.get(domain[:length])
+            if known and any(local[start:] in known for start in range(len(local))):
+                return True
+        return False
+
+    return holds
+
+
 def _deny_patterns(denylist: str | Iterable[str]) -> list[tuple[int, str, re.Pattern[str]]]:
     """Return (length, last word, pattern for folded text) of every term."""
     patterns = []
@@ -369,16 +395,16 @@ def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str
     # unglued readings show on its own is that placeholder with a neighbour stuck to it, not a new
     # address. Only a glued reading is filtered; the text as written and the spaced reading are not,
     # so an address a reader can see is still reported.
-    placeholders = {
+    holds_placeholder = _placeholder_finder(
         address for reading, glued in readings if not glued for address, _ in _addresses(reading) if _is_safe_placeholder_email(address)
-    }
+    )
 
     for index, (reading, glued) in enumerate(readings):
         only_if_new = index > 0
         for address, domain in _addresses(reading):
             if _is_safe_placeholder_email(address):
                 continue
-            if glued and any(placeholder in address for placeholder in placeholders):
+            if glued and holds_placeholder(address):
                 continue
             report("personal_email", f"***@{domain}", only_if_new=only_if_new)
         for _ssn in _SSN_RE.finditer(reading):
