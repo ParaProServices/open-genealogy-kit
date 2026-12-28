@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -122,6 +123,17 @@ def _word_sets(value: Any) -> list[frozenset[str]]:
         return [words for item in (value.values() if isinstance(value, dict) else value) for words in _word_sets(item)]
     words = frozenset(re.findall(r"\w+", _fold_text(str(value))))
     return [words] if words and _has_information(value) else []
+
+
+def _repeats_a_cited_wording(cited: Any, checked: Any) -> bool:
+    """Whether any checked citation repeats the wording of one the claim rests on, either way round.
+
+    The checked citations are read once. Read from inside a comprehension over the claim's own
+    citations instead, they are rebuilt for every one of those, so a claim resting on many citations
+    costs a rereading of the whole checked list for each of them.
+    """
+    checked_sets = _word_sets(checked)
+    return any(one <= other or other <= one for one in _word_sets(cited) for other in checked_sets)
 
 
 def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
@@ -336,9 +348,7 @@ def evaluate_blind_verification(
                 "message": "Verifier must record at least one independently checked citation.",
             }
         )
-    elif claim_audit["citation_count"] > 0 and not any(
-        claimed <= checked or checked <= claimed for claimed in _word_sets(claim["citations"]) for checked in _word_sets(checked_citations)
-    ):
+    elif claim_audit["citation_count"] > 0 and not _repeats_a_cited_wording(claim["citations"], checked_citations):
         issues.append(
             {
                 "code": "checked_citations_not_in_claim",
@@ -829,9 +839,14 @@ def _require_finite_number(val: Any, name: str) -> float:
 
 @contextlib.contextmanager
 def _companion_os_lock(mutex_path: Path) -> Iterator[None]:
-    """Cross-platform exclusive OS mutex on a companion file (msvcrt on Windows, flock on POSIX)."""
+    """Cross-platform exclusive OS mutex on a companion file (msvcrt on Windows, flock on POSIX).
+
+    The file is created for this user alone: on a computer with other users on it, the name of a
+    lock says which ledger somebody is working on. A mode is applied only where the system has one
+    and only when the file is new, so a file an earlier version left behind keeps the mode it has.
+    """
     mutex_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(mutex_path), os.O_CREAT | os.O_RDWR)
+    fd = os.open(str(mutex_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         if os.name == "nt":
             import msvcrt
@@ -867,9 +882,20 @@ def _when_free(change: Callable[..., object], *paths: Path) -> None:
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any], **json_options: Any) -> None:
+    """Write ``payload`` over ``path`` in one step, through a temporary file nobody else can read.
+
+    A research ledger says which family somebody is researching and a lock file holds the token that
+    releases the lock, so the temporary file is created for this user alone and widened to the mode
+    of ``path`` only once it holds the finished text. A file that does not exist yet is left at that
+    narrow mode; one that does keeps the mode its owner gave it.
+    """
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    created = False
     try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+        fd = os.open(str(tmp), flags, 0o600)
+        created = True  # O_EXCL: only a file this call made is this call's to remove again
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(payload, fh, **json_options)
             fh.flush()
             os.fsync(fh.fileno())
@@ -877,7 +903,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any], **json_options: Any)
             shutil.copymode(path, tmp)
         _when_free(os.replace, tmp, path)
     finally:
-        if tmp.exists():
+        if created and tmp.exists():
             try:
                 tmp.unlink()
             except OSError:
@@ -964,7 +990,14 @@ def release_integration_lock(lock_path: str | Path, token: str) -> dict[str, Any
             existing = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {"released": False, "reason": "corrupt_lock"}
-        if not isinstance(existing, dict) or existing.get("token") != token:
+        held = existing.get("token") if isinstance(existing, dict) else None
+        if not isinstance(held, str):
+            return {"released": False, "reason": "token_mismatch"}
+        # Bytes, not str: compare_digest refuses a string that is not ASCII, and surrogatepass because a
+        # JSON file may hold half of a surrogate pair, which no encoder takes otherwise. Either side of
+        # this comparison comes from outside -- the caller, or whatever wrote the file -- so a token that
+        # could never be a real token is answered, not raised about.
+        if not hmac.compare_digest(held.encode("utf-8", "surrogatepass"), token.encode("utf-8", "surrogatepass")):
             return {"released": False, "reason": "token_mismatch"}
         _when_free(Path.unlink, path)
         return {"released": True, "holder": existing.get("holder")}

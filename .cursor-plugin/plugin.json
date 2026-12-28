@@ -1,7 +1,7 @@
 {
   "name": "open-genealogy-kit",
   "displayName": "Open Genealogy Kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Privacy-first open-source genealogy toolkit: GEDCOM 5.5.1/7.0 validation, living-person redaction, GPS evidence auditing, Shared cM v4 DNA, citations, and open public archives.",
   "author": {
     "name": "ParaProServices"

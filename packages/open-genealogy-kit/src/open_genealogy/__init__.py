@@ -39,7 +39,7 @@ from .pii_guard import check_zero_name_outbound, scan_path_for_pii, scan_text_fo
 from .privacy import is_likely_living, redact_person, redact_tree, scrub_living_names_in_notes
 from .vault_validator import validate_markdown_vault
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "__version__",

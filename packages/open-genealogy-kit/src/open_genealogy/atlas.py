@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .ahnentafel import _distinct_sources, build_ahnentafel_tracker
-from .gedcom import GedcomTree, _build_parent_map, validate_gedcom
+from .gedcom import GedcomTree, _build_parent_map, resolve_xref, validate_gedcom
 from .privacy import redact_tree
 
 
@@ -66,7 +66,8 @@ def build_atlas_payload(
 
     validation = validate_gedcom(tree, redact_living=redact_living, reference_year=reference_year, max_lifespan=max_lifespan)
 
-    resolved_root = root_xref or _pick_default_root(tree.individuals, tree.families)
+    # Resolved here as well as in the tracker, because this name is answered back to the caller.
+    resolved_root = resolve_xref(tree, root_xref) if root_xref else _pick_default_root(tree.individuals, tree.families)
     ahnentafel: dict[str, Any] | None = None
     if resolved_root is not None:
         ahnentafel = build_ahnentafel_tracker(

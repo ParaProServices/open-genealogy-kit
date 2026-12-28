@@ -6,7 +6,8 @@ import re
 import unittest
 
 from open_genealogy.citations import SUPPORTED_SOURCE_TYPES, UNFILLED_PLACEHOLDERS, format_citation
-from open_genealogy.dna import analyze_shared_cm, check_xdna_inheritance
+from open_genealogy.dna import MAX_REPORTED_BLOCKED_HOPS, analyze_shared_cm, check_xdna_inheritance
+from open_genealogy import gps as gps_module
 from open_genealogy.gps import evaluate_gps
 
 
@@ -680,6 +681,156 @@ class TestCitations(unittest.TestCase):
                     self.assertLessEqual(set(shown), UNFILLED_PLACEHOLDERS)
                     # nothing but fixed words is left when the places are taken out: no made-up record type or series
                     self.assertNotRegex(text, r"(?i)deed|parish|service record|NARA|T529|M1186")
+
+
+class TestRejectedValuesAreNotRepeated(unittest.TestCase):
+    """A message that names every value it accepts does not also need to repeat the one it refused.
+
+    The value came from the caller, so repeating it tells them nothing they did not just send, and an
+    error text travels further than the call that made it -- into a reply, a log on the far side, a
+    bug report. Invented text here; no such person or street exists.
+    """
+
+    SENT = "Marigold of 14 Nonesuch Lane"
+
+    def test_an_unsupported_record_type_is_refused_without_being_quoted(self) -> None:
+        with self.assertRaises(ValueError) as raised:
+            format_citation("dawes_roll", {"record_type": self.SENT})
+        message = str(raised.exception)
+        # Case-folded: this value is lower-cased before it reaches the message, so a check against the
+        # text as sent would pass whether or not the value is repeated.
+        self.assertNotIn(self.SENT.lower(), message.lower())
+        self.assertIn("Supported:", message, "the reply must still say what is accepted")
+
+    def test_an_invalid_sex_marker_is_refused_without_being_quoted(self) -> None:
+        with self.assertRaises(ValueError) as raised:
+            check_xdna_inheritance(["M", self.SENT])
+        message = str(raised.exception)
+        self.assertNotIn(self.SENT, message)
+        self.assertIn("index 1", message, "the reply must still say which item was wrong")
+
+
+class TestALongPathIsAnsweredAtAFixedSize(unittest.TestCase):
+    """A caller's list is not a budget for the reply.
+
+    The length of the answer is set by this module, not by the length of what was sent, so one long
+    path cannot be used to make the server build a reply far larger than the request. Every number the
+    answer states is still the true one: capping what is listed must never change what is counted.
+    """
+
+    LONG = 5000
+
+    def test_a_long_blocked_path_lists_some_hops_and_counts_them_all(self) -> None:
+        out = check_xdna_inheritance(["M"] * self.LONG)
+        self.assertFalse(out["possible"], "every hop here is father to son")
+        self.assertEqual(out["blocked_hop_count"], self.LONG - 1, "the count is of every hop, not of the listed ones")
+        self.assertLessEqual(len(out["blocked_hops"]), MAX_REPORTED_BLOCKED_HOPS)
+        self.assertTrue(out["blocked_hops_truncated"], "the answer says that the list was cut")
+        self.assertEqual(out["blocked_hops"][0]["from_index"], 0, "the hops kept are the first ones")
+
+    def test_a_long_path_is_not_repeated_in_the_explanation(self) -> None:
+        out = check_xdna_inheritance(["M"] * self.LONG)
+        self.assertLess(len(out["explanation"]), 500, "the sentence does not grow with the path")
+        self.assertIn(str(self.LONG - 1), out["explanation"], "it still states the true number of blocked hops")
+
+    def test_an_ordinary_path_is_answered_exactly_as_before(self) -> None:
+        out = check_xdna_inheritance(["M", "M", "F"])
+        self.assertEqual(out["blocked_hop_count"], 1)
+        self.assertFalse(out["blocked_hops_truncated"])
+        self.assertEqual(len(out["blocked_hops"]), 1)
+        self.assertIn("M -> M -> F", out["explanation"], "a real path is still written out in full")
+
+    def test_a_long_unblocked_path_is_still_possible(self) -> None:
+        # The cap must not be read as "no hops were blocked", nor the truncation marker as a block.
+        out = check_xdna_inheritance(["F"] * self.LONG)
+        self.assertTrue(out["possible"])
+        self.assertEqual(out["blocked_hop_count"], 0)
+        self.assertEqual(out["blocked_hops"], [])
+        self.assertFalse(out["blocked_hops_truncated"])
+        self.assertLess(len(out["explanation"]), 500)
+
+
+class TestALedgerIsReadOnceNotOncePerValue(unittest.TestCase):
+    """One entry of a ledger costs a fixed amount of work, whatever else the ledger holds.
+
+    The check groups a claim's entries by value and counts the sources behind each. Done by re-reading
+    the whole ledger for every distinct value, or by rescanning every group for every entry, the work
+    grows as the square of the ledger's length, so a ledger is a lever on the time the check takes. The
+    verdicts are pinned here as well, because the only safe version of this repair is one that changes
+    nothing about what the check decides.
+    """
+
+    def _distinct(self, n: int) -> list[dict[str, object]]:
+        """n entries for one claim, each a different value backed by its own source."""
+        return [
+            {
+                "claim_type": "birth",
+                "value": f"v{i}",
+                "source_type": "original",
+                "information_type": "primary",
+                "citation": f"C{i}",
+                "repository": f"R{i}",
+            }
+            for i in range(n)
+        ]
+
+    def _one_value(self, n: int) -> list[dict[str, object]]:
+        """n entries for one claim, all agreeing on one value, each with its own source."""
+        return [
+            {
+                "claim_type": "birth",
+                "value": "1871",
+                "source_type": "original",
+                "information_type": "primary",
+                "citation": f"C{i}",
+                "repository": f"R{i}",
+            }
+            for i in range(n)
+        ]
+
+    def test_an_entry_is_read_a_fixed_number_of_times_however_many_values_there_are(self) -> None:
+        real = gps_module._claim_value
+        calls = 0
+
+        def counting(item: dict[str, object]) -> str:
+            nonlocal calls
+            calls += 1
+            return real(item)
+
+        n = 200
+        gps_module._claim_value = counting  # type: ignore[assignment]
+        try:
+            evaluate_gps("Subject", self._distinct(n))
+        finally:
+            gps_module._claim_value = real  # type: ignore[assignment]
+        # A count, not a clock: this is the same number on every machine. One pass reads each entry a
+        # small fixed number of times; re-reading the ledger per value reads it about n times over.
+        self.assertLessEqual(calls, 6 * n, f"{calls} reads for {n} entries is more than a fixed number each")
+
+    def test_the_verdict_on_many_differing_values_is_unchanged(self) -> None:
+        out = evaluate_gps("Subject", self._distinct(12))
+        self.assertFalse(out["gps_ready"])
+        self.assertEqual(out["score_pct"], 6)
+        self.assertEqual(len(out["conflicts"]), 1, "twelve values for one claim is one conflict")
+
+    def test_the_verdict_on_many_sources_for_one_value_is_unchanged(self) -> None:
+        out = evaluate_gps("Subject", self._one_value(12))
+        self.assertFalse(out["gps_ready"])
+        self.assertEqual(out["score_pct"], 18)
+        self.assertEqual(len(out["conflicts"]), 0, "twelve entries agreeing is no conflict")
+
+    def test_sources_that_share_an_id_or_a_citation_still_count_as_one(self) -> None:
+        # The count of independent sources is the number of groups that a shared source_id, a shared
+        # citation text or a derived_from link join together. Three entries, one source.
+        items = [
+            {"claim_type": "birth", "value": "1871", "source_id": "census_1880", "citation": "A", "source_type": "original", "information_type": "primary"},
+            {"claim_type": "birth", "value": "1871", "source_id": "index_1880", "derived_from": "census_1880", "citation": "B"},
+            {"claim_type": "birth", "value": "1871", "source_id": "other", "citation": "A"},
+        ]
+        self.assertEqual(gps_module._independent_sources(items), 1)
+        # And a genuinely separate source is a second group.
+        items.append({"claim_type": "birth", "value": "1871", "source_id": "bible", "citation": "Z"})
+        self.assertEqual(gps_module._independent_sources(items), 2)
 
 
 if __name__ == "__main__":

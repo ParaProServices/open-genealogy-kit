@@ -39,7 +39,7 @@ MAX_REDIRECTS = 3
 MAX_QUERY_CHARS = 200
 MAX_FIELD_CHARS = 500
 MAX_FIELD_ITEMS = 20
-USER_AGENT = "open-genealogy-kit/0.1.0 (+https://github.com/ParaProServices/open-genealogy-kit)"
+USER_AGENT = "open-genealogy-kit/0.1.1 (+https://github.com/ParaProServices/open-genealogy-kit)"
 
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _6TO4_RELAY_NETWORK = ipaddress.ip_network("192.88.99.0/24")  # withdrawn by RFC 7526

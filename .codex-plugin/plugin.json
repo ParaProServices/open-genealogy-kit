@@ -1,6 +1,6 @@
 {
   "name": "open-genealogy-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
   "author": {
     "name": "ParaProServices"

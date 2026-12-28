@@ -7,15 +7,20 @@ import unicodedata
 import unittest
 from typing import Any
 
+from open_genealogy.ahnentafel import build_ahnentafel_tracker
+from open_genealogy.atlas import build_atlas_payload
 from open_genealogy.gedcom import (
+    MAX_PARSE_WARNINGS,
     GedcomTree,
     diff_trees,
     parse_gedcom,
+    resolve_xref,
     search_people,
     trace_lineage,
     validate_gedcom,
 )
-from open_genealogy.privacy import is_likely_living, redact_tree
+from open_genealogy import privacy as privacy_module
+from open_genealogy.privacy import _LivingNameScrubber, is_likely_living, redact_tree
 
 REFERENCE_YEAR = 2026
 
@@ -455,6 +460,614 @@ class RecordAndFamilyTests(unittest.TestCase):
         self.assertNotRegex(json.dumps(out), "1931|1960|medical|Diagnosis")
         self.assertIn("Edgar Quill", json.dumps(out))
         self.assertIsNone(out["individuals"]["@D1@"]["birth_year"])
+
+
+class AuditMessageTests(unittest.TestCase):
+    """What :func:`validate_gedcom` may repeat out of a file into an issue message.
+
+    A ``SOUR`` line and every link line may carry free text where a pointer belongs. The audit says
+    that the link leads nowhere, and whoever runs the audit reads that message, so the text must not
+    travel with it: a line in the record of a living person is about a living person.
+    """
+
+    # Invented for this test; no such person, street or source exists.
+    SECRET = "Marigold Quillfeather-Testcase of 14 Nonesuch Lane"
+    LIVING = ("0 @L1@ INDI", "1 NAME Marigold /Quillfeather-Testcase/", "1 BIRT", "2 DATE 4 MAY 2004")
+    DEAD = ("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 BIRT", "2 DATE 1901", "1 DEAT", "2 DATE 1970")
+
+    def audit(self, *lines: str) -> dict[str, Any]:
+        return validate_gedcom(parse(*lines), reference_year=REFERENCE_YEAR)
+
+    def test_free_text_where_a_pointer_belongs_is_never_repeated(self) -> None:
+        family = ("0 @F1@ FAM", "1 CHIL @L1@")
+        for tag, lines in (
+            ("SOUR", (*self.LIVING, f"1 SOUR @ SOUR {self.SECRET} @")),
+            ("FAMC", (*self.LIVING, f"1 FAMC @ FAMC {self.SECRET} @")),
+            ("FAMS", (*self.LIVING, f"1 FAMS @ FAMS {self.SECRET} @")),
+            ("HUSB", (*self.LIVING, *family, f"1 HUSB @ HUSB {self.SECRET} @")),
+            ("WIFE", (*self.LIVING, *family, f"1 WIFE @ WIFE {self.SECRET} @")),
+            ("CHIL", (*self.LIVING, *family, f"1 CHIL @ CHIL {self.SECRET} @")),
+            ("SOUR of a family", (*self.LIVING, *family, f"1 SOUR @ FAMSOUR {self.SECRET} @")),
+        ):
+            with self.subTest(tag=tag):
+                result = self.audit(*lines)
+                messages = [issue["message"] for issue in result["issues"]]
+                self.assertNotIn(self.SECRET, json.dumps(result), f"{tag} repeated the text of the line")
+                codes = [issue["code"] for issue in result["issues"]]
+                self.assertTrue(
+                    any(code.startswith("broken_") and code.endswith("_xref") for code in codes),
+                    f"{tag} said nothing about a line that leads nowhere: {messages}",
+                )
+
+    def test_a_pointer_this_audit_will_not_repeat_is_not_called_invalid(self) -> None:
+        """5.5.1 admits a space and a "#" inside a pointer, so an audit cannot read one as proof of damage.
+
+        Each value here is a conformant 5.5.1 pointer: first character alphanumeric, the rest drawn from
+        ``non_at``, under the 22-character limit. The audit still reports that the link leads nowhere and
+        still keeps the value out of the message, because it cannot tell such a value from free text.
+        """
+        for value in ("@I 2@", "@SMITH #3@", "@F 1@"):
+            with self.subTest(value=value):
+                result = self.audit(*self.DEAD, f"1 FAMC {value}")
+                blob = json.dumps(result)
+                self.assertIn("broken_famc_xref", [issue["code"] for issue in result["issues"]])
+                self.assertNotIn("is not a valid pointer", blob)
+                self.assertNotIn(value, blob)
+
+    def test_a_withheld_person_does_not_have_a_missing_pointer_named(self) -> None:
+        for tag in ("SOUR", "FAMC", "FAMS"):
+            with self.subTest(tag=tag):
+                result = self.audit(*self.LIVING, f"1 {tag} @X_NOPE@")
+                self.assertNotIn("@X_NOPE@", json.dumps(result))
+                self.assertIn("(xref redacted)", json.dumps(result))
+
+    def test_a_private_family_does_not_have_a_missing_pointer_named(self) -> None:
+        for line in ("1 HUSB @X_NOPE@", "1 CHIL @X_NOPE@", "1 SOUR @X_NOPE@"):
+            with self.subTest(line=line):
+                result = self.audit(*self.DEAD, "0 @F1@ FAM", "1 RESN privacy", "1 WIFE @D1@", line)
+                self.assertNotIn("@X_NOPE@", json.dumps(result))
+                self.assertIn("(xref redacted)", json.dumps(result))
+
+    def test_control_a_dead_person_still_has_the_missing_pointer_named(self) -> None:
+        for tag in ("SOUR", "FAMC", "FAMS"):
+            with self.subTest(tag=tag):
+                self.assertIn("@X_NOPE@", json.dumps(self.audit(*self.DEAD, f"1 {tag} @X_NOPE@")))
+
+    def test_control_an_ordinary_citation_text_is_not_called_a_broken_pointer(self) -> None:
+        citation = "Quill Family Bible (1880), held by the Nonesuch County Library"
+        result = self.audit(*self.DEAD, f"1 SOUR {citation}")
+        self.assertNotIn("broken_source_xref", [issue["code"] for issue in result["issues"]])
+        self.assertNotIn(citation, json.dumps(result))
+
+    def test_control_a_pointer_the_file_does_define_is_no_error(self) -> None:
+        result = self.audit(*self.DEAD, "1 SOUR @S9@", "0 @S9@ SOUR", "1 TITL Quill Family Bible")
+        self.assertNotIn("broken_source_xref", [issue["code"] for issue in result["issues"]])
+
+
+class OddIdentifierTests(unittest.TestCase):
+    """A record identifier that is not shaped like an xref becomes the key of that record everywhere.
+
+    Whatever stands in that slot is the key of the record in every output, the redacted view included,
+    so free text written there is read back out about a person the privacy layer withholds. The parser
+    gives such an identifier a neutral name once, declarations and pointers together.
+
+    An identifier is a label local to one file. 5.5.1 says so outright: it "is not retained in the
+    receiving system", and "no meaning is attributed by the receiver to any part of the xref_ID, other
+    than its unique association with the associated record" (ch. 1, "xref_ID"). Renaming one is
+    therefore not a claim that the file is damaged, and these tests hold the two apart: every odd
+    identifier is renamed, and only one malformed for the file's own version is also reported.
+    """
+
+    # Invented: no such person, street or register exists.
+    CHILD = "Marigold of 14 Nonesuch Lane"
+    MOTHER = "Tamsin of 9 Nowhere Road"
+    FAMILY = "the Quillfeather household"
+    SOURCE = "a register nobody should read about"
+    SECRETS = (CHILD, MOTHER, FAMILY, SOURCE)
+
+    def tree(self) -> GedcomTree:
+        return parse(
+            *(f"0 @ {self.CHILD} @ INDI", "1 NAME Marigold /Quillfeather-Testcase/", "1 BIRT", "2 DATE 4 MAY 2004"),
+            *(f"1 FAMC @ {self.FAMILY} @", f"1 SOUR @ {self.SOURCE} @"),
+            *("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970", f"1 FAMS @ {self.FAMILY} @"),
+            *(f"0 @ {self.MOTHER} @ INDI", "1 NAME Tamsin /Harrow/", "1 DEAT", "2 DATE 1980", f"1 FAMS @ {self.FAMILY} @"),
+            *(f"0 @ {self.FAMILY} @ FAM", "1 HUSB @D1@", f"1 WIFE @ {self.MOTHER} @", f"1 CHIL @ {self.CHILD} @"),
+            *(f"0 @ {self.SOURCE} @ SOUR", "1 TITL Parish register"),
+        )
+
+    def assert_no_secret(self, blob: str, where: str) -> None:
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, blob, f"{where} still holds an identifier written as free text")
+
+    def test_nobody_is_dropped_and_every_join_still_holds(self) -> None:
+        tree = self.tree()
+        self.assertEqual(len(tree.individuals), 3)
+        self.assertEqual((len(tree.families), len(tree.sources)), (1, 1))
+        self.assertEqual(
+            sorted(p["name"] for p in tree.individuals.values()),
+            ["Edgar Quill", "Marigold Quillfeather-Testcase", "Tamsin Harrow"],
+        )
+        ((fxref, family),) = tree.families.items()
+        self.assertIn(family["husband"], tree.individuals)
+        self.assertIn(family["wife"], tree.individuals)
+        self.assertEqual(tree.individuals[family["wife"]]["name"], "Tamsin Harrow")
+        self.assertEqual([c for c in family["children"] if c in tree.individuals], family["children"])
+        child = tree.individuals[family["children"][0]]
+        self.assertEqual(child["famc"], [fxref])
+        self.assertEqual([s for s in child["sources"] if s in tree.sources], child["sources"])
+        for person in tree.individuals.values():
+            self.assertEqual([f for f in person["fams"] if f in tree.families], person["fams"])
+
+    def test_one_identifier_maps_to_one_name_and_two_never_share(self) -> None:
+        tree = self.tree()
+        keys = [*tree.individuals, *tree.families, *tree.sources]
+        self.assertEqual(len(set(keys)), len(keys))
+        # One map for the file: four originals here, four entries, four distinct new names.
+        self.assertEqual(len(tree.renamed_xrefs), 4, tree.renamed_xrefs)
+        new_names = list(tree.renamed_xrefs.values())
+        self.assertEqual(len(set(new_names)), len(new_names), "two originals were given one name")
+        self.assertEqual(set(new_names), {*tree.individuals, *tree.families, *tree.sources} - {"@D1@"})
+        # The family identifier stands in four places; all four met the one record.
+        users = [x for x, p in tree.individuals.items() if p["fams"] or p["famc"]]
+        self.assertEqual(len({f for x in users for f in tree.individuals[x]["fams"] + tree.individuals[x]["famc"]}), 1)
+
+    def test_the_identifier_is_gone_from_every_output(self) -> None:
+        tree = self.tree()
+        self.assert_no_secret(json.dumps(tree.to_dict()), "to_dict")
+        self.assert_no_secret(json.dumps([tree.notes, tree.media]), "notes and media keys")
+        self.assert_no_secret(json.dumps(validate_gedcom(tree, reference_year=REFERENCE_YEAR)), "validate_gedcom")
+        self.assert_no_secret(json.dumps(redact_tree(self.tree(), reference_year=REFERENCE_YEAR)), "redact_tree")
+        self.assert_no_secret(json.dumps(tree.warnings), "warnings")
+
+    def test_a_warning_names_the_line_and_never_the_old_identifier(self) -> None:
+        tree = self.tree()
+        replaced = [w for w in tree.warnings if "identifier" in w]
+        self.assertEqual(len(replaced), 4, f"one per replaced identifier, got {tree.warnings}")
+        for warning in replaced:
+            with self.subTest(warning):
+                self.assertRegex(warning, r"^Line \d+: ")
+                self.assert_no_secret(warning, "a warning")
+
+    def test_a_name_the_file_already_uses_is_not_handed_out_again(self) -> None:
+        tree = parse(
+            *("0 @X1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"),
+            *("0 @X2@ FAM", "1 HUSB @X1@"),
+            *(f"0 @ {self.CHILD} @ INDI", "1 NAME Marigold /Quillfeather-Testcase/"),
+        )
+        self.assertEqual(tree.individuals["@X1@"]["name"], "Edgar Quill")
+        self.assertEqual(list(tree.families), ["@X2@"])
+        self.assertEqual(len(tree.individuals), 2)
+        self.assert_no_secret(json.dumps(tree.to_dict()), "to_dict")
+
+    def test_void_is_left_alone(self) -> None:
+        tree = parse(
+            *("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970", "1 SOUR @VOID@"),
+            *("0 @F1@ FAM", "1 HUSB @D1@", "1 CHIL @VOID@"),
+        )
+        self.assertEqual([w for w in tree.warnings if "identifier" in w], [])
+        codes = [i["code"] for i in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"]]
+        self.assertNotIn("broken_child_xref", codes)
+        self.assertNotIn("broken_source_xref", codes)
+
+    def test_text_under_note_is_text_and_becomes_no_new_broken_link(self) -> None:
+        note = "@ he told me so himself @"
+        tree = parse(*("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970", f"1 NOTE {note}"))
+        self.assertEqual(tree.individuals["@D1@"]["notes"], [note])
+        self.assertEqual([w for w in tree.warnings if "identifier" in w], [])
+        codes = [i["code"] for i in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"]]
+        self.assertEqual([c for c in codes if c.startswith("broken_")], [])
+
+    def test_a_source_citation_that_leads_nowhere_is_one_error_and_no_more(self) -> None:
+        tree = parse(*("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970", "1 SOUR @ no such register @"))
+        codes = [i["code"] for i in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"]]
+        self.assertEqual([c for c in codes if c.startswith("broken_")], ["broken_source_xref"])
+        self.assert_no_secret(json.dumps(validate_gedcom(tree, reference_year=REFERENCE_YEAR)), "validate_gedcom")
+
+    def test_a_conformant_identifier_is_renamed_and_never_reported(self) -> None:
+        """``@I 2@`` is a conformant 5.5.1 identifier: alphanumeric first, space allowed after, under 22."""
+        tree = parse(
+            *("0 @I 2@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"),
+            *("0 @F 1@ FAM", "1 HUSB @I 2@"),
+        )
+        self.assertEqual(len(tree.individuals), 1)
+        self.assertEqual(len(tree.families), 1)
+        ((xref, person),) = tree.individuals.items()
+        ((fxref, family),) = tree.families.items()
+        self.assertEqual(person["name"], "Edgar Quill")
+        self.assertEqual(family["husband"], xref, "the join must survive the rename")
+        self.assertNotIn("@I 2@", json.dumps(tree.to_dict()))
+        self.assertNotIn("@F 1@", json.dumps(tree.to_dict()))
+        self.assertEqual(tree.warnings, [], "a conformant identifier is renamed in silence")
+        self.assertEqual(resolve_xref(tree, "@I 2@"), xref)
+        self.assertEqual(resolve_xref(tree, "@F 1@"), fxref)
+
+    def test_the_same_identifier_is_reported_when_its_own_version_forbids_it(self) -> None:
+        """7.0 allows only an upper-case letter, a digit or an underscore, so there the space is damage."""
+        tree = parse(*("0 @I 2@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"), version="7.0")
+        self.assertEqual(len(tree.individuals), 1)
+        replaced = [w for w in tree.warnings if "identifier" in w]
+        self.assertEqual(len(replaced), 1, f"got {tree.warnings}")
+        self.assertRegex(replaced[0], r"^Line \d+: ")
+        self.assertNotIn("@I 2@", replaced[0])
+
+    def test_a_caller_may_still_use_the_name_the_file_had(self) -> None:
+        tree = self.tree()
+        mother = resolve_xref(tree, f"@ {self.MOTHER} @")
+        self.assertIn(mother, tree.individuals)
+        self.assertEqual(tree.individuals[mother]["name"], "Tamsin Harrow")
+        traced = trace_lineage(tree, f"@ {self.MOTHER} @", reference_year=REFERENCE_YEAR)
+        self.assertTrue(traced["ok"], traced)
+        self.assertEqual(traced["root"]["name"], "Tamsin Harrow")
+        tracker = build_ahnentafel_tracker(tree, f"@ {self.MOTHER} @", reference_year=REFERENCE_YEAR)
+        self.assertEqual(tracker["root_xref"], mother)
+        atlas = build_atlas_payload(tree, root_xref=f"@ {self.MOTHER} @", reference_year=REFERENCE_YEAR)
+        self.assertEqual(atlas["root_xref"], mother)
+        for where, blob in (("trace", traced), ("ahnentafel", tracker), ("atlas", atlas)):
+            with self.subTest(where):
+                self.assert_no_secret(json.dumps(blob), where)
+
+    def test_a_reply_never_echoes_the_name_the_file_had(self) -> None:
+        """The child is withheld, so nothing a caller gets back may carry the text that named her."""
+        tree = self.tree()
+        child = resolve_xref(tree, f"@ {self.CHILD} @")
+        self.assertIn(child, tree.individuals)
+        traced = trace_lineage(tree, f"@ {self.CHILD} @", reference_year=REFERENCE_YEAR)
+        self.assertTrue(traced["ok"], traced)
+        self.assertTrue(traced["root"].get("redacted"), traced["root"])
+        self.assert_no_secret(json.dumps(traced), "a trace of a withheld person")
+        unknown = trace_lineage(tree, "@ no such person @", reference_year=REFERENCE_YEAR)
+        self.assertFalse(unknown["ok"])
+
+    def test_the_table_of_old_names_is_never_in_any_output(self) -> None:
+        tree = self.tree()
+        self.assertTrue(tree.renamed_xrefs, "the table is what lets a caller use the old name")
+        self.assert_no_secret(json.dumps(tree.renamed_xrefs), "the table itself")
+        self.assert_no_secret(repr(tree), "repr")
+        self.assert_no_secret(json.dumps(tree.to_dict()), "to_dict")
+        self.assertNotIn("renamed_xrefs", json.dumps(tree.to_dict()))
+        self.assertNotIn("renamed_xrefs", repr(tree))
+
+    def test_two_files_are_not_matched_on_a_name_this_parser_made_up(self) -> None:
+        """``@X1@`` in one file is not ``@X1@`` in another; a diff must match people, not labels."""
+        a = parse(*(f"0 @ {self.CHILD} @ INDI", "1 NAME Edgar /Quill/", "1 BIRT", "2 DATE 1901", "1 DEAT", "2 DATE 1970"))
+        b = parse(*(f"0 @ {self.MOTHER} @ INDI", "1 NAME Tamsin /Harrow/", "1 BIRT", "2 DATE 1850", "1 DEAT", "2 DATE 1910"))
+        self.assertEqual(list(a.individuals), list(b.individuals), "the premise: both were given the same name")
+        found = diff_trees(a, b, reference_year=REFERENCE_YEAR)
+        self.assertEqual(found["matched"], [], f"two different people were matched: {found['matched']}")
+        self.assertEqual(found["summary"]["matched_count"], 0)
+        self.assertEqual((len(found["unique_to_a"]), len(found["unique_to_b"])), (1, 1), "each file keeps its own person")
+        self.assert_no_secret(json.dumps(found), "diff_trees")
+
+    def test_an_ordinary_identifier_is_left_exactly_as_it_is(self) -> None:
+        """Nothing about an ordinary file changes: not a key, not a join, not a warning."""
+        lines = (
+            *("0 @I1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970", "1 FAMS @F1@", "1 SOUR @S1@"),
+            *("0 @I2@ INDI", "1 NAME Tamsin /Harrow/", "1 DEAT", "2 DATE 1980", "1 FAMS @F1@"),
+            *("0 @F1@ FAM", "1 HUSB @I1@", "1 WIFE @I2@"),
+            *("0 @S1@ SOUR", "1 TITL Parish register"),
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                tree = parse(*lines, version=version)
+                self.assertEqual(list(tree.individuals), ["@I1@", "@I2@"])
+                self.assertEqual((list(tree.families), list(tree.sources)), (["@F1@"], ["@S1@"]))
+                self.assertEqual(tree.renamed_xrefs, {}, "an ordinary file needs no map at all")
+                self.assertEqual(tree.warnings, [])
+                family = tree.families["@F1@"]
+                self.assertEqual((family["husband"], family["wife"]), ("@I1@", "@I2@"))
+                self.assertEqual(tree.individuals["@I1@"]["fams"], ["@F1@"])
+                self.assertEqual(tree.individuals["@I1@"]["sources"], ["@S1@"])
+                self.assertEqual(resolve_xref(tree, "@I1@"), "@I1@")
+
+    def test_the_answer_always_uses_the_new_name(self) -> None:
+        """Not only for a withheld person: whoever is asked for, the reply carries the new name."""
+        tree = self.tree()
+        for who, expected_name in ((self.MOTHER, "Tamsin Harrow"), (self.CHILD, "Marigold Quillfeather-Testcase")):
+            asked = f"@ {who} @"
+            new_name = resolve_xref(tree, asked)
+            with self.subTest(who=expected_name):
+                self.assertNotEqual(new_name, asked, "the premise: this identifier was renamed")
+                traced = trace_lineage(tree, asked, reference_year=REFERENCE_YEAR)
+                self.assertTrue(traced["ok"], traced)
+                self.assertEqual(traced["root"]["xref"], new_name)
+                tracker = build_ahnentafel_tracker(tree, asked, reference_year=REFERENCE_YEAR)
+                self.assertEqual(tracker["root_xref"], new_name)
+                atlas = build_atlas_payload(tree, root_xref=asked, reference_year=REFERENCE_YEAR)
+                self.assertEqual(atlas["root_xref"], new_name)
+                for where, blob in (("trace", traced), ("ahnentafel", tracker), ("atlas", atlas)):
+                    self.assert_no_secret(json.dumps(blob), f"{where} for {expected_name}")
+
+    def test_an_error_never_repeats_an_identifier_it_cannot_use(self) -> None:
+        """A caller may send anything. What comes back must not carry it, found or not found."""
+        tree = parse(*("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"))
+        nowhere = f"@ {self.CHILD} @"
+        answer = trace_lineage(tree, nowhere, reference_year=REFERENCE_YEAR)
+        self.assertFalse(answer["ok"])
+        self.assertNotIn(self.CHILD, json.dumps(answer), "the error repeated what the caller sent")
+        with self.assertRaises(ValueError) as raised:
+            build_ahnentafel_tracker(tree, nowhere, reference_year=REFERENCE_YEAR)
+        self.assertNotIn(self.CHILD, str(raised.exception), "the exception repeated what the caller sent")
+        # And the identifier a file did use, handed to a command that cannot answer for it.
+        full = self.tree()
+        family = resolve_xref(full, f"@ {self.FAMILY} @")
+        wrong_kind = trace_lineage(full, f"@ {self.FAMILY} @", reference_year=REFERENCE_YEAR)
+        self.assertFalse(wrong_kind["ok"])
+        self.assertIn(family, wrong_kind["error"], "it should name the record under the name it is filed by")
+        self.assert_no_secret(json.dumps(wrong_kind), "an error about the wrong kind of record")
+
+    def test_control_an_ordinary_unknown_identifier_is_still_named(self) -> None:
+        """The rule above withholds free text, not diagnostics: an xref-shaped name is still reported."""
+        tree = parse(*("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"))
+        answer = trace_lineage(tree, "@NOPE@", reference_year=REFERENCE_YEAR)
+        self.assertFalse(answer["ok"])
+        self.assertIn("@NOPE@", answer["error"])
+        with self.assertRaises(ValueError) as raised:
+            build_ahnentafel_tracker(tree, "@NOPE@", reference_year=REFERENCE_YEAR)
+        self.assertIn("@NOPE@", str(raised.exception))
+
+    def test_a_rejected_choice_is_not_repeated_either(self) -> None:
+        """``direction`` is a caller's string too, and naming the three valid words says all it needs."""
+        tree = parse(*("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970"))
+        answer = trace_lineage(tree, "@D1@", direction=f"@ {self.CHILD} @", reference_year=REFERENCE_YEAR)
+        self.assertFalse(answer["ok"])
+        self.assertNotIn(self.CHILD, json.dumps(answer), "the error repeated what the caller sent")
+        for word in ("ancestors", "descendants", "both"):
+            self.assertIn(word, answer["error"], "the reply must still say what is accepted")
+
+
+class PointerUnderATextTagTests(unittest.TestCase):
+    """A value that is exactly an identifier the same file declares names that record, whatever the tag.
+
+    5.5.1 lets a ``NOTE``, ``OBJE`` or ``REPO`` line hold either a pointer or text, and this parser
+    reads those values as text. Where the text is exactly an identifier the file declares, it is a
+    pointer, and leaving it alone costs twice: the join to the renamed record is lost, and the old name
+    stays in the notes of a person who is *shown*, so it reaches the redacted view -- which is written
+    for a reader who must not learn about a living person. A value matching no declared identifier is
+    the text it looks like and stays exactly as it is.
+    """
+
+    # Invented: no such person or street exists.
+    SECRET = "Marigold of 14 Nonesuch Lane"
+    SHOWN = ("0 @D1@ INDI", "1 NAME Edgar /Quill/", "1 DEAT", "2 DATE 1970")
+
+    def pointer(self) -> str:
+        return f"@ {self.SECRET} @"
+
+    def assert_absent(self, tree: GedcomTree) -> None:
+        for where, blob in (
+            ("to_dict", json.dumps(tree.to_dict())),
+            ("the redacted view", json.dumps(redact_tree(tree, reference_year=REFERENCE_YEAR))),
+            ("the audit", json.dumps(validate_gedcom(tree, reference_year=REFERENCE_YEAR))),
+            ("notes and media keys", json.dumps([tree.notes, tree.media])),
+            ("warnings", json.dumps(tree.warnings)),
+        ):
+            self.assertNotIn(self.SECRET, blob, f"{where} still holds the old identifier")
+
+    def test_a_note_that_names_a_record_keeps_its_join(self) -> None:
+        for tag in ("NOTE", "SNOTE"):
+            with self.subTest(tag=tag):
+                tree = parse(
+                    *self.SHOWN,
+                    f"1 {tag} {self.pointer()}",
+                    f"0 {self.pointer()} {tag} The parish register entry",
+                )
+                ((key, text),) = tree.notes.items()
+                self.assertEqual(text, "The parish register entry")
+                self.assertEqual(tree.individuals["@D1@"]["notes"], [key], "the note no longer reaches its record")
+                self.assertFalse(tree.individuals["@D1@"]["redacted"] if "redacted" in tree.individuals["@D1@"] else False)
+                self.assert_absent(tree)
+
+    def test_an_object_that_names_a_record_keeps_its_join(self) -> None:
+        tree = parse(
+            *self.SHOWN,
+            f"1 OBJE {self.pointer()}",
+            f"0 {self.pointer()} OBJE",
+            "1 FILE register.jpg",
+            "2 TITL The parish register",
+        )
+        ((key, obje),) = tree.media.items()
+        self.assertEqual(obje["file"], "register.jpg")
+        self.assertEqual(tree.individuals["@D1@"]["media"], [key], "the picture no longer reaches its record")
+        self.assert_absent(tree)
+
+    def test_a_repository_that_names_a_record_is_renamed_too(self) -> None:
+        tree = parse(
+            "0 @S1@ SOUR",
+            "1 TITL Parish register",
+            f"1 REPO {self.pointer()}",
+            f"0 {self.pointer()} REPO",
+            "1 NAME The county archive",
+        )
+        repository = tree.sources["@S1@"]["repository"]
+        self.assertNotEqual(repository, self.pointer())
+        self.assertRegex(repository, r"^@X\d+@$")
+        self.assert_absent(tree)
+
+    def test_a_name_or_link_variant_that_names_a_record_is_renamed_too(self) -> None:
+        """``ALIA`` and ``ASSO`` keep no value of their own today, so this holds the rename honest.
+
+        Neither tag puts its value into the tree, so there is no join to lose and nothing leaked
+        before this change. What the rename must not do is invent a second identifier: the declaration
+        and the value are one original, so one warning and no more.
+        """
+        for tag in ("ALIA", "ASSO"):
+            with self.subTest(tag=tag):
+                tree = parse(
+                    *self.SHOWN,
+                    f"1 {tag} {self.pointer()}",
+                    f"0 {self.pointer()} INDI",
+                    "1 NAME Someone /Else/",
+                    "1 DEAT",
+                    "2 DATE 1960",
+                )
+                self.assertEqual(len(tree.individuals), 2)
+                self.assertEqual(len([w for w in tree.warnings if "identifier" in w]), 1, tree.warnings)
+                self.assert_absent(tree)
+
+    def test_a_caller_may_use_the_old_name_of_a_note_or_a_picture_too(self) -> None:
+        picture = "@ a picture of the house @"
+        tree = parse(
+            *self.SHOWN,
+            f"1 NOTE {self.pointer()}",
+            f"1 OBJE {picture}",
+            f"0 {self.pointer()} NOTE The parish register entry",
+            f"0 {picture} OBJE",
+            "1 FILE register.jpg",
+        )
+        note_key = resolve_xref(tree, self.pointer())
+        media_key = resolve_xref(tree, picture)
+        self.assertIn(note_key, tree.notes)
+        self.assertIn(media_key, tree.media)
+        self.assertEqual(tree.individuals["@D1@"]["notes"], [note_key])
+        self.assertEqual(tree.individuals["@D1@"]["media"], [media_key])
+        self.assert_absent(tree)
+
+    def test_control_text_that_names_no_record_is_left_as_the_text_it_is(self) -> None:
+        note = "@ he told me so himself @"
+        tree = parse(*self.SHOWN, f"1 NOTE {note}")
+        self.assertEqual(tree.individuals["@D1@"]["notes"], [note], "ordinary text was rewritten")
+        self.assertEqual([w for w in tree.warnings if "identifier" in w], [])
+        self.assertEqual(tree.renamed_xrefs, {})
+
+    def test_control_a_note_that_only_begins_with_an_identifier_is_prose(self) -> None:
+        """A pointer has no continuation. A note that carries on in CONT lines is text, not a link."""
+        tree = parse(
+            *self.SHOWN,
+            f"1 NOTE {self.pointer()}",
+            "2 CONT was the address on the envelope",
+            f"0 {self.pointer()} NOTE The parish register entry",
+        )
+        self.assertEqual(
+            tree.individuals["@D1@"]["notes"],
+            [f"{self.pointer()}\nwas the address on the envelope"],
+            "prose under NOTE was rewritten as though it were a pointer",
+        )
+
+
+class _CountingNames(set):  # type: ignore[type-arg]
+    """A name set that records how many places a text was examined at."""
+
+    def __init__(self, members: set[str]) -> None:
+        super().__init__(members)
+        self.checks = 0
+
+    def __contains__(self, item: object) -> bool:
+        self.checks += 1
+        return super().__contains__(item)
+
+
+class UnspacedNameScanTests(unittest.TestCase):
+    """A name written without spaces is sought at every position, and that must not cost every length.
+
+    Chinese, Japanese, Korean, Thai, Khmer, Lao and Burmese are written without word boundaries, so the
+    scrubber looks for a name at every character of the text. Tried once for every different name length
+    the tree holds, the work is the text's length multiplied by that number of lengths, and a tree with
+    many names of many lengths turns one long note into a stall in the middle of the redaction pass.
+
+    The characters here are ideographs chosen by number, not anyone's name, and no person in these trees
+    is real.
+    """
+
+    NOTE = chr(0x9FA0)  # written without spaces, and outside the range the names below are drawn from
+
+    @staticmethod
+    def glyph(i: int) -> str:
+        return chr(0x4E00 + i % 2000)
+
+    def scrubber(self, lengths: int, *, same_first: bool = False) -> _LivingNameScrubber:
+        """One living person per surname length, so the tree holds ``lengths`` different joined lengths."""
+        living = []
+        for k in range(1, lengths + 1):
+            given = self.glyph(3 * k) + self.glyph(3 * k + 1)
+            surname = "".join(self.glyph(0 if same_first and j == 0 else 7 * k + j) for j in range(k))
+            living.append(((given,), (surname,)))
+        return _LivingNameScrubber(living)
+
+    def test_a_text_is_examined_at_a_number_of_places_that_follows_its_own_length(self) -> None:
+        scrubber = self.scrubber(60)
+        self.assertGreater(len(scrubber._unspaced), 60, "the tree must really hold names of many lengths")
+        scrubber._unspaced = _CountingNames(scrubber._unspaced)  # same members, counted
+        text = self.NOTE * 4000
+        self.assertEqual(scrubber._hits(text, None), [], "no name of a living person is in this text")
+        # A count, not a clock, so it reads the same on every machine. Sought at every length at every
+        # position this is 60 * 4000; only the lengths that could begin at a position need trying.
+        self.assertLessEqual(
+            scrubber._unspaced.checks,
+            2 * len(text),
+            f"{scrubber._unspaced.checks} places examined in a text of {len(text)} characters",
+        )
+
+    def test_a_name_written_without_spaces_is_still_found(self) -> None:
+        # The control for the test above: narrowing the search must not narrow what it finds.
+        scrubber = self.scrubber(60)
+        given, surname = self.glyph(3 * 9) + self.glyph(3 * 9 + 1), "".join(self.glyph(7 * 9 + j) for j in range(9))
+        for label, text in (
+            ("given then surname", self.NOTE * 20 + given + surname + self.NOTE * 20),
+            ("surname then given", self.NOTE * 20 + surname + given + self.NOTE * 20),
+            ("at the very start", given + surname + self.NOTE * 40),
+            ("at the very end", self.NOTE * 40 + given + surname),
+        ):
+            with self.subTest(label):
+                self.assertEqual(scrubber._hits(text, None), [(0, len(text), None)], "the whole text goes")
+
+    def test_a_text_too_long_to_finish_examining_is_hidden_rather_than_passed(self) -> None:
+        """The direction a limit has to fail in: what is not read is hidden, never published."""
+        scrubber = self.scrubber(60, same_first=True)
+        text = self.glyph(0) * 20_000  # every position opens a name, so every length must be tried
+        self.assertEqual(
+            scrubber._hits(text, None),
+            [(0, len(text), None)],
+            "a text that exhausts the budget is withheld, although no name of a living person is in it",
+        )
+
+    def test_an_ordinary_note_is_well_inside_the_budget(self) -> None:
+        # The control for the test above: the limit must not reach into anything of a real size.
+        scrubber = self.scrubber(8)
+        self.assertGreater(privacy_module._UNSPACED_SCAN_BUDGET, 8 * 20_000, "the budget is above a note of this size")
+        self.assertEqual(scrubber._hits(self.NOTE * 20_000, None), [], "nothing here names a living person")
+
+
+class DamagedFileWarningTests(unittest.TestCase):
+    """A file the parser cannot read must not answer with one line of complaint per line of file.
+
+    Every unreadable line added a warning, every warning became an issue of the audit, and the number
+    of both followed the file. A damaged or hostile file of a million such lines therefore answered with
+    a million warnings, which is a reply far larger than anything a reader can use. What is listed is
+    now capped; what is counted is not, because the count is what tells a reader how much of their file
+    was lost, and it is printed by the command line.
+    """
+
+    def damaged(self, bad_lines: int) -> GedcomTree:
+        # "x" is not a level, so no line of this parses. No personal data: there is no name in the file.
+        return parse(*(f"x bad line {i}" for i in range(bad_lines)))
+
+    def test_many_unreadable_lines_are_counted_in_full_and_listed_in_part(self) -> None:
+        bad = 4 * MAX_PARSE_WARNINGS
+        tree = self.damaged(bad)
+        self.assertEqual(tree.warning_count, bad, "the count is of every line that could not be read")
+        self.assertLessEqual(len(tree.warnings), MAX_PARSE_WARNINGS, "the list is capped")
+        self.assertIn("Line 4:", tree.warnings[0], "the lines kept are the first ones")
+        self.assertIn(str(bad), json.dumps(tree.to_dict()), "the full count travels with the tree")
+
+    def test_the_audit_of_a_damaged_file_says_how_much_was_not_read(self) -> None:
+        bad = 4 * MAX_PARSE_WARNINGS
+        report = validate_gedcom(self.damaged(bad), reference_year=REFERENCE_YEAR)
+        parse_issues = [issue for issue in report["issues"] if issue["code"] == "parse_warning"]
+        self.assertLessEqual(len(parse_issues), MAX_PARSE_WARNINGS + 1, "one summary line at most on top of the cap")
+        self.assertTrue(
+            any(str(bad) in issue["message"] for issue in parse_issues),
+            "the audit states the true number of unreadable lines, not the number it chose to list",
+        )
+
+    def test_a_file_with_a_few_bad_lines_is_reported_exactly_as_before(self) -> None:
+        tree = self.damaged(3)
+        self.assertEqual(tree.warning_count, 3)
+        self.assertEqual(len(tree.warnings), 3, "nothing is held back below the cap")
+        self.assertEqual(
+            [issue["message"] for issue in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"] if issue["code"] == "parse_warning"],
+            tree.warnings,
+            "and the audit still lists each of them, with no summary line added",
+        )
 
 
 if __name__ == "__main__":

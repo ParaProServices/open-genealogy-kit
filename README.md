@@ -13,7 +13,7 @@ Open-source, privacy-first genealogy research toolkit, read-only MCP server, and
 | Bot / Client | Install Command / Setup |
 | --- | --- |
 | **Claude Code** | `claude plugin marketplace add ParaProServices/open-genealogy-kit`<br>`claude plugin install open-genealogy-kit@paraproservices-open-genealogy` |
-| **Claude Desktop (1-Click Offline)** | Download `open-genealogy-mcp-0.1.0.mcpb` from Releases and open it (self-contained MCPB v0.3 bundle; it starts the Python 3.11 or newer on your computer) **or** run `python scripts/install_client.py claude-desktop` |
+| **Claude Desktop (1-Click Offline)** | Download `open-genealogy-mcp-0.1.1.mcpb` from Releases and open it (self-contained MCPB v0.3 bundle; it starts the Python 3.11 or newer on your computer) **or** run `python scripts/install_client.py claude-desktop` |
 | **Grok Build** | `grok mcp add open-genealogy-mcp -- uvx open-genealogy-mcp` (or `.grok-plugin/plugin.json`) |
 | **Grok Bot** | Custom MCP (`Type: Command`, Command `uvx`, Args `open-genealogy-mcp`). It runs on the Bot's cloud computer, so it cannot read files on yours |
 | **ChatGPT Desktop / Codex** | `codex plugin marketplace add ParaProServices/open-genealogy-kit`<br>`codex plugin add open-genealogy-kit@paraproservices-open-genealogy`<br>Server only: `codex mcp add open-genealogy-mcp -- uvx open-genealogy-mcp` |

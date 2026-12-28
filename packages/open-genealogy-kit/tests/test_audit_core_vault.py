@@ -134,5 +134,46 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(self.check({"a.md": "type: person\nname: A\nbirth_year: 1800\nsources: a"}), ["uncited_fact"])
 
 
+
+class BoundedIssueListTests(unittest.TestCase):
+    """A vault with very many faults must not answer with one entry per fault.
+
+    One broken wikilink made one issue, with nothing to stop it, so a note holding a hundred thousand
+    broken links answered with a hundred thousand entries -- held in memory while they were gathered and
+    then returned whole. What is listed is now capped. What is counted is not, because the counts are
+    what tells the reader how much is wrong, and ``valid`` is read from them.
+
+    All people are invented, and the links below name nothing that exists.
+    """
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def vault_with_broken_links(self, how_many):
+        self.root.joinpath("S1.md").write_text("---\ntype: source\n---\n", encoding="utf-8")
+        body = " ".join(f"[[nowhere-{i}]]" for i in range(how_many))
+        self.root.joinpath("P1.md").write_text(f"---\ntype: person\n{DEAD}\nname: Quill\n---\n{body}", encoding="utf-8")
+
+    def test_many_faults_are_counted_in_full_and_listed_in_part(self):
+        self.vault_with_broken_links(400)
+        report = validate_markdown_vault(self.root, reference_year=2026, max_issues=100)
+        broken = [issue for issue in report["issues"] if issue["code"] == "broken_wikilink"]
+        self.assertLessEqual(len(report["issues"]), 100, "the list is capped")
+        self.assertGreaterEqual(report["issue_count"], 400, "the count is of every fault found")
+        self.assertGreaterEqual(report["error_count"], 400, "and so is the count of the errors among them")
+        self.assertTrue(report["issues_truncated"], "the report says that the list was cut")
+        self.assertFalse(report["valid"], "a vault with 400 broken links is not valid")
+        self.assertIn("nowhere-0", broken[0]["message"], "the faults listed are the first ones")
+
+    def test_a_vault_with_a_few_faults_is_reported_exactly_as_before(self):
+        self.vault_with_broken_links(3)
+        report = validate_markdown_vault(self.root, reference_year=2026)
+        self.assertEqual(report["issue_count"], len(report["issues"]), "nothing is held back below the cap")
+        self.assertFalse(report["issues_truncated"])
+        self.assertEqual(report["error_count"], 3)
+        self.assertEqual([issue["code"] for issue in report["issues"]], ["broken_wikilink"] * 3)
+
 if __name__ == "__main__":
     unittest.main()

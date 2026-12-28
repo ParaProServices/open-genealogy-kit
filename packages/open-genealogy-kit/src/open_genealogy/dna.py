@@ -13,6 +13,12 @@ from importlib import resources
 from typing import Any
 
 MAX_PLAUSIBLE_CM = 3750.0
+# How much of one answer the caller's own list may set the size of. A path is a line of ancestors, so a
+# real one is tens of entries long; these bounds exist for a path that is not real, where repeating it
+# would make a reply far larger than the request that asked for it. Neither bound changes a count: every
+# number the answer states is of the whole path, and the answer says when a list was cut.
+MAX_REPORTED_BLOCKED_HOPS = 100
+MAX_PATH_STEPS_WRITTEN_OUT = 60
 
 
 @lru_cache(maxsize=1)
@@ -175,6 +181,13 @@ def check_xdna_inheritance(path: list[str]) -> dict[str, Any]:
         chromosome strictly from his mother, so two consecutive males (``M -> M``)
         can never transmit X-DNA. ``maternal_recombination_steps`` counts hops where
         the parent (``path[i + 1]``) is female (``"F"``).
+
+    Notes
+    -----
+    Every count in the answer is of the whole path, but what the answer lists is bounded: see
+    ``MAX_REPORTED_BLOCKED_HOPS`` and ``MAX_PATH_STEPS_WRITTEN_OUT``. Read ``blocked_hop_count``, not
+    ``len(blocked_hops)``, for how many hops were blocked; ``blocked_hops_truncated`` says whether the
+    list was cut.
     """
     if not isinstance(path, list) or len(path) < 2:
         raise ValueError("path must be a list of at least 2 sex markers ('M' or 'F')")
@@ -187,35 +200,45 @@ def check_xdna_inheritance(path: list[str]) -> dict[str, Any]:
         elif token in ("FEMALE", "F"):
             normalized.append("F")
         else:
-            raise ValueError(f"Invalid sex marker at index {idx}: {item!r} (expected 'M' or 'F')")
+            # The index says which item; the item itself is the caller's and is left out.
+            raise ValueError(f"Invalid sex marker at index {idx} (expected 'M' or 'F')")
 
     blocked_hops: list[dict[str, Any]] = []
+    blocked_hop_count = 0
     recombination_events = 0
     for idx in range(len(normalized) - 1):
         curr_sex = normalized[idx]
         parent_sex = normalized[idx + 1]
         if curr_sex == "M" and parent_sex == "M":
-            blocked_hops.append(
-                {
-                    "from_index": idx,
-                    "to_index": idx + 1,
-                    "transition": "M -> M",
-                    "reason": "A father does not pass an X chromosome to a biological son.",
-                }
-            )
+            blocked_hop_count += 1
+            if len(blocked_hops) < MAX_REPORTED_BLOCKED_HOPS:  # counted first, so the cap cannot change the count
+                blocked_hops.append(
+                    {
+                        "from_index": idx,
+                        "to_index": idx + 1,
+                        "transition": "M -> M",
+                        "reason": "A father does not pass an X chromosome to a biological son.",
+                    }
+                )
         if parent_sex == "F":
             recombination_events += 1
 
-    possible = len(blocked_hops) == 0
+    # Read from the count, never from the list: the list is what is shown and the count is what was found.
+    possible = blocked_hop_count == 0
+    written_path = (
+        " -> ".join(normalized)
+        if len(normalized) <= MAX_PATH_STEPS_WRITTEN_OUT
+        else " -> ".join(normalized[:MAX_PATH_STEPS_WRITTEN_OUT]) + f" -> ... ({len(normalized)} entries in all)"
+    )
     if possible:
         explanation = (
-            f"Path {' -> '.join(normalized)} (tester -> ancestor) is biologically valid for X-DNA inheritance "
+            f"Path {written_path} (tester -> ancestor) is biologically valid for X-DNA inheritance "
             f"(no consecutive M -> M father-to-son transfers; {recombination_events} maternal recombination step(s))."
         )
     else:
         explanation = (
-            f"Path {' -> '.join(normalized)} (tester -> ancestor) cannot transmit X-DNA because it contains "
-            f"{len(blocked_hops)} father-to-son (M -> M) transition(s)."
+            f"Path {written_path} (tester -> ancestor) cannot transmit X-DNA because it contains "
+            f"{blocked_hop_count} father-to-son (M -> M) transition(s)."
         )
 
     return {
@@ -224,6 +247,8 @@ def check_xdna_inheritance(path: list[str]) -> dict[str, Any]:
         "generations": len(normalized) - 1,
         "possible": possible,
         "blocked_hops": blocked_hops,
+        "blocked_hop_count": blocked_hop_count,
+        "blocked_hops_truncated": blocked_hop_count > len(blocked_hops),
         "maternal_recombination_steps": recombination_events,
         "explanation": explanation,
     }

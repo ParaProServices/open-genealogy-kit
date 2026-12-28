@@ -4,7 +4,7 @@ description: "Audit GEDCOM 5.5.1/7.0 trees for broken XREFs, impossible ages, cy
 license: MIT
 metadata:
   author: "ParaProServices"
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # GEDCOM Audit & Privacy Redaction

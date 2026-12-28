@@ -12,7 +12,7 @@ All packages are MIT-licensed and default to **strict offline mode** (local GEDC
    - `open-genealogy-mcp` (GitHub environment `pypi-mcp`)
 5. Recommended: both GitHub environments ask for a reviewer, and only maintainers can create `v*` tags.
 6. Private vulnerability reporting is on in the repository settings (`SECURITY.md` sends people there).
-7. Tag `v0.1.0` published -> `.github/workflows/publish.yml` publishes both PyPI packages, attaches `open-genealogy-mcp-0.1.0.mcpb` and `SHA256SUMS` to the GitHub Release, and publishes `server.json`. Keep at least two files on a release: Gemini CLI tries to unpack a file that is alone, and cannot unpack `.mcpb`.
+7. Tag `v<version>` published -> `.github/workflows/publish.yml` publishes both PyPI packages, attaches `open-genealogy-mcp-<version>.mcpb` and `SHA256SUMS` to the GitHub Release, and publishes `server.json`. Keep at least two files on a release: Gemini CLI tries to unpack a file that is alone, and cannot unpack `.mcpb`.
 
 ## Directory Submission Matrix
 
