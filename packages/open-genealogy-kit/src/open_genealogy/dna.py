@@ -107,12 +107,8 @@ def analyze_shared_cm(
                 "mrca_generations_range": [cand["mrca_generations"], cand["mrca_generations"]],
             }
         group_map[g]["relationships"].append(cand["code"])
-        group_map[g]["mrca_generations_range"][0] = min(
-            group_map[g]["mrca_generations_range"][0], cand["mrca_generations"]
-        )
-        group_map[g]["mrca_generations_range"][1] = max(
-            group_map[g]["mrca_generations_range"][1], cand["mrca_generations"]
-        )
+        group_map[g]["mrca_generations_range"][0] = min(group_map[g]["mrca_generations_range"][0], cand["mrca_generations"])
+        group_map[g]["mrca_generations_range"][1] = max(group_map[g]["mrca_generations_range"][1], cand["mrca_generations"])
 
     probability_buckets = sorted(group_map.values(), key=lambda b: -b["probability_pct"])
     half_candidates = [c for c in candidates if c["is_half"]]

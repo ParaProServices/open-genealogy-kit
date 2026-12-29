@@ -62,7 +62,24 @@ _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # Optional chunks that only describe pixels and animation. Everything else is dropped, also chunks the
 # specification does not know: previews, layers and signed "content credentials" name people and places.
 _PNG_KEEP_CHUNKS = frozenset(
-    {b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB", b"cICP", b"mDCV", b"cLLI", b"bKGD", b"hIST", b"pHYs", b"sPLT", b"acTL", b"fcTL", b"fdAT"}
+    {
+        b"tRNS",
+        b"cHRM",
+        b"gAMA",
+        b"iCCP",
+        b"sBIT",
+        b"sRGB",
+        b"cICP",
+        b"mDCV",
+        b"cLLI",
+        b"bKGD",
+        b"hIST",
+        b"pHYs",
+        b"sPLT",
+        b"acTL",
+        b"fcTL",
+        b"fdAT",
+    }
 )
 _PNG_MAX_CHUNK_LEN = 0x7FFFFFFF
 DEFAULT_MAX_MEMBERS = 10_000  # read from one archive
@@ -71,7 +88,10 @@ DEFAULT_MAX_FILES = 5_000  # read from one folder tree
 DEFAULT_MAX_FINDINGS = 1_000  # listed by one scan; every finding is still counted
 _ZIP_SUFFIXES = (".zip", ".whl", ".mcpb")
 _TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
-_NAME_FIELD_RE = re.compile(r"(?:last|first|given|family|maiden|middle|full)[ _-]?names?|surnames?|forenames?|\b[fl]name\b|\bgiven\b|person", re.IGNORECASE)
+_NAME_FIELD_RE = re.compile(
+    r"(?:last|first|given|family|maiden|middle|full)[ _-]?names?|surnames?|forenames?|\b[fl]name\b|\bgiven\b|person",
+    re.IGNORECASE,
+)
 
 
 def _decoded(value: Any) -> str:
@@ -396,7 +416,11 @@ def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str
     # address. Only a glued reading is filtered; the text as written and the spaced reading are not,
     # so an address a reader can see is still reported.
     holds_placeholder = _placeholder_finder(
-        address for reading, glued in readings if not glued for address, _ in _addresses(reading) if _is_safe_placeholder_email(address)
+        address
+        for reading, glued in readings
+        if not glued
+        for address, _ in _addresses(reading)
+        if _is_safe_placeholder_email(address)
     )
 
     for index, (reading, glued) in enumerate(readings):

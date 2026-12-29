@@ -147,9 +147,7 @@ class TestImageFormats(unittest.TestCase):
 
 class TestLocalScans(unittest.TestCase):
     def test_outbound_and_text_previews(self):
-        result = check_zero_name_outbound(
-            "https://geo.example/map", {"q": "Alpha Fixture"}, ["Alpha Fixture", "xy"]
-        )
+        result = check_zero_name_outbound("https://geo.example/map", {"q": "Alpha Fixture"}, ["Alpha Fixture", "xy"])
         self.assertFalse(result["safe"])
         self.assertEqual(result["host"], "geo.example")
         self.assertEqual(result["leaked_names"], ["Alpha Fixture"])

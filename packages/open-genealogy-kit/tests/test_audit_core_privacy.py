@@ -51,10 +51,29 @@ class EvidenceTests(unittest.TestCase):
 
     def test_birth_dates_that_only_look_old(self) -> None:
         for date in (
-            "@#DHIJRI@ 12 RAJAB 1410", "@#DHIJRI@ 1410", "@#DJALALI@ 1369", "@#DUNKNOWN@ 1410", "@#DROMAN@ 1410", "_HIJRI 1410",
-            "@#DHEBREW@ 750", "0000", "0001", "199?", "199-", "199", "AFT. 1900", "AFT.1900", "> 1900", "1900+", "SINCE 1900",
-            "1900 OR LATER", "BET 1900", "BET 1900 AND ?", "FROM 1900 TO PRESENT", "NOT BEFORE 1900",
-        ):  # fmt: skip
+            "@#DHIJRI@ 12 RAJAB 1410",
+            "@#DHIJRI@ 1410",
+            "@#DJALALI@ 1369",
+            "@#DUNKNOWN@ 1410",
+            "@#DROMAN@ 1410",
+            "_HIJRI 1410",
+            "@#DHEBREW@ 750",
+            "0000",
+            "0001",
+            "199?",
+            "199-",
+            "199",
+            "AFT. 1900",
+            "AFT.1900",
+            "> 1900",
+            "1900+",
+            "SINCE 1900",
+            "1900 OR LATER",
+            "BET 1900",
+            "BET 1900 AND ?",
+            "FROM 1900 TO PRESENT",
+            "NOT BEFORE 1900",
+        ):
             self.assert_hidden("1 BIRT", f"2 DATE {date}")
 
     def test_statements_that_somebody_is_alive_or_private(self) -> None:
@@ -100,7 +119,9 @@ class EvidenceTests(unittest.TestCase):
             ("child", (), (*family, "0 @I2@ INDI", "1 BIRT", "2 DATE 2020")),
         ):
             with self.subTest(label):
-                tree = parse("0 @I1@ INDI", "1 NAME Tamsin /Quill/", "1 BIRT", "2 DATE 4 MAY 1896", "2 PLAC Tulsa", *own, *others)
+                tree = parse(
+                    "0 @I1@ INDI", "1 NAME Tamsin /Quill/", "1 BIRT", "2 DATE 4 MAY 1896", "2 PLAC Tulsa", *own, *others
+                )
                 reports = [
                     redact_tree(tree, reference_year=REFERENCE_YEAR),
                     validate_gedcom(tree, reference_year=REFERENCE_YEAR),
@@ -119,7 +140,9 @@ class EvidenceTests(unittest.TestCase):
         ):
             with self.subTest(person=person):
                 self.assertTrue(is_likely_living(person, reference_year=REFERENCE_YEAR))
-        self.assertFalse(is_likely_living({"birth": {"date": "1850"}, "death": {"date": "1901"}}, reference_year=REFERENCE_YEAR))
+        self.assertFalse(
+            is_likely_living({"birth": {"date": "1850"}, "death": {"date": "1901"}}, reference_year=REFERENCE_YEAR)
+        )
 
     def test_control_an_old_birth_year_that_fits_the_file_still_counts(self) -> None:
         out = redacted(
@@ -177,8 +200,14 @@ class FreeTextTests(unittest.TestCase):
             "restriction": {"unrelated": ("1 RESN ask Tamsin Rose Quill, Tulsa",)},
             "restriction of an event": {"father": ("1 EVEN Trial", "2 RESN confidential, see the files in Tulsa")},
             "restriction of a family": {"family": ("1 RESN privacy: adopted in Tulsa",)},
-            "restriction of a source": {"father": ("1 SOUR @S1@",), "sources": ("0 @S1@ SOUR", "1 RESN confidential, see the files in Tulsa")},
-            "restriction of a source nobody else cites": {"living": "1 NAME Tamsin Rose /Quill/\n1 SOUR @S1@", "sources": (*certificate, "1 RESN ask in Tulsa")},
+            "restriction of a source": {
+                "father": ("1 SOUR @S1@",),
+                "sources": ("0 @S1@ SOUR", "1 RESN confidential, see the files in Tulsa"),
+            },
+            "restriction of a source nobody else cites": {
+                "living": "1 NAME Tamsin Rose /Quill/\n1 SOUR @S1@",
+                "sources": (*certificate, "1 RESN ask in Tulsa"),
+            },
             "event value cut inside the name": {"unrelated": ("1 EVEN Moved in with Tamsin Qu", "2 CONC ill, Tulsa")},
             "inline source cut inside the name": {"unrelated": ("1 SOUR Interview with Tamsin Qu", "2 CONC ill, Tulsa")},
             "file name as GEDCOM 7 writes it": {"unrelated": ("1 OBJE", "2 FILE media/Tamsin%20Rose%20Quill%20Tulsa.jpg")},
@@ -186,10 +215,15 @@ class FreeTextTests(unittest.TestCase):
             "e-mail address": {"unrelated": ("1 NOTE Ask t.q@mail.tulsa.test for the letter",)},
             "marriage note": {"family": ("1 MARR", "2 DATE 1960", "2 NOTE Witness: Tamsin Rose Quill of Tulsa")},
             "family source": {"family": ("1 SOUR Letter from Tamsin Rose Quill, Tulsa",)},
-            "family source without the name": {"family": ("1 SOUR Interview with their daughter, Tulsa", "1 MARR", "2 SOUR Told by their daughter in Tulsa")},
+            "family source without the name": {
+                "family": ("1 SOUR Interview with their daughter, Tulsa", "1 MARR", "2 SOUR Told by their daughter in Tulsa")
+            },
             "source record": {"father": ("1 SOUR @S1@",), "sources": letters},
             "source record nobody else cites": {"living": "1 NAME Tamsin Rose /Quill/\n1 SOUR @S1@", "sources": certificate},
-            "a private name": {"living": "1 NAME Tamsin Rose /Quill/\n2 RESN privacy", "father": ("1 NOTE Father of Tamsin Quill of Tulsa.",)},
+            "a private name": {
+                "living": "1 NAME Tamsin Rose /Quill/\n2 RESN privacy",
+                "father": ("1 NOTE Father of Tamsin Quill of Tulsa.",),
+            },
         }.items():
             with self.subTest(label):
                 self.assertNotRegex(export(**case), r"(?i)tamsin|tulsa|1995")
@@ -326,14 +360,24 @@ class FreeTextTests(unittest.TestCase):
                 with self.subTest(tag=tag, level=level):
                     living = f"1 NAME Tamsin /Quill/\n{level} {tag} Wilma /Zander/"
                     self.assertNotIn("Tulsa", export(living, unrelated=("1 NOTE Wilma Zander of Tulsa",)))
-        for living in ("2 ROMN\n3 GIVN Wilma\n3 SURN Zander", "2 _AKA Wilma Zander", "2 _BIRN Zander\n2 _AKA Wilma", "1 EVEN Wilma Zander\n2 TYPE Name change"):
+        for living in (
+            "2 ROMN\n3 GIVN Wilma\n3 SURN Zander",
+            "2 _AKA Wilma Zander",
+            "2 _BIRN Zander\n2 _AKA Wilma",
+            "1 EVEN Wilma Zander\n2 TYPE Name change",
+        ):
             with self.subTest(living):
-                self.assertNotIn("Tulsa", export(f"1 NAME Wilma /Quill/\n{living}", unrelated=("1 NOTE Wilma Zander of Tulsa",)))
+                self.assertNotIn(
+                    "Tulsa", export(f"1 NAME Wilma /Quill/\n{living}", unrelated=("1 NOTE Wilma Zander of Tulsa",))
+                )
 
     def test_the_survivors_of_a_recent_death_are_withheld(self) -> None:
         """Obituaries name living people who have no record in the file."""
+
         def note(text: str, *life: str) -> str:
-            return redacted("0 @D@ INDI", *life, *f"1 NOTE He was a baker. {text}".replace("\n", "\n2 CONT ").split("\n"))["individuals"]["@D@"]["notes"][0]
+            return redacted("0 @D@ INDI", *life, *f"1 NOTE He was a baker. {text}".replace("\n", "\n2 CONT ").split("\n"))[
+                "individuals"
+            ]["@D@"]["notes"][0]
 
         recent = ("1 BIRT", "2 DATE 1930", "1 DEAT", "2 DATE 2015")
         for text in (
@@ -349,12 +393,25 @@ class FreeTextTests(unittest.TestCase):
                 self.assertNotRegex(note(text, *recent), "Casey|Drew|Tulsa")
         self.assertEqual(note("He is survived by Casey.", *recent), "He was a baker. [Living]")
         self.assertIn("Tulsa", note("He is survived by his wife Ann of Tulsa.", "1 DEAT", "2 DATE 1901"))
-        for text in ("One of the survivors of the wreck, he lived in Tulsa.", "The only surviving photo is in Tulsa.", "He survived the war in Tulsa."):
+        for text in (
+            "One of the survivors of the wreck, he lived in Tulsa.",
+            "The only surviving photo is in Tulsa.",
+            "He survived the war in Tulsa.",
+        ):
             with self.subTest("control", text=text):
                 self.assertIn("Tulsa", note(text, *recent))
 
     def test_a_living_person_in_a_record_without_an_id(self) -> None:
-        out = redacted("0 INDI", "1 NAME Tamsin /Quill/", "1 BIRT", "2 DATE 1995", "0 @D@ INDI", "1 DEAT Y", "1 NOTE Tamsin Quill of Tulsa", version="7.0")
+        out = redacted(
+            "0 INDI",
+            "1 NAME Tamsin /Quill/",
+            "1 BIRT",
+            "2 DATE 1995",
+            "0 @D@ INDI",
+            "1 DEAT Y",
+            "1 NOTE Tamsin Quill of Tulsa",
+            version="7.0",
+        )
         self.assertEqual(out["privacy"]["redacted_count"], 1)
         self.assertEqual(out["individuals"]["@D@"]["notes"], ["[Living]"])
 
@@ -391,20 +448,37 @@ class FreeTextTests(unittest.TestCase):
         ):
             with self.subTest(note):
                 self.assertNotIn("Tulsa", export("1 NAME Edgar /Quill/", unrelated=(f"1 NOTE {note}",)))
-        for note in ("In 1888 {} came to Kent.", "{} (1850-1901) was a smith.", "The 1880 census lists {}.", "{}, d. 4 May 1901 in Kent"):
+        for note in (
+            "In 1888 {} came to Kent.",
+            "{} (1850-1901) was a smith.",
+            "The 1880 census lists {}.",
+            "{}, d. 4 May 1901 in Kent",
+        ):
             with self.subTest(note):
-                self.assertIn(note.format("[Living]"), export("1 NAME Edgar /Quill/", unrelated=(f"1 NOTE {note.format('Edgar Quill')}",)))
+                self.assertIn(
+                    note.format("[Living]"), export("1 NAME Edgar /Quill/", unrelated=(f"1 NOTE {note.format('Edgar Quill')}",))
+                )
 
     def test_the_name_of_a_dead_person_that_a_living_one_goes_by_too(self) -> None:
         """Bob Quill lives, Robert Quill is dead: a text about "Robert Quill" today may be about Bob."""
         for living, dead in (("Bob", "Robert"), ("Robert", "Bob")):
-            for note in ("{} Quill lives in Tulsa.", "{} Quill, phone 918-555-0101, Tulsa", "Quill, {}: born 4 May 1995 in Tulsa"):
+            for note in (
+                "{} Quill lives in Tulsa.",
+                "{} Quill, phone 918-555-0101, Tulsa",
+                "Quill, {}: born 4 May 1995 in Tulsa",
+            ):
                 with self.subTest(living=living, note=note):
-                    out = export(f"1 NAME {living} /Quill/", father=(f"1 NAME {dead} /Quill/",), unrelated=(f"1 NOTE {note.format(dead)}",))
+                    out = export(
+                        f"1 NAME {living} /Quill/",
+                        father=(f"1 NAME {dead} /Quill/",),
+                        unrelated=(f"1 NOTE {note.format(dead)}",),
+                    )
                     self.assertNotIn("Tulsa", out)
             with self.subTest("control", living=living):
                 note = f"Letter from {dead} Quill about the farm."
-                self.assertIn(note, export(f"1 NAME {living} /Quill/", father=(f"1 NAME {dead} /Quill/",), unrelated=(f"1 NOTE {note}",)))
+                self.assertIn(
+                    note, export(f"1 NAME {living} /Quill/", father=(f"1 NAME {dead} /Quill/",), unrelated=(f"1 NOTE {note}",))
+                )
 
     def test_control_text_about_the_dead_stays_readable(self) -> None:
         for living, note, kept in (
@@ -423,7 +497,6 @@ class FreeTextTests(unittest.TestCase):
         ):
             with self.subTest(living=living, note=note):
                 self.assertIn(kept, export(f"1 NAME {living}", unrelated=(f"1 NOTE {note}",)))
-
 
 
 class RecordAndFamilyTests(unittest.TestCase):
@@ -1064,7 +1137,11 @@ class DamagedFileWarningTests(unittest.TestCase):
         self.assertEqual(tree.warning_count, 3)
         self.assertEqual(len(tree.warnings), 3, "nothing is held back below the cap")
         self.assertEqual(
-            [issue["message"] for issue in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"] if issue["code"] == "parse_warning"],
+            [
+                issue["message"]
+                for issue in validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"]
+                if issue["code"] == "parse_warning"
+            ],
             tree.warnings,
             "and the audit still lists each of them, with no summary line added",
         )

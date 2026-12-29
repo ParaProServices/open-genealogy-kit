@@ -274,8 +274,18 @@ def entry(manifest):
         ("packages/open-genealogy-mcp/LICENSE", None),
     ],
     ids=[
-        "as-it-is", "extra-key", "transport", "no-type", "other-program", "second-server", "codex-program", "gemini-program",
-        "openclaw-servers", "openclaw-skills", "hermes-yaml", "licence",
+        "as-it-is",
+        "extra-key",
+        "transport",
+        "no-type",
+        "other-program",
+        "second-server",
+        "codex-program",
+        "gemini-program",
+        "openclaw-servers",
+        "openclaw-skills",
+        "hermes-yaml",
+        "licence",
     ],
 )
 def test_validator_finds_what_a_host_would_skip(copy, file, change):
@@ -331,7 +341,9 @@ def test_validator_refuses_a_skill_that_a_host_may_drop(copy, line, new):
 
 
 def test_claude_can_show_a_description_and_an_icon():
-    listing, plugin = (json.loads((ROOT / ".claude-plugin" / name).read_text(encoding="utf-8")) for name in ("marketplace.json", "plugin.json"))
+    listing, plugin = (
+        json.loads((ROOT / ".claude-plugin" / name).read_text(encoding="utf-8")) for name in ("marketplace.json", "plugin.json")
+    )
     assert listing["description"]
     assert (ROOT / plugin["icon"]).read_bytes().startswith(b"\x89PNG")
 
@@ -389,7 +401,10 @@ def test_a_release_never_has_a_single_file():
 def test_a_downloaded_program_is_checked_before_it_signs_in_as_us():
     assert "releases/download/" not in workflow("publish")
     text = workflow("publish-mcp-registry")
-    steps = [text.find(part) for part in ("https://pypi.org/pypi/", "releases/download/", "cosign verify-blob", "tar -xzf", "mcp-publisher login")]
+    steps = [
+        text.find(part)
+        for part in ("https://pypi.org/pypi/", "releases/download/", "cosign verify-blob", "tar -xzf", "mcp-publisher login")
+    ]
     assert -1 not in steps and steps == sorted(steps)
 
 
@@ -414,8 +429,22 @@ def test_install_table_names_only_what_works_and_what_it_needs(words, expected):
 
 def test_client_setup_keeps_the_supported_clients():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    names = ("Claude Code", "Claude Desktop", "Grok Build", "Grok Bot", "ChatGPT", "Codex", "Cursor",
-             "Antigravity", "Gemini CLI", "Hermes", "OpenClaw", "Muse Code", "openbot.run", "Standalone CLI")
+    names = (
+        "Claude Code",
+        "Claude Desktop",
+        "Grok Build",
+        "Grok Bot",
+        "ChatGPT",
+        "Codex",
+        "Cursor",
+        "Antigravity",
+        "Gemini CLI",
+        "Hermes",
+        "OpenClaw",
+        "Muse Code",
+        "openbot.run",
+        "Standalone CLI",
+    )
     works = [line.split("|")[1].lower() for line in readme.splitlines() if line.startswith("| **") and "| Not yet" not in line]
     assert [name for name in names if not any(name.lower() in client for client in works)] == []
 
@@ -473,7 +502,9 @@ def test_documents_name_files_that_exist():
 
 
 def test_every_command_of_the_kit_quickstart_runs(tmp_path, monkeypatch):
-    commands = re.findall(r"^open-genealogy (.+)$", (ROOT / "packages/open-genealogy-kit/README.md").read_text(encoding="utf-8"), re.M)
+    commands = re.findall(
+        r"^open-genealogy (.+)$", (ROOT / "packages/open-genealogy-kit/README.md").read_text(encoding="utf-8"), re.M
+    )
     assert len(commands) > 2
     (tmp_path / "family.ged").write_text("0 HEAD\n0 @I1@ INDI\n1 NAME Ann /Example/\n1 DEAT Y\n0 TRLR\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)

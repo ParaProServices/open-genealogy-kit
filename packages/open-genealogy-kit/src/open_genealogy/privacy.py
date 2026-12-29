@@ -225,7 +225,11 @@ def _death_status(person: dict[str, Any]) -> tuple[bool, int | None, bool, int |
     if person.get("is_deceased") is True or person.get("deceased") is True:
         return True, None, False, None
     died: list[int | None] = []
-    if not person.get("death") and _is_real_int(person.get("death_year")) and person["death_year"] <= datetime.date.today().year:
+    if (
+        not person.get("death")
+        and _is_real_int(person.get("death_year"))
+        and person["death_year"] <= datetime.date.today().year
+    ):
         died.append(person["death_year"])
     raw_events = person.get("events")
     events = [ev for ev in raw_events if isinstance(ev, dict)] if isinstance(raw_events, list) else []
@@ -284,7 +288,9 @@ def _shown_part(record: dict[str, Any]) -> dict[str, Any]:
     return record.get("public") or record
 
 
-def _is_living_by_evidence(person: dict[str, Any], reference_year: int | None, max_lifespan: int, seen_alive: int | None) -> bool:
+def _is_living_by_evidence(
+    person: dict[str, Any], reference_year: int | None, max_lifespan: int, seen_alive: int | None
+) -> bool:
     deceased, died, stated_living, known_alive = _death_status(person)
     ref_year = _effective_reference_year(reference_year)
     raw_events = person.get("events")
@@ -425,7 +431,9 @@ _MARKUP_RE = re.compile(_MARKUP)
 _LOST_LETTER = r"(?<=[^\W\d_])\?(?=[^\W\d_])"  # "M?ller", written by a program that does not know the letter
 _TOKEN_RE = re.compile(_MARKUP + r"|((?:[^" + _NOT_IN_WORD + r"]|(?!" + _MARKUP + r")&#?\w{1,10};|" + _LOST_LETTER + ")+)")
 # Scripts that run words together: Thai to Khmer, kana, Han, Hangul (also decomposed).
-_UNSPACED_RE = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\U00020000-\U0003ffff]")
+_UNSPACED_RE = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\U00020000-\U0003ffff]"
+)
 _NAME_GAP_RE = re.compile(r"[\s\d.,;:=?!~&\"'\u00ab\u00bb\u00b7\u2010-\u201f\u30fb()\[\]{}/\\|_*+-]*")
 _WIDE_GAP_RE = re.compile(r"[,;:=?!&\d]")  # what stands behind it may belong to somebody else
 _SURNAME_FIRST_GAP_RE = re.compile(r"[\s.,:;=&+\"'/|_\u2010-\u201f-]+")
@@ -444,9 +452,7 @@ _PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*\n\s*|\n(?=[ \t]*[-*\u2022])")
 # An old date that surely belongs to the name beside it: "C. Rivera (1850-1901)", "C. Rivera, born 4 May 1850",
 # "In 1888 C. Rivera", "The 1880 census lists C. Rivera". Elsewhere it may belong to a house, a photo or another person,
 # and before a capital it may be a house number: "1850 Elm Street".
-_MONTH = (
-    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-)
+_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _DAY = r"\d\d?(?:st|nd|rd|th)?"
 _OLD_DATE = rf"(?:(?:{_DAY}\s)?{_MONTH}\.?\s(?:{_DAY},?\s)?)?1[5-9]\d\d\b(?!\s(?-i:[^\W\da-z_]))"
 _LIFE_DATE = (
@@ -483,7 +489,9 @@ _TODAY_RE = re.compile(
 )
 _NAME_TITLES = _word_set("mr mrs ms miss dr prof rev sir jr sr ii iii iv phd md esq")
 _NOT_A_NAME = _word_set("living private unknown unnamed unk nn infant baby child son daughter stillborn confidential")
-_NAME_LINKS = _word_set("van von der den de del della di da dos das du la le les zu zum zur und and et en og och y e of the nee geb born")
+_NAME_LINKS = _word_set(
+    "van von der den de del della di da dos das du la le les zu zum zur und and et en og och y e of the nee geb born"
+)
 # Labels in forms, tables and search links: "First name: C.  Last name: Rivera", "q.surname=", "(b. 1995)".
 _NAME_LABELS = _word_set(
     "q b name names first last given family middle maiden married full fn ln gn sn fname lname firstname firstnames lastname lastnames "
@@ -745,7 +753,10 @@ class _LivingNameScrubber:
             return False
         parts = {(a, b): _name_key(raw[cuts[a] : cuts[b]]) for a, b in combinations(range(len(cuts)), 2)}
         return any(
-            self._is_living_name(parts[i, i + 1], surname, True) for i in range(len(cuts) - 1) for (a, b), surname in parts.items() if b <= i or a > i
+            self._is_living_name(parts[i, i + 1], surname, True)
+            for i in range(len(cuts) - 1)
+            for (a, b), surname in parts.items()
+            if b <= i or a > i
         )
 
     def _holds_unspaced_name(self, packed: str, relatives: _LivingRelatives | None) -> bool:
@@ -792,7 +803,11 @@ class _LivingNameScrubber:
                     word = self._folded[raw] = _name_key(raw)
                 tokens.append((m.start(), m.end(), word, no_capitals or not raw[0].islower()))
 
-        if self._unspaced and _UNSPACED_RE.search(text) and self._holds_unspaced_name("".join(token[2] for token in tokens), relatives):
+        if (
+            self._unspaced
+            and _UNSPACED_RE.search(text)
+            and self._holds_unspaced_name("".join(token[2] for token in tokens), relatives)
+        ):
             return [(0, len(text), None)]
 
         def gap(i: int) -> str:
@@ -803,7 +818,9 @@ class _LivingNameScrubber:
         for i, (start, end, word, capital) in enumerate(tokens):
             loose = capital  # an initial needs capitals: not "a modern house"
             compound = ""  # "Casey Mc Donald" is Casey McDonald
-            for j in range(i + 1, min(i + 6, len(tokens))) if word in self._given_names or word[:3] in self._rough_givens else ():
+            for j in (
+                range(i + 1, min(i + 6, len(tokens))) if word in self._given_names or word[:3] in self._rough_givens else ()
+            ):
                 _, j_end, other, j_capital = tokens[j]
                 between = gap(j)
                 if not _NAME_GAP_RE.fullmatch(between):
@@ -811,12 +828,19 @@ class _LivingNameScrubber:
                 loose = loose and not _WIDE_GAP_RE.search(between)
                 compound = "" if other in _NAME_LABELS else compound + other
                 named = loose and j_capital
-                if self._is_living_name(word, other, named) or self._is_living_name(word, compound, False) or named and self._is_shared_name(word, other):
+                if (
+                    self._is_living_name(word, other, named)
+                    or self._is_living_name(word, compound, False)
+                    or named
+                    and self._is_shared_name(word, other)
+                ):
                     hits.append((start, j_end, (word, other)))
                     break
                 if not j_capital and other not in _NAME_LINKS and other not in _NAME_LABELS:
                     break
-            for j in range(i + 1, min(i + 6, len(tokens))):  # "Doe, Alice", "Doe, Miss Alice", "Surname: Doe, first name: Alice"
+            for j in range(
+                i + 1, min(i + 6, len(tokens))
+            ):  # "Doe, Alice", "Doe, Miss Alice", "Surname: Doe, first name: Alice"
                 next_start, next_end, given, next_capital = tokens[j]
                 if not _SURNAME_FIRST_GAP_RE.fullmatch(gap(j)):
                     break
@@ -826,7 +850,9 @@ class _LivingNameScrubber:
                 is_compound = (
                     len(given) > 1
                     and given in self._given_names
-                    and any((given, "".join(token[2] for token in tokens[max(0, i - n) : i + 1])) in self._names for n in (1, 2, 3))
+                    and any(
+                        (given, "".join(token[2] for token in tokens[max(0, i - n) : i + 1])) in self._names for n in (1, 2, 3)
+                    )
                 )
                 if is_compound or self._is_living_name(given, word, loose) or loose and self._is_shared_name(given, word):
                     hits.append((start, next_end, (given, word)))
@@ -838,7 +864,8 @@ class _LivingNameScrubber:
                 hits.append((start, end, None))
             elif capital and (
                 word in self._single_names
-                or relatives and (relatives.are_meant(word, previous) or word.endswith("s") and relatives.are_meant(word[:-1], previous))
+                or relatives
+                and (relatives.are_meant(word, previous) or word.endswith("s") and relatives.are_meant(word[:-1], previous))
             ):
                 in_date = word in _MONTH_NAMES and (
                     re.search(r"\d[ .,]*$", text[max(0, start - 4) : start]) or re.match(r"[ .,]*\d", text[end : end + 4])
@@ -858,7 +885,9 @@ class _LivingNameScrubber:
             if pair is None or pair not in self._shown_forms:
                 return False
             before = _MARKUP_RE.sub(" ", text[max(statements[bisect_right(statements, h_start) - 1], h_start - 80) : h_start])
-            if not self._is_shared_name(*pair) and not _has_old_date_beside(before, _MARKUP_RE.sub(" ", text[h_end : h_end + 80])):
+            if not self._is_shared_name(*pair) and not _has_old_date_beside(
+                before, _MARKUP_RE.sub(" ", text[h_end : h_end + 80])
+            ):
                 return False
         return True
 
@@ -882,7 +911,11 @@ class _LivingNameScrubber:
         paragraphs = [m.span() for m in _PARAGRAPH_BREAK_RE.finditer(text)]
         ends = [*(p_start for p_start, _ in paragraphs), len(text)]
         cutoff = self._cutoff_year if self._cutoff_year is not None else -1
-        recent = [m.start() for m in _TODAY_RE.finditer(text) if not m.group().isdecimal() or len(m.group()) > 4 or int(m.group()) > cutoff]
+        recent = [
+            m.start()
+            for m in _TODAY_RE.finditer(text)
+            if not m.group().isdecimal() or len(m.group()) > 4 or int(m.group()) > cutoff
+        ]
         starts = sorted({0, *(end for _, end in paragraphs), *(m.end() for m in _SENTENCE_BREAK_RE.finditer(text))})
         by_sentence: dict[int, list[tuple[int, int, tuple[str, str] | None]]] = defaultdict(list)
         for hit in hits:
@@ -998,7 +1031,9 @@ class _FamilyLinks:
         for fxref, spouses in self.spouses.items():
             fam = families.get(fxref) or {}
             births = [(individuals.get(xref) or {}).get("birth") for xref in self.children.get(fxref, ())]
-            married = max((year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"))) if year is not None), default=0)
+            married = max(
+                (year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"))) if year is not None), default=0
+            )
             born = max((year for year in map(_earliest_year, births) if year is not None), default=0)
             for xref in spouses if married or born else ():
                 # A child born after a recorded death is more likely a step-child or a wrong link than a sign of life.
@@ -1009,7 +1044,12 @@ class _FamilyLinks:
         """True when somebody of the family ``fxref`` belongs to one of the families ``others`` too."""
         members = self.spouses.get(fxref, set()), self.children.get(fxref, set())
         if sum(map(len, members)) > len(others):  # look at the smaller side, however crowded a damaged family is
-            return any(not own.isdisjoint(who.get(other, ())) for own in members for other in others for who in (self.spouses, self.children))
+            return any(
+                not own.isdisjoint(who.get(other, ()))
+                for own in members
+                for other in others
+                for who in (self.spouses, self.children)
+            )
         return any(not others.isdisjoint(self.families_of[xref]) for own in members for xref in own)
 
 

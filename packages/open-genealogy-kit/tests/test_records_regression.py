@@ -37,16 +37,13 @@ class RecordRegressionTests(unittest.TestCase):
 
     def test_media_title_under_file_and_legacy_sibling(self):
         tree = parse_gedcom(
-            "0 @M@ OBJE\n1 FILE marker.png\n2 TITL MARKER\n3 CONT NEXT\n"
-            "0 @N@ OBJE\n1 FILE second.png\n1 TITL SIBLING"
+            "0 @M@ OBJE\n1 FILE marker.png\n2 TITL MARKER\n3 CONT NEXT\n0 @N@ OBJE\n1 FILE second.png\n1 TITL SIBLING"
         )
         self.assertEqual(tree.media["@M@"]["title"], "MARKER\nNEXT")
         self.assertEqual(tree.media["@N@"]["title"], "SIBLING")
 
     def test_void_event_source_is_not_a_citation(self):
-        tree = parse_gedcom(
-            "0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @A@ INDI\n1 BIRT\n2 SOUR @VOID@\n2 NOTE MARKER\n0 TRLR"
-        )
+        tree = parse_gedcom("0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @A@ INDI\n1 BIRT\n2 SOUR @VOID@\n2 NOTE MARKER\n0 TRLR")
         event = tree.individuals["@A@"]["birth"]
         self.assertEqual(event["notes"], ["MARKER"])
         self.assertEqual(event["sources"], [])
@@ -64,9 +61,7 @@ class RecordRegressionTests(unittest.TestCase):
         self.assertIn("Line 4: level jump", tree.warnings[1])
 
     def test_relationship_deduplication_and_maternal_numbering(self):
-        tree = parse_gedcom(
-            "0 @P@ INDI\n1 FAMS @F@\n0 @C@ INDI\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @C@\n1 CHIL @C@"
-        )
+        tree = parse_gedcom("0 @P@ INDI\n1 FAMS @F@\n0 @C@ INDI\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @C@\n1 CHIL @C@")
         result = trace_lineage(tree, "@C@")
         self.assertEqual([a["ahnentafel"] for a in result["ancestors"]], [1, 3])
         self.assertEqual(result["brick_walls"][0]["missing_parents"], ["father"])

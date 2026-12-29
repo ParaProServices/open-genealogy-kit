@@ -83,9 +83,7 @@ class TestWave3CoreHardening(unittest.TestCase):
         # BET 1910 AND 1980 uses upper bound 1980 (age 46) -> likely living
         self.assertTrue(is_likely_living({"birth_date": "BET 1910 AND 1980"}, reference_year=2026))
         # Bare 1 DEAT stub (death_recorded=True, empty date/place) does NOT prove deceased
-        self.assertTrue(
-            is_likely_living({"birth_year": 1980, "death_recorded": True, "death_date": ""}, reference_year=2026)
-        )
+        self.assertTrue(is_likely_living({"birth_year": 1980, "death_recorded": True, "death_date": ""}, reference_year=2026))
         # Confirmed death year proves deceased
         self.assertFalse(
             is_likely_living({"birth_year": 1980, "death_date": "12 MAR 2020", "death_year": 2020}, reference_year=2026)
@@ -326,8 +324,20 @@ class TestWave3CoreHardening(unittest.TestCase):
         res = evaluate_gps(
             "Subject",
             [
-                {"fact_type": "birth", "value": "1850", "evidence_class": "direct", "source_type": "original", "information_type": "primary"},
-                {"fact_type": "birth", "value": "1850", "evidence_class": "direct", "source_type": "original", "information_type": "primary"},
+                {
+                    "fact_type": "birth",
+                    "value": "1850",
+                    "evidence_class": "direct",
+                    "source_type": "original",
+                    "information_type": "primary",
+                },
+                {
+                    "fact_type": "birth",
+                    "value": "1850",
+                    "evidence_class": "direct",
+                    "source_type": "original",
+                    "information_type": "primary",
+                },
             ],
             [{"repository": "Repo A", "collection": "Census", "result": "positive"}],
         )

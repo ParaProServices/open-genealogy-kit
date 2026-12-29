@@ -41,7 +41,11 @@ class VaultTests(unittest.TestCase):
             ("text block", f"type: person\n{LIVING}\nbio: |\n  deceased: true", "unmarked_living_person"),
             ("death in the future", f"type: person\n{LIVING}\ndeath_year: 2099", "unmarked_living_person"),
             ("alive in 2015", f"type: person\n{LIVING}\ndeath_year: 2015\ndeath_date: AFT 2015", "unmarked_living_person"),
-            ("two birth dates", "type: person\nname: Casey Rivera\nbirth_year: 1850\nbirth_date: 1990-05-04\nsources: S1", "unmarked_living_person"),
+            (
+                "two birth dates",
+                "type: person\nname: Casey Rivera\nbirth_year: 1850\nbirth_date: 1990-05-04\nsources: S1",
+                "unmarked_living_person",
+            ),
         ):
             with self.subTest(label):
                 self.assertEqual(self.check({"a.md": metadata}), [expected])
@@ -85,7 +89,9 @@ class VaultTests(unittest.TestCase):
     def test_links_to_files_that_exist(self):
         self.note("sources/1900 U.S. Census.md", "type: source")
         (self.root / "portrait.jpg").write_bytes(b"x")
-        self.note("a.md", f"type: person\nname: A\n{DEAD}", "![[portrait.jpg]] [[sources/1900 U.S. Census]] | [[S1\\|Source]] |")
+        self.note(
+            "a.md", f"type: person\nname: A\n{DEAD}", "![[portrait.jpg]] [[sources/1900 U.S. Census]] | [[S1\\|Source]] |"
+        )
         self.assertEqual(self.check(), [])
         self.note("a.md", f"type: person\nname: A\n{DEAD}", "![[missing.jpg]]")
         self.assertEqual(self.check(), ["broken_wikilink"])
@@ -103,7 +109,10 @@ class VaultTests(unittest.TestCase):
 
     def test_one_odd_note_does_not_stop_the_validation(self):
         living = {"b.md": f"type: person\n{LIVING}"}
-        for field, expected in (("parents: " + "[" * 3000 + "]" * 3000, ["broken_parent_link"]), ("birth_year: " + "9" * 5000, [])):
+        for field, expected in (
+            ("parents: " + "[" * 3000 + "]" * 3000, ["broken_parent_link"]),
+            ("birth_year: " + "9" * 5000, []),
+        ):
             with self.subTest(field[:12]):
                 notes = {"a.md": f"type: person\nname: A\n{field}\n{DEAD}"} | living
                 self.assertEqual(self.check(notes), [*expected, "unmarked_living_person"])
@@ -117,9 +126,16 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(self.check(notes), [])
 
     def test_date_ranges_are_no_contradiction(self):
-        for birth, death in (("BET 1850 AND 1880", "1870"), ("BEF 1880", "1870"), ("before 1880", "1870"), ("1850-1880", "1870")):
+        for birth, death in (
+            ("BET 1850 AND 1880", "1870"),
+            ("BEF 1880", "1870"),
+            ("before 1880", "1870"),
+            ("1850-1880", "1870"),
+        ):
             with self.subTest(birth):
-                self.assertEqual(self.check({"a.md": f"type: person\nname: A\nbirth_date: {birth}\ndeath_date: {death}\n{DEAD}"}), [])
+                self.assertEqual(
+                    self.check({"a.md": f"type: person\nname: A\nbirth_date: {birth}\ndeath_date: {death}\n{DEAD}"}), []
+                )
         for birth, death in (("BET 1850 AND 1880", "1840"), ("1850-05-04", "1849-01-01"), ("May 4, 1850", "BEF 1849")):
             with self.subTest(birth):
                 codes = self.check({"a.md": f"type: person\nname: A\nbirth_date: {birth}\ndeath_date: {death}\n{DEAD}"})
@@ -132,7 +148,6 @@ class VaultTests(unittest.TestCase):
 
     def test_a_person_is_not_a_source(self):
         self.assertEqual(self.check({"a.md": "type: person\nname: A\nbirth_year: 1800\nsources: a"}), ["uncited_fact"])
-
 
 
 class BoundedIssueListTests(unittest.TestCase):
@@ -174,6 +189,7 @@ class BoundedIssueListTests(unittest.TestCase):
         self.assertFalse(report["issues_truncated"])
         self.assertEqual(report["error_count"], 3)
         self.assertEqual([issue["code"] for issue in report["issues"]], ["broken_wikilink"] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()

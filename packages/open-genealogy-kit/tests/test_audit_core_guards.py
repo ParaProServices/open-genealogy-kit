@@ -135,7 +135,6 @@ class TextScanTests(unittest.TestCase):
                 self.assertEqual(kinds(f"token={token}"), ["github_pat"])
 
 
-
 class DisguisedSecretTests(unittest.TestCase):
     """A pattern reads the text as written; a reader reads it as it looks on the page.
 
@@ -196,9 +195,7 @@ class DisguisedSecretTests(unittest.TestCase):
 
     def test_control_two_addresses_are_two_findings_once_each(self) -> None:
         findings = scan_text_for_pii("<i>jane.roe@mail.test and john.doe@other.test</i>")
-        self.assertEqual(
-            [f["match_preview"] for f in findings], ["***@mail.test", "***@other.test"]
-        )
+        self.assertEqual([f["match_preview"] for f in findings], ["***@mail.test", "***@other.test"])
 
 
 class DenylistStaysPrecise(unittest.TestCase):
@@ -469,7 +466,9 @@ class ImageMetadataTests(unittest.TestCase):
         signature = b"\x89PNG\r\n\x1a\n"
         header = png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
         pixels = png_chunk(b"gAMA", b"\0\0\xb1\x8f") + png_chunk(b"IDAT", zlib.compress(b"\0\x80"))
-        private = png_chunk(b"caBX", b"signed by Jane Roe") + png_chunk(b"mkTS", b"layer: Jane Roe") + png_chunk(b"prVW", b"preview")
+        private = (
+            png_chunk(b"caBX", b"signed by Jane Roe") + png_chunk(b"mkTS", b"layer: Jane Roe") + png_chunk(b"prVW", b"preview")
+        )
         clean, report = strip_image_metadata_bytes(signature + header + private + pixels + png_chunk(b"IEND"))
         self.assertEqual(clean, signature + header + pixels + png_chunk(b"IEND"))
         self.assertEqual(report["stripped_segments"], ["caBX", "mkTS", "prVW"])

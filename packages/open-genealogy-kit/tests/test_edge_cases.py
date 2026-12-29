@@ -42,9 +42,7 @@ class TestEdgeCases(unittest.TestCase):
         self.assertFalse(is_likely_living({"DEAT": "Y"}))
         self.assertTrue(is_likely_living({"DEAT": "N", "birth": {"date": "1990"}}, reference_year=2026))
         self.assertFalse(is_likely_living({"events": [{"tag": "CREM", "value": "Y"}]}))
-        self.assertFalse(
-            is_likely_living({"events": [{"tag": "BAPM", "date": "14 MAY 1880"}]}, reference_year=2026)
-        )
+        self.assertFalse(is_likely_living({"events": [{"tag": "BAPM", "date": "14 MAY 1880"}]}, reference_year=2026))
         self.assertFalse(is_likely_living({"christening": {"year": 1890}}, reference_year=2026))
         self.assertFalse(is_likely_living({"birth": 1850}, reference_year=2026))
 

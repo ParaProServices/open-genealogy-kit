@@ -144,9 +144,7 @@ def build_ahnentafel_tracker(
                         "death_year": person.get("death_year"),
                         "evidence_state": state,
                         "missing_parents": missing_parents,
-                        "missing_parent_slots": [
-                            ahn * 2 if p == "father" else ahn * 2 + 1 for p in missing_parents
-                        ],
+                        "missing_parent_slots": [ahn * 2 if p == "father" else ahn * 2 + 1 for p in missing_parents],
                     }
                 )
 
@@ -159,7 +157,9 @@ def build_ahnentafel_tracker(
                     "sex": person.get("sex", ""),
                     "birth_year": person.get("birth_year"),
                     "death_year": person.get("death_year"),
-                    "birth_place": (person.get("birth") or {}).get("place", "") if isinstance(person.get("birth"), dict) else "",
+                    "birth_place": (person.get("birth") or {}).get("place", "")
+                    if isinstance(person.get("birth"), dict)
+                    else "",
                     "evidence_state": state,
                     "source_count": len(distinct_sours),
                     "redacted": bool(person.get("redacted", False)),

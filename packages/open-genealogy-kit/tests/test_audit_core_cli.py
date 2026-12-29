@@ -69,7 +69,10 @@ class EncodingTests(CliCase):
         expected = "\u0141\u00f3d\u017a Preu\u00dfen \u00c6gir \u00f8st t\u030as\u00e5 \u00e7o \u0131"
         self.assertIn(f"1 NAME {expected}\n", gedcom.decode_gedcom(data))
         # The well-known test file TGC551.ged has these.
-        self.assertIn("NOTE \u25a1 \u25a0 (e) (o)", gedcom.decode_gedcom(b"0 HEAD\n1 CHAR ANSEL\n1 NOTE \xbe \xbf (\xcd) (\xce)\n0 TRLR\n"))
+        self.assertIn(
+            "NOTE \u25a1 \u25a0 (e) (o)",
+            gedcom.decode_gedcom(b"0 HEAD\n1 CHAR ANSEL\n1 NOTE \xbe \xbf (\xcd) (\xce)\n0 TRLR\n"),
+        )
 
     def test_a_wrong_label_is_an_error_and_not_another_name(self):
         for label, name in (
@@ -147,7 +150,12 @@ class CommandLineTests(CliCase):
     def test_results_from_a_damaged_file_say_so(self):
         path = self.write("cut.ged", HEAD.format("UTF-8") + DEAD.format("Edmund /Quill/") + "0 @I2")
         page = str(self.root / "atlas.html")
-        for argv in (("search", path, "Quill"), ("trace", path, "@I1@"), ("diff", self.ged, path), ("export-atlas", path, "-o", page)):
+        for argv in (
+            ("search", path, "Quill"),
+            ("trace", path, "@I1@"),
+            ("diff", self.ged, path),
+            ("export-atlas", path, "-o", page),
+        ):
             with self.subTest(argv[0]):
                 status, out, err = self.run_cli(*argv)
                 self.assertEqual(status, 0, err)
@@ -163,8 +171,16 @@ class CommandLineTests(CliCase):
             return self.run_cli(command, self.write("in.json", json.dumps(data).encode()))
 
         for command, name, data in (
-            ("epistemic-check", "disagreements", {"claim": claim, "verifier_packet": packet | {"disagreements": ["another father"]}}),
-            ("epistemic-check", "discrepancies", {"claim": claim, "verifier_packet": packet, "discrepancies": ["another father"]}),
+            (
+                "epistemic-check",
+                "disagreements",
+                {"claim": claim, "verifier_packet": packet | {"disagreements": ["another father"]}},
+            ),
+            (
+                "epistemic-check",
+                "discrepancies",
+                {"claim": claim, "verifier_packet": packet, "discrepancies": ["another father"]},
+            ),
             ("epistemic-check", "verifier", claim | {"verifier": packet}),
             ("disambiguate-check", "born", {"candidate_a": {"born": 1850}, "candidate_b": {"birth_year": 1900}}),
             ("coverage-report", "results", {"entries": [{"status": "exhausted", "results": 3}]}),
@@ -189,17 +205,28 @@ class CommandLineTests(CliCase):
         packet = {"verifier_id": "b", "blind": True, "verdict": "confirm", "checked_citations": claim["citations"]}
         pair = {"candidate_a": {"birth_year": 1850}, "candidate_b": {"birth_year": 1900}, "matching_facts": ["wife", "farm"]}
         cases = {  # command: (without a problem, with one)
-            "validate": [(self.write("good.ged", tree.format(source)),), (self.write("bad.ged", tree.format("").replace("1920", "1820")),)],
+            "validate": [
+                (self.write("good.ged", tree.format(source)),),
+                (self.write("bad.ged", tree.format("").replace("1920", "1820")),),
+            ],
             "vault-validate": [(str(self.root / "vault"),), (str(self.root / "empty"),)],
-            "pii-scan": [(self.write("clean.txt", "nothing here"),), (self.write("mail.txt", "write to t.quill@mail.tulsa.test"),)],
-            "epistemic-check": [(self.write("c1.json", json.dumps(claim)),), (self.write("c2.json", json.dumps(claim | {"citations": []})),)],
+            "pii-scan": [
+                (self.write("clean.txt", "nothing here"),),
+                (self.write("mail.txt", "write to t.quill@mail.tulsa.test"),),
+            ],
+            "epistemic-check": [
+                (self.write("c1.json", json.dumps(claim)),),
+                (self.write("c2.json", json.dumps(claim | {"citations": []})),),
+            ],
             "disambiguate-check": [
                 (self.write("d1.json", json.dumps(pair | {"ruling": "distinct"})),),
                 (self.write("d2.json", json.dumps(pair | {"ruling": "same_person"})),),
             ],
         }
         cases["pii-scan"].append((self.write("scan.pdf", b"%PDF-1.7\x00"),))  # not read, so not known to be clean
-        cases["epistemic-check"].append((self.write("c3.json", json.dumps(claim | {"verifier_packet": packet | {"verdict": "dispute"}})),))
+        cases["epistemic-check"].append(
+            (self.write("c3.json", json.dumps(claim | {"verifier_packet": packet | {"verdict": "dispute"}})),)
+        )
         for command, (good, *bad) in cases.items():
             for args, expected in ((good, 0), *((args, 3) for args in bad)):
                 with self.subTest(command=command, args=args):

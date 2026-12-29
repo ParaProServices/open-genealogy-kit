@@ -80,7 +80,13 @@ def _object(fields: dict[str, Any], **more: Any) -> dict[str, Any]:
 
 def _list_part(entries: str) -> dict[str, Any]:
     return {
-        "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 25, "description": f"List at most this many {entries}."},
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 25,
+            "description": f"List at most this many {entries}.",
+        },
         "offset": {"type": "integer", "minimum": 0, "default": 0, "description": f"Skip this many {entries} first."},
     }
 
@@ -91,7 +97,10 @@ _TEXT: dict[str, Any] = {"type": "string"}
 _TEXTS: dict[str, Any] = {"type": "array", "items": _TEXT}
 _STATUS = _one_of("verified", "documented", "strongly_supported", "likely", "candidate", "disputed")
 ASSERTION_FIELDS: dict[str, Any] = {
-    "claim_type": {"type": "string", "description": "Kind of fact, such as birth_date. Values are compared within one claim_type."},
+    "claim_type": {
+        "type": "string",
+        "description": "Kind of fact, such as birth_date. Values are compared within one claim_type.",
+    },
     "value": {"type": "string", "description": "The stated fact, such as 12 MAY 1850."},
     "citation": _TEXT,
     "source_type": _one_of("original", "derivative", "authored"),
@@ -99,10 +108,19 @@ ASSERTION_FIELDS: dict[str, Any] = {
     "evidence_type": _one_of("direct", "indirect", "negative"),
     "analysis": {"type": "string", "description": "The researcher's notes on this statement."},
     "source_id": {"type": "string", "description": "The same id for all statements from one source."},
-    "derived_from": {"type": "string", "description": "source_id of the record that this index, transcript or abstract was made from."},
-    "resolved": {"type": "boolean", "description": "True if a conflict with another value is settled; needs a resolution_rationale."},
+    "derived_from": {
+        "type": "string",
+        "description": "source_id of the record that this index, transcript or abstract was made from.",
+    },
+    "resolved": {
+        "type": "boolean",
+        "description": "True if a conflict with another value is settled; needs a resolution_rationale.",
+    },
     "resolution_rationale": _TEXT,
-    "is_namesake_link": {"type": "boolean", "description": "True if the statement joins two records of one name to one person."},
+    "is_namesake_link": {
+        "type": "boolean",
+        "description": "True if the statement joins two records of one name to one person.",
+    },
 }
 SEARCH_FIELDS: dict[str, Any] = {
     "repository": {"type": "string", "description": "Archive, library or website."},
@@ -138,7 +156,10 @@ CLAIM_FIELDS: dict[str, Any] = {
 }
 VERIFIER_FIELDS: dict[str, Any] = {
     "verifier_id": {"type": "string", "description": "Who checked the claim. Must not be its author."},
-    "blind": {"type": "boolean", "description": "True if the verifier read the citations without knowing the author's conclusion."},
+    "blind": {
+        "type": "boolean",
+        "description": "True if the verifier read the citations without knowing the author's conclusion.",
+    },
     "verdict": _one_of("confirm", "downgrade", "dispute"),
     "recommended_status": _STATUS,
     "checked_citations": {**_TEXTS, "description": "Citations of the claim that the verifier has read."},
@@ -147,7 +168,9 @@ VERIFIER_FIELDS: dict[str, Any] = {
 }
 _WHEN = {"type": "string", "description": "A year or a GEDCOM date, such as 1850 or BET 1849 AND 1851."}
 CANDIDATE_FIELDS: dict[str, Any] = {"birth_year": _WHEN, "death_year": _WHEN, "name": _TEXT, "notes": _TEXT}
-_CANDIDATE = _object(CANDIDATE_FIELDS, description="The tool compares these dates. State all else as a matching or conflicting fact.")
+_CANDIDATE = _object(
+    CANDIDATE_FIELDS, description="The tool compares these dates. State all else as a matching or conflicting fact."
+)
 NAMESAKE_FIELDS: dict[str, Any] = {
     "candidate_a": _CANDIDATE,
     "candidate_b": _CANDIDATE,
@@ -163,7 +186,12 @@ COVERAGE_FIELDS: dict[str, Any] = {
     "query": {"type": "string", "description": "What was searched for."},
     "date_range": _TEXT,
     "status": _one_of("exhausted", "partial", "not_searched", "blocked_access", "blocked_paywall", default="not_searched"),
-    "hits": {"type": "integer", "minimum": 0, "default": 0, "description": "Records found. Left out, the search counts as one without hits."},
+    "hits": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Records found. Left out, the search counts as one without hits.",
+    },
     "notes": _TEXT,
 }
 _REGION: dict[str, Any] = {
@@ -373,7 +401,8 @@ def _check_value(value: Any, schema: dict[str, Any], where: str) -> Any:
         if schema.get("additionalProperties") is False:
             _check_allowed_keys(value, fields, where)
         return {
-            name: _check_value(item, fields[name], f"{where}.{name}") if name in fields else item for name, item in value.items()
+            name: _check_value(item, fields[name], f"{where}.{name}") if name in fields else item
+            for name, item in value.items()
         }
     return value
 
@@ -575,8 +604,17 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                 "properties": {
                     "gedcom_text": {"type": "string", "description": "Raw GEDCOM content."},
                     "gedcom_path": {"type": "string", "description": "Local path to a .ged file (stdio mode only)."},
-                    "redact_living": {"type": "boolean", "default": True, "description": "Redact likely living individuals (default true)."},
-                    "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200, "description": "Reference year for 110-year living-person rule."},
+                    "redact_living": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Redact likely living individuals (default true).",
+                    },
+                    "reference_year": {
+                        "type": "integer",
+                        "minimum": 1800,
+                        "maximum": 2200,
+                        "description": "Reference year for 110-year living-person rule.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -648,12 +686,18 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                 "properties": {
                     "gedcom_text": {"type": "string"},
                     "gedcom_path": {"type": "string"},
-                    "root_xref": {"type": "string", "description": "Optional root individual XREF for Ahnentafel pedigree tab."},
+                    "root_xref": {
+                        "type": "string",
+                        "description": "Optional root individual XREF for Ahnentafel pedigree tab.",
+                    },
                     "title": {"type": "string", "default": "Family Research Atlas"},
                     "max_generations": {"type": "integer", "minimum": 1, "maximum": 12, "default": 6},
                     "redact_living": {"type": "boolean", "default": True},
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
-                    "include_html": {"type": "boolean", "description": f"true: always put the page into the answer; false: never. Not given: only a page of at most {MAX_PAGE_CHARS:,} characters, because chat apps limit the length of an answer."},
+                    "include_html": {
+                        "type": "boolean",
+                        "description": f"true: always put the page into the answer; false: never. Not given: only a page of at most {MAX_PAGE_CHARS:,} characters, because chat apps limit the length of an answer.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -705,7 +749,10 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                 "type": "object",
                 "required": ["raw_date"],
                 "properties": {
-                    "raw_date": {"type": "string", "description": "Historical date string, e.g. 'BET 1848 AND 1850' or '12 Feb 1731/32'."},
+                    "raw_date": {
+                        "type": "string",
+                        "description": "Historical date string, e.g. 'BET 1848 AND 1850' or '12 Feb 1731/32'.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -805,7 +852,10 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "region": _REGION,
-                    "category": {"type": "string", "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration."},
+                    "category": {
+                        "type": "string",
+                        "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration.",
+                    },
                     "api_only": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -884,7 +934,10 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                 "type": "object",
                 "required": ["vault_path"],
                 "properties": {
-                    "vault_path": {"type": "string", "description": "Local path to Markdown genealogy vault directory (stdio mode only)."},
+                    "vault_path": {
+                        "type": "string",
+                        "description": "Local path to Markdown genealogy vault directory (stdio mode only).",
+                    },
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
                     "living_cutoff_years": {"type": "integer", "minimum": 110, "maximum": 130, "default": 111},
                     **_list_part("issues of each code"),
@@ -1157,20 +1210,32 @@ class GenealogyMCPServer:
             _check_allowed_keys(
                 args,
                 {
-                    "gedcom_text_a", "gedcom_path_a", "gedcom_text_b", "gedcom_path_b",
-                    "redact_living", "reference_year", "limit", "offset",
+                    "gedcom_text_a",
+                    "gedcom_path_a",
+                    "gedcom_text_b",
+                    "gedcom_path_b",
+                    "redact_living",
+                    "reference_year",
+                    "limit",
+                    "offset",
                 },
             )
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             part = _part_of_lists(args)
             text_a = _read_gedcom_input(
-                args, text_key="gedcom_text_a", path_key="gedcom_path_a",
-                allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs,
+                args,
+                text_key="gedcom_text_a",
+                path_key="gedcom_path_a",
+                allow_file_paths=self.allow_file_paths,
+                allowed_dirs=self.allowed_dirs,
             )
             text_b = _read_gedcom_input(
-                args, text_key="gedcom_text_b", path_key="gedcom_path_b",
-                allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs,
+                args,
+                text_key="gedcom_text_b",
+                path_key="gedcom_path_b",
+                allow_file_paths=self.allow_file_paths,
+                allowed_dirs=self.allowed_dirs,
             )
             tree_a = self.core["gedcom"].parse_gedcom(text_a)
             tree_b = self.core["gedcom"].parse_gedcom(text_b)
@@ -1216,11 +1281,7 @@ class GenealogyMCPServer:
             if "shared_cm" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'shared_cm'.")
             shared_cm = _require_number(args["shared_cm"], "shared_cm", 1.0, 4000.0)
-            segments = (
-                _require_int(args["segments"], "segments", 1, 1000)
-                if args.get("segments") is not None
-                else None
-            )
+            segments = _require_int(args["segments"], "segments", 1, 1000) if args.get("segments") is not None else None
             endogamy = _require_bool(args.get("endogamy_suspected", False), "endogamy_suspected")
             return self.core["dna"].analyze_shared_cm(
                 shared_cm=shared_cm,
@@ -1262,9 +1323,7 @@ class GenealogyMCPServer:
             surname = _require_str(args["surname"], "surname")
             given_name = _require_str(args.get("given_name", ""), "given_name", allow_empty=True)
             birth_year = (
-                _require_int(args["birth_year"], "birth_year", 1000, 2100)
-                if args.get("birth_year") is not None
-                else None
+                _require_int(args["birth_year"], "birth_year", 1000, 2100) if args.get("birth_year") is not None else None
             )
             location = _require_str(args.get("location", ""), "location", allow_empty=True)
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
@@ -1314,7 +1373,9 @@ class GenealogyMCPServer:
         if name == "vault_validate_markdown":
             _check_allowed_keys(args, {"vault_path", "reference_year", "living_cutoff_years", "limit", "offset"})
             if not self.allow_file_paths:
-                raise InvalidToolParamsError("'vault_path' is disabled in HTTP mode; run vault validation locally via stdio/CLI.")
+                raise InvalidToolParamsError(
+                    "'vault_path' is disabled in HTTP mode; run vault validation locally via stdio/CLI."
+                )
             if "vault_path" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'vault_path'.")
             raw_vpath = _require_str(args["vault_path"], "vault_path")
@@ -1322,7 +1383,9 @@ class GenealogyMCPServer:
             if not vault.is_dir():
                 raise ValueError("vault_path must refer to a directory.")
             ref_year = _reference_year(args)
-            cutoff = _require_int(args.get("living_cutoff_years", 111), "living_cutoff_years", 110, 130)  # as on the command line
+            cutoff = _require_int(
+                args.get("living_cutoff_years", 111), "living_cutoff_years", 110, 130
+            )  # as on the command line
             part = _part_of_lists(args)
             report = self.core["vault_validator"].validate_markdown_vault(
                 vault,
@@ -1716,7 +1779,11 @@ def make_http_server(
             if not declared:
                 self._send_json(HTTPStatus.LENGTH_REQUIRED, {"error": "Content-Length header required"})
                 return None
-            if len(declared) > 1 or "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,18}", declared[0].strip()):
+            if (
+                len(declared) > 1
+                or "Transfer-Encoding" in self.headers
+                or not re.fullmatch(r"[0-9]{1,18}", declared[0].strip())
+            ):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                 return None
             length = int(declared[0])
@@ -1739,7 +1806,9 @@ def make_http_server(
             in_body = _versions_named_in(message)
             # Named in the header or in the body, it is the same version and it has no batches. The
             # header alone was read here, so a batch that named it in its own entries was answered.
-            if isinstance(message, list) and (version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in in_body)):
+            if isinstance(message, list) and (
+                version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in in_body)
+            ):
                 raise _RpcError(-32600, "This protocol version has no batches", status=HTTPStatus.BAD_REQUEST)
             request = message if isinstance(message, dict) and "id" in message else {}
             method = request.get("method")

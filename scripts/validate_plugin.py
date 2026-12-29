@@ -15,7 +15,16 @@ EXPECTED_REGISTRY_NAME = "io.github.ParaProServices/open-genealogy-mcp"
 MAX_SERVER_JSON_DESC = 100
 # The Agent Plugins 1.0.0 schemas allow only these keys; hosts skip a file that has others.
 AGENT_PLUGIN_KEYS = {
-    "$schema", "name", "version", "description", "author", "homepage", "repository", "license", "keywords", "extensions",
+    "$schema",
+    "name",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "keywords",
+    "extensions",
 }
 # Every host starts this program and no other; two of the files also name the transport.
 START = {"command": "uvx", "args": [EXPECTED_MCP_PKG]}
@@ -106,7 +115,10 @@ def _check_skill_fields(skill_rel: str, fm: dict[str, str]) -> list[str]:
     for field, text in {"description": "", **fm}.items():
         longest = SKILL_FIELDS.get(field) or len(text)
         if field != "metadata" and not 1 <= len(text) <= longest:
-            errs.append(f"{skill_rel}/SKILL.md: '{field}' must be one line of text" + (f", at most {longest} characters" if longest else ""))
+            errs.append(
+                f"{skill_rel}/SKILL.md: '{field}' must be one line of text"
+                + (f", at most {longest} characters" if longest else "")
+            )
         if field not in SKILL_FIELDS and not field.startswith("metadata."):
             errs.append(f"{skill_rel}/SKILL.md: the specification has no field '{field}'")
     if fm.get("name") != Path(skill_rel).name or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", fm["name"]):
@@ -175,7 +187,9 @@ def validate() -> list[str]:
     versions[".claude-plugin/plugin.json"] = str(claude.get("version", ""))
     if claude.get("name") != EXPECTED_PLUGIN_ID:
         errors.append(".claude-plugin/plugin.json name mismatch")
-    errors.extend(_check_safe_rel_path(".claude-plugin/plugin.json", "mcpServers", claude.get("mcpServers", ""), expect_dir=False))
+    errors.extend(
+        _check_safe_rel_path(".claude-plugin/plugin.json", "mcpServers", claude.get("mcpServers", ""), expect_dir=False)
+    )
     errors.extend(_check_safe_rel_path(".claude-plugin/plugin.json", "skills", claude.get("skills", ""), expect_dir=True))
     mkt = _load_json(".claude-plugin/marketplace.json")
     if not mkt.get("plugins") or mkt["plugins"][0].get("version") != mcp_ver:
@@ -195,7 +209,9 @@ def validate() -> list[str]:
         errors.append(f".cursor-plugin/plugin.json author has disallowed keys: {sorted(cursor_author.keys())}")
     errors.extend(_check_safe_rel_path(".cursor-plugin/plugin.json", "logo", cursor.get("logo", ""), expect_dir=False))
     errors.extend(_check_safe_rel_path(".cursor-plugin/plugin.json", "skills", cursor.get("skills", ""), expect_dir=True))
-    errors.extend(_check_safe_rel_path(".cursor-plugin/plugin.json", "mcpServers", cursor.get("mcpServers", ""), expect_dir=False))
+    errors.extend(
+        _check_safe_rel_path(".cursor-plugin/plugin.json", "mcpServers", cursor.get("mcpServers", ""), expect_dir=False)
+    )
 
     # 5. Grok plugin
     grok = _load_json(".grok-plugin/plugin.json")
@@ -212,14 +228,18 @@ def validate() -> list[str]:
     if codex.get("name") != EXPECTED_PLUGIN_ID:
         errors.append(".codex-plugin/plugin.json name mismatch")
     errors.extend(_check_safe_rel_path(".codex-plugin/plugin.json", "skills", codex.get("skills", ""), expect_dir=True))
-    errors.extend(_check_safe_rel_path(".codex-plugin/plugin.json", "mcpServers", codex.get("mcpServers", ""), expect_dir=False))
+    errors.extend(
+        _check_safe_rel_path(".codex-plugin/plugin.json", "mcpServers", codex.get("mcpServers", ""), expect_dir=False)
+    )
 
     # 7. Gemini CLI extension
     gemini = _load_json("gemini-extension.json")
     versions["gemini-extension.json"] = str(gemini.get("version", ""))
     if gemini.get("name") != EXPECTED_PLUGIN_ID:
         errors.append("gemini-extension.json name mismatch")
-    errors.extend(_check_safe_rel_path("gemini-extension.json", "contextFileName", gemini.get("contextFileName", ""), expect_dir=False))
+    errors.extend(
+        _check_safe_rel_path("gemini-extension.json", "contextFileName", gemini.get("contextFileName", ""), expect_dir=False)
+    )
 
     # 8. Hermes reads plugin.json, unless there is a plugin.yaml; then it wants a Python plugin with __init__.py
     if (ROOT / "plugin.yaml").exists():

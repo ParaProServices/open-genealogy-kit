@@ -12,10 +12,7 @@ import pytest
 from open_genealogy import citations
 from open_genealogy_mcp import server
 
-GED = (
-    "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Écho /Fiction/\n"
-    "1 BIRT\n2 DATE 1840\n1 DEAT\n2 DATE 1900\n0 TRLR\n"
-)
+GED = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Écho /Fiction/\n1 BIRT\n2 DATE 1840\n1 DEAT\n2 DATE 1900\n0 TRLR\n"
 STRUCTURED = "2025-06-18"  # the first version with structuredContent
 DATE_CALL = {"name": "genealogy_parse_date", "arguments": {"raw_date": "1840"}}
 INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -224,16 +221,11 @@ def test_http_protocol_per_request():
 
         try:
             for version in server.SUPPORTED_PROTOCOL_VERSIONS:
-                assert (
-                    post(rpc("initialize", {"protocolVersion": version}))["result"]["protocolVersion"]
-                    == version
-                )
+                assert post(rpc("initialize", {"protocolVersion": version}))["result"]["protocolVersion"] == version
                 assert post(INITIALIZED, version) is None
             versions = [*server.SUPPORTED_PROTOCOL_VERSIONS, None]
             with ThreadPoolExecutor(max_workers=4) as pool:
-                futures = [
-                    pool.submit(post, rpc("tools/call", DATE_CALL, i), v) for i, v in enumerate(versions)
-                ]
+                futures = [pool.submit(post, rpc("tools/call", DATE_CALL, i), v) for i, v in enumerate(versions)]
                 for i, future in enumerate(futures):
                     response = future.result()
                     assert response["id"] == i

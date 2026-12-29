@@ -40,16 +40,49 @@ MAX_PARSE_WARNINGS = 100  # listed; every unreadable line is still counted
 MAX_MATCH_CANDIDATES = 500  # people one person is compared with when two trees are compared
 
 _GREGORIAN_MONTHS: dict[str, int] = {
-    "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
-    "JUL": 7, "AUG": 8, "SEP": 9, "SEPT": 9, "OCT": 10, "NOV": 11, "DEC": 12,
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "SEPT": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
 }
 _HEBREW_MONTHS: dict[str, int] = {
-    "TSH": 1, "CSH": 2, "KSL": 3, "TVT": 4, "SHV": 5, "ADR": 6,
-    "ADS": 7, "NSN": 8, "IYR": 9, "SVN": 10, "TMZ": 11, "AAV": 12, "ELL": 13,
+    "TSH": 1,
+    "CSH": 2,
+    "KSL": 3,
+    "TVT": 4,
+    "SHV": 5,
+    "ADR": 6,
+    "ADS": 7,
+    "NSN": 8,
+    "IYR": 9,
+    "SVN": 10,
+    "TMZ": 11,
+    "AAV": 12,
+    "ELL": 13,
 }
 _FRENCH_R_MONTHS: dict[str, int] = {
-    "VEND": 1, "BRUM": 2, "FRIM": 3, "NIVO": 4, "PLUV": 5, "VENT": 6,
-    "GERM": 7, "FLOR": 8, "PRAI": 9, "MESS": 10, "THER": 11, "FRUC": 12, "COMP": 13,
+    "VEND": 1,
+    "BRUM": 2,
+    "FRIM": 3,
+    "NIVO": 4,
+    "PLUV": 5,
+    "VENT": 6,
+    "GERM": 7,
+    "FLOR": 8,
+    "PRAI": 9,
+    "MESS": 10,
+    "THER": 11,
+    "FRUC": 12,
+    "COMP": 13,
 }
 _CALENDARS_551 = {"GREGORIAN": "gregorian", "JULIAN": "julian", "HEBREW": "hebrew", "FRENCH": "french_republican"}
 _NEGATIVE_MARKERS = frozenset({"N", "NO", "FALSE"})
@@ -195,7 +228,20 @@ def _first_day(year: int, month: int, cal: str) -> int:
     start = _hebrew_new_year(year)
     length = _hebrew_new_year(year + 1) - start
     leap = length > 360
-    months = (30, 30 if length % 10 == 5 else 29, 29 if length % 10 == 3 else 30, 29, 30, 30 if leap else 29, 29 if leap else 0, 30, 29, 30, 29, 30)
+    months = (
+        30,
+        30 if length % 10 == 5 else 29,
+        29 if length % 10 == 3 else 30,
+        29,
+        30,
+        30 if leap else 29,
+        29 if leap else 0,
+        30,
+        29,
+        30,
+        29,
+        30,
+    )
     return start + sum(months[: month - 1])
 
 
@@ -244,11 +290,7 @@ def _parse_single_date_part(part: str) -> tuple[int | None, int | None, str, str
 
     cal_eff = cal_hint or "gregorian"
     month_table = (
-        _HEBREW_MONTHS
-        if cal_eff == "hebrew"
-        else _FRENCH_R_MONTHS
-        if cal_eff == "french_republican"
-        else _GREGORIAN_MONTHS
+        _HEBREW_MONTHS if cal_eff == "hebrew" else _FRENCH_R_MONTHS if cal_eff == "french_republican" else _GREGORIAN_MONTHS
     )
     month_num: int | None = None
     if month_str is not None:
@@ -340,8 +382,8 @@ def parse_genealogy_date(raw: str) -> dict[str, Any]:
         idx = upper.find(separator, len(prefix))
         if idx < 0:
             continue
-        p1_str = work[len(prefix):idx].strip()
-        p2_str = work[idx + len(separator):].strip()
+        p1_str = work[len(prefix) : idx].strip()
+        p2_str = work[idx + len(separator) :].strip()
         s1, _e1, _p1, c1, m1, d1 = _parse_single_date_part(p1_str)
         _s2, e2, _p2, c2, m2, d2 = _parse_single_date_part(p2_str)
         if s1 is not None and e2 is not None:
@@ -400,11 +442,23 @@ def soundex(word: str) -> str:
     if not cleaned:
         return ""
     mapping = {
-        "B": "1", "F": "1", "P": "1", "V": "1",
-        "C": "2", "G": "2", "J": "2", "K": "2", "Q": "2", "S": "2", "X": "2", "Z": "2",
-        "D": "3", "T": "3",
+        "B": "1",
+        "F": "1",
+        "P": "1",
+        "V": "1",
+        "C": "2",
+        "G": "2",
+        "J": "2",
+        "K": "2",
+        "Q": "2",
+        "S": "2",
+        "X": "2",
+        "Z": "2",
+        "D": "3",
+        "T": "3",
         "L": "4",
-        "M": "5", "N": "5",
+        "M": "5",
+        "N": "5",
         "R": "6",
     }
     first = cleaned[0]
@@ -567,7 +621,9 @@ def _keep_preferred(record: dict[str, Any], key: str, event: dict[str, Any]) -> 
 
 
 def _first_year(events: list[dict[str, Any]], *tags: str) -> int | None:
-    return next((ev["year"] for tag in tags for ev in events if ev["tag"] == tag and ev["occurred"] and ev["year"] is not None), None)
+    return next(
+        (ev["year"] for tag in tags for ev in events if ev["tag"] == tag and ev["occurred"] and ev["year"] is not None), None
+    )
 
 
 def _pointers(node: _Node, tag: str) -> list[str]:
@@ -590,7 +646,9 @@ def _public_part(node: _Node) -> _Node:
     GEDCOM has ``RESN`` for records and events, webtrees for every line. A private birth or death stays: its
     ``restriction`` hides the details, but that the person has died remains known.
     """
-    kept = (child for child in node.children if child.tag in _VITAL_TAGS or not _is_restricted({"restriction": _restriction(child)}))
+    kept = (
+        child for child in node.children if child.tag in _VITAL_TAGS or not _is_restricted({"restriction": _restriction(child)})
+    )
     return replace(node, children=list(map(_public_part, kept))) if node.children else node
 
 
@@ -811,7 +869,14 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
         if m:
             value = m.group("value") or ""
             escaped_at = value.startswith("@@")
-            node = _Node(int(m.group("level")), m.group("tag").upper(), value[1:] if escaped_at else value, m.group("xref") or "", escaped_at, line_no)
+            node = _Node(
+                int(m.group("level")),
+                m.group("tag").upper(),
+                value[1:] if escaped_at else value,
+                m.group("xref") or "",
+                escaped_at,
+                line_no,
+            )
         else:
             tree.warn(f"Line {line_no}: could not parse GEDCOM line")
             broken = _BROKEN_LINE_RE.match(line)
@@ -1118,7 +1183,8 @@ def _year_bounds(record: dict[str, Any], key: str) -> tuple[float, float]:
 
 # Texts whose earliest year is the first one written: "1850-05-04", "1850-1880", "c. 1850", "May 4, 1850".
 _PLAIN_DATE_RE = re.compile(
-    r"(?:[\W\d_]|\b(?:C|CA|CIRCA|ABOUT|AROUND|(?:JAN|FEB|MAR|APR|MAY|JUNE?|JULY?|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*)\b)*", re.IGNORECASE
+    r"(?:[\W\d_]|\b(?:C|CA|CIRCA|ABOUT|AROUND|(?:JAN|FEB|MAR|APR|MAY|JUNE?|JULY?|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*)\b)*",
+    re.IGNORECASE,
 )
 
 
@@ -1161,10 +1227,14 @@ def validate_gedcom(
             for x, p in tree.individuals.items()
             if is_likely_living(p, reference_year=ref_year, max_lifespan=max_lifespan, seen_alive=links.seen_alive.get(x))
         }
-        people, families = ({x: _shown_part(record) for x, record in records.items()} for records in (tree.individuals, tree.families))
+        people, families = (
+            {x: _shown_part(record) for x, record in records.items()} for records in (tree.individuals, tree.families)
+        )
         tree = replace(tree, individuals=people, families=families)
         undated = hidden | {
-            x for x, p in tree.individuals.items() if any(_is_restricted(p.get(key) or {}) for key in ("birth", "christening", "death"))
+            x
+            for x, p in tree.individuals.items()
+            if any(_is_restricted(p.get(key) or {}) for key in ("birth", "christening", "death"))
         }
         private_families = {
             x
@@ -1205,7 +1275,12 @@ def validate_gedcom(
     for warning in tree.warnings:
         add("warning", "parse_warning", "", warning)
     if tree.warning_count > len(tree.warnings):  # the list is capped and the count is not
-        add("warning", "parse_warning", "", f"{tree.warning_count} parts of the file could not be read; the first {len(tree.warnings)} are listed above")
+        add(
+            "warning",
+            "parse_warning",
+            "",
+            f"{tree.warning_count} parts of the file could not be read; the first {len(tree.warnings)} are listed above",
+        )
 
     # 1. Broken XREFs & vital sanity on individuals
     birth = {x: _year_bounds(p, "birth") for x, p in tree.individuals.items()}
@@ -1256,7 +1331,9 @@ def validate_gedcom(
             age = m_high - birth[pxref][0]
             if age < 12:
                 details = f"{role} {pxref} age at marriage ({age}) is under 12"
-                add_timeline_error("implausible_marriage_age", fxref, private, f"{role} {pxref} age at marriage is under 12", details)
+                add_timeline_error(
+                    "implausible_marriage_age", fxref, private, f"{role} {pxref} age at marriage is under 12", details
+                )
 
         for cxref in (*listed, *sorted(links.children[fxref].difference(listed))):
             if cxref not in tree.individuals:
@@ -1271,14 +1348,20 @@ def validate_gedcom(
                 private = cxref in undated or pxref in undated
                 if c_high - birth[pxref][0] < 12:
                     details = f"{role} {pxref} was {c_high - birth[pxref][0]} at child birth ({c_high})"
-                    add_timeline_error("parent_too_young", cxref, private, f"{role} {pxref} was under 12 at child birth", details)
+                    add_timeline_error(
+                        "parent_too_young", cxref, private, f"{role} {pxref} was under 12 at child birth", details
+                    )
                 elif c_low - birth[pxref][1] > oldest:
                     details = f"{role} {pxref} was {c_low - birth[pxref][1]} at child birth ({c_low})"
-                    add_timeline_error("parent_too_old", cxref, private, f"{role} {pxref} was over {oldest} at child birth", details)
+                    add_timeline_error(
+                        "parent_too_old", cxref, private, f"{role} {pxref} was over {oldest} at child birth", details
+                    )
                 if c_low > death[pxref][1] + grace:
                     after = f"more than 1 year after father {pxref}" if grace else f"after mother {pxref}"
                     details = f"Child born ({c_low}) {after} death ({death[pxref][1]})"
-                    add_timeline_error(f"child_born_after_{role.lower()}_death", cxref, private, f"Child born {after} death", details)
+                    add_timeline_error(
+                        f"child_born_after_{role.lower()}_death", cxref, private, f"Child born {after} death", details
+                    )
 
     # 3. Iterative 3-color ancestry cycle detection across ALL FAMC families (zero RecursionError)
     parents_of, _ = _build_family_indexes(tree)
@@ -1314,7 +1397,12 @@ def validate_gedcom(
                         else:
                             path = path_nodes[first:]
                         cycle_str = " -> ".join([*path, nxt])
-                        add("error", "ancestry_cycle", nxt, f"Circular parent/child ancestry cycle detected involving {cycle_str}")
+                        add(
+                            "error",
+                            "ancestry_cycle",
+                            nxt,
+                            f"Circular parent/child ancestry cycle detected involving {cycle_str}",
+                        )
                 elif st == 0:
                     color[nxt] = 1
                     step_of[nxt] = len(path_nodes)
@@ -1391,7 +1479,12 @@ def trace_lineage(
         # The caller's own word is left out for the same reason an unusable xref is: naming the three
         # that are accepted says everything the reply has to say, and an error text travels.
         return {"ok": False, "error": "Invalid direction (expected 'ancestors', 'descendants', or 'both')"}
-    if isinstance(max_generations, bool) or not isinstance(max_generations, int) or max_generations < 1 or max_generations > MAX_TRACE_GENERATIONS:
+    if (
+        isinstance(max_generations, bool)
+        or not isinstance(max_generations, int)
+        or max_generations < 1
+        or max_generations > MAX_TRACE_GENERATIONS
+    ):
         raise ValueError(f"max_generations must be between 1 and {MAX_TRACE_GENERATIONS}")
 
     redact_living = redact_living is not False
@@ -1561,11 +1654,7 @@ def search_people(
         name_fold = (_fold_text(person.get("name", "")) + (" " + alt_blob if alt_blob else "")).strip()
         surn_fold = _fold_text(person.get("surname", ""))
         givn_fold = _fold_text(person.get("given_name", ""))
-        places = [
-            _fold_text(ev.get("place", ""))
-            for ev in person.get("events", [])
-            if ev.get("place")
-        ]
+        places = [_fold_text(ev.get("place", "")) for ev in person.get("events", []) if ev.get("place")]
         place_blob = " ".join(places)
 
         if tokens:
@@ -1648,7 +1737,9 @@ def _diff_candidates(tree: GedcomTree, redact_living: bool, reference_year: int)
         first = given.split(" ")[0]
         codes = soundex(surname) or surname, soundex(first) or first  # Soundex knows Latin letters only
         parent_surnames = frozenset(_fold_text(views[p].get("surname", "")) for p in parent_map.get(xref, ()) if p) - {""}
-        candidates[xref] = _Candidate(view, surname, given, codes, parent_surnames, view.get("birth_year"), view.get("death_year"))
+        candidates[xref] = _Candidate(
+            view, surname, given, codes, parent_surnames, view.get("birth_year"), view.get("death_year")
+        )
     return candidates
 
 
@@ -1769,7 +1860,14 @@ def diff_trees(
             va, vb = a.view.get(field_name), b.view.get(field_name)
             if va is not None and vb is not None and va != "" and vb != "" and va != vb:
                 pair_conflicts.append(
-                    {"xref_a": xa, "xref_b": xb, "name": a.view.get("name", ""), "field": field_name, "value_a": va, "value_b": vb}
+                    {
+                        "xref_a": xa,
+                        "xref_b": xb,
+                        "name": a.view.get("name", ""),
+                        "field": field_name,
+                        "value_a": va,
+                        "value_b": vb,
+                    }
                 )
         conflicts.extend(pair_conflicts)
         matched_pairs.append(

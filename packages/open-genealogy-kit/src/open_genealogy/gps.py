@@ -170,9 +170,7 @@ def evaluate_gps(
     for item in assertions_list:
         by_claim[_norm(item.get("claim_type")) or "(no claim_type)"].append(item)
     support = {
-        ctype: _support(items, originals_extant)
-        for ctype, items in by_claim.items()
-        if any(_claim_value(it) for it in items)
+        ctype: _support(items, originals_extant) for ctype, items in by_claim.items() if any(_claim_value(it) for it in items)
     }
 
     # --- Component 1: Reasonably exhaustive research ---
@@ -248,9 +246,7 @@ def evaluate_gps(
         values = sorted({value.lower() for it in items if (value := _claim_value(it))})
 
         if len(values) > 1:
-            all_resolved = all(
-                _is_yes(it.get("resolved")) and _is_text(it.get("resolution_rationale"), 10) for it in items
-            )
+            all_resolved = all(_is_yes(it.get("resolved")) and _is_text(it.get("resolution_rationale"), 10) for it in items)
             conflict_entry = {
                 "claim_type": ctype,
                 "values": values,

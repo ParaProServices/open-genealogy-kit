@@ -52,15 +52,34 @@ class LineTests(unittest.TestCase):
 
     def test_records_without_an_id_are_kept(self) -> None:
         """7.0 asks for an xref only where something points to the record; its official test files have such people."""
-        reported = [f"Line {n}: {tag} record without an xref, kept as @LINE{n}@" for n, tag in ((4, "INDI"), (6, "FAM"), (8, "SOUR"))]
+        reported = [
+            f"Line {n}: {tag} record without an xref, kept as @LINE{n}@" for n, tag in ((4, "INDI"), (6, "FAM"), (8, "SOUR"))
+        ]
         for version, warnings in (("7.0", []), ("5.5.1", reported)):
             with self.subTest(version=version):
-                tree = parse("0 INDI", "1 NAME Edgar /Quill/", "0 FAM", "1 HUSB @VOID@", "0 SOUR", "1 TITL Parish register", version=version)
+                tree = parse(
+                    "0 INDI",
+                    "1 NAME Edgar /Quill/",
+                    "0 FAM",
+                    "1 HUSB @VOID@",
+                    "0 SOUR",
+                    "1 TITL Parish register",
+                    version=version,
+                )
                 self.assertEqual(tree.individuals["@LINE4@"]["name"], "Edgar Quill")
                 self.assertEqual((list(tree.families), list(tree.sources), tree.warnings), (["@LINE6@"], ["@LINE8@"], warnings))
 
     def test_continued_values_are_complete(self) -> None:
-        person = parse_person("1 OCCU Nurse", "2 CONT and midwife", "1 SOUR Interview with ", "2 CONC the family", "1 OBJE", "2 FILE a.j", "3 CONC pg", "2 FILE b.jpg")
+        person = parse_person(
+            "1 OCCU Nurse",
+            "2 CONT and midwife",
+            "1 SOUR Interview with ",
+            "2 CONC the family",
+            "1 OBJE",
+            "2 FILE a.j",
+            "3 CONC pg",
+            "2 FILE b.jpg",
+        )
         self.assertEqual(person["events"][0]["value"], "Nurse\nand midwife")
         self.assertEqual(person["sources"], ["Interview with the family"])
         self.assertEqual(person["media"], ["a.jpg", "b.jpg"])
@@ -68,13 +87,28 @@ class LineTests(unittest.TestCase):
     def test_text_instead_of_a_pointer_is_reported(self) -> None:
         tree = parse("0 @I1@ INDI", "1 FAMS wedding in Kent", "0 @F1@ FAM", "1 HUSB @I1@", "1 CHIL Lemuel", "1 CHIL")
         self.assertEqual((tree.individuals["@I1@"]["fams"], tree.families["@F1@"]["children"]), ([], []))
-        self.assertEqual(tree.warnings, [f"Line {n}: {tag} line without a pointer, its text is left out" for n, tag in ((5, "FAMS"), (8, "CHIL"))])
+        self.assertEqual(
+            tree.warnings,
+            [f"Line {n}: {tag} line without a pointer, its text is left out" for n, tag in ((5, "FAMS"), (8, "CHIL"))],
+        )
 
     def test_every_citation_is_credited_to_its_record(self) -> None:
-        lines = ("1 SOUR @S1@", "2 NOTE see", "3 SOUR @S2@", "1 NAME Edgar /Quill/", "2 SOUR @S3@", "1 BURI N", "2 SOUR @S4@", "1 BIRT", "2 SOUR @S5@")
+        lines = (
+            "1 SOUR @S1@",
+            "2 NOTE see",
+            "3 SOUR @S2@",
+            "1 NAME Edgar /Quill/",
+            "2 SOUR @S3@",
+            "1 BURI N",
+            "2 SOUR @S4@",
+            "1 BIRT",
+            "2 SOUR @S5@",
+        )
         person = parse_person(*lines)
         self.assertEqual((person["sources"], person["birth"]["sources"]), (["@S1@", "@S2@", "@S3@", "@S4@"], ["@S5@"]))
-        family = parse("0 @F1@ FAM", "1 MARR", "2 SOUR @S1@", "1 MARR", "2 SOUR @S2@", "1 CHIL @I1@", "2 SOUR @S3@").families["@F1@"]
+        family = parse("0 @F1@ FAM", "1 MARR", "2 SOUR @S1@", "1 MARR", "2 SOUR @S2@", "1 CHIL @I1@", "2 SOUR @S3@").families[
+            "@F1@"
+        ]
         self.assertEqual((family["marriage"]["sources"], family["sources"]), (["@S1@"], ["@S2@"]))  # S3 is about the child too
 
     def test_doubled_at_signs_follow_the_version(self) -> None:
@@ -122,7 +156,9 @@ class EventTests(unittest.TestCase):
                 self.assertFalse(parse_person(f"1 {tag}", "2 SOUR @S1@")[key]["occurred"])
 
     def test_the_first_event_of_a_kind_is_the_preferred_one(self) -> None:
-        person = parse_person("1 BIRT", "2 DATE 1850", "1 BIRT", "2 DATE 1862", "1 DEAT", "2 DATE 1901", "1 DEAT", "2 DATE 1911")
+        person = parse_person(
+            "1 BIRT", "2 DATE 1850", "1 BIRT", "2 DATE 1862", "1 DEAT", "2 DATE 1901", "1 DEAT", "2 DATE 1911"
+        )
         self.assertEqual((person["birth"]["date"], person["birth_year"]), ("1850", 1850))
         self.assertEqual((person["death"]["date"], person["death_year"]), ("1901", 1901))
 
@@ -167,9 +203,13 @@ class NameAndFamilyTests(unittest.TestCase):
                 self.assertEqual((person["name"], person["given_name"], person["surname"]), expected)
 
     def test_other_names_of_a_person_are_kept(self) -> None:
-        person = parse_person("1 NAME Tamsin /Quill/", "2 NICK Tam", "2 _MARNM Harrow", "2 ROMN Tamsyn Kwil", "1 ALIA Tammy /Quill/")
+        person = parse_person(
+            "1 NAME Tamsin /Quill/", "2 NICK Tam", "2 _MARNM Harrow", "2 ROMN Tamsyn Kwil", "1 ALIA Tammy /Quill/"
+        )
         self.assertEqual(person["alt_names"], ["Tam Quill", "Tamsin Harrow", "Tamsyn Kwil", "Tammy Quill"])
-        person = parse_person("1 NAME Tamsin /Quill/", "2 _ADPN Harrow", "1 _AKAN Big Tam", "1 ALIA @I2@", "1 _PHOTO C:/a/b", "1 _SEEN 1/2/1995")
+        person = parse_person(
+            "1 NAME Tamsin /Quill/", "2 _ADPN Harrow", "1 _AKAN Big Tam", "1 ALIA @I2@", "1 _PHOTO C:/a/b", "1 _SEEN 1/2/1995"
+        )
         self.assertEqual(person["alt_names"], ["Tamsin Harrow", "Big Tam", "Big Tam Quill"])
 
     def test_a_second_husband_or_wife_line_is_not_lost(self) -> None:

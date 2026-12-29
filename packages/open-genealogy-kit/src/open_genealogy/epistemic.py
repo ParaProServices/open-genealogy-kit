@@ -75,7 +75,15 @@ _STATUS_RANK = {name: idx for idx, name in enumerate(EPISTEMIC_STATUSES)}
 # The fields of each JSON object. Remarks go into "notes".
 _CLAIM_FIELDS = ("claim_id", "status", "basis", "parent_kind", "citations", "author_id", "notes")
 _PACKET_FIELDS = ("verifier_id", "blind", "verdict", "recommended_status", "checked_citations", "discrepancies", "notes")
-_NAMESAKE_FIELDS = ("candidate_a", "candidate_b", "matching_facts", "conflicting_facts", "conflict_explanation", "ruling", "notes")
+_NAMESAKE_FIELDS = (
+    "candidate_a",
+    "candidate_b",
+    "matching_facts",
+    "conflicting_facts",
+    "conflict_explanation",
+    "ruling",
+    "notes",
+)
 _CANDIDATE_FIELDS = ("name", "birth_year", "birth_date", "birth", "death_year", "death_date", "death", "notes")
 _SEARCH_FIELDS = ("archive_id", "collection", "query", "date_range", "status", "hits", "notes")
 _PROVIDER_FIELDS = ("name", "used_pct", "cap_pct", "cooldown_until_epoch", "priority")
@@ -87,7 +95,12 @@ _OPERATION_FIELDS = {
 }
 # A candidate may also be a person as ``parse_gedcom`` or ``search_people`` returns one.
 _PERSON_FIELDS = frozenset(parse_gedcom("0 @I1@ INDI").individuals["@I1@"]) | {
-    "public", "redacted", "birth_place", "death_place", "matched_on", "score"
+    "public",
+    "redacted",
+    "birth_place",
+    "death_place",
+    "matched_on",
+    "score",
 }
 
 
@@ -140,7 +153,9 @@ def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
     """Validate and grade a single claim against Epistemic Schema v2 rules."""
     if not isinstance(claim, dict):
         raise ValueError("claim must be a JSON object")
-    _refuse_unknown_fields("claim", claim, _CLAIM_FIELDS, ("op", "effective_status"))  # a claim in a ledger has these two as well
+    _refuse_unknown_fields(
+        "claim", claim, _CLAIM_FIELDS, ("op", "effective_status")
+    )  # a claim in a ledger has these two as well
 
     claim_id = str(claim.get("claim_id", "")).strip() or "unnamed_claim"
     status = str(claim.get("status", "")).strip().lower()
@@ -441,7 +456,9 @@ def evaluate_disambiguation(ledger_entry: dict[str, Any]) -> dict[str, Any]:
     conflict_explanation = str(ledger_entry.get("conflict_explanation") or "").strip()
 
     issues: list[dict[str, str]] = []
-    dates = {(who, event): _written_date(cand, event) for who, cand in (("a", cand_a), ("b", cand_b)) for event in ("birth", "death")}
+    dates = {
+        (who, event): _written_date(cand, event) for who, cand in (("a", cand_a), ("b", cand_b)) for event in ("birth", "death")
+    }
     years: dict[tuple[str, str], tuple[float, float]] = {}
     for (who, event), value in dates.items():
         known = _year_range(value)
@@ -461,7 +478,9 @@ def evaluate_disambiguation(ledger_entry: dict[str, Any]) -> dict[str, Any]:
             conflicting_facts.append(f"{event}_year_gap:{gap:.0f}y ({dates['a', event]} vs {dates['b', event]})")
     for one, other in (("a", "b"), ("b", "a")):
         if years[one, "death"][1] < years[other, "birth"][0]:
-            conflicting_facts.append(f"death_before_birth: {one} died {dates[one, 'death']}, {other} was born {dates[other, 'birth']}")
+            conflicting_facts.append(
+                f"death_before_birth: {one} died {dates[one, 'death']}, {other} was born {dates[other, 'birth']}"
+            )
 
     if ruling == "same_person":
         if len(matching_facts) < 2:
@@ -535,7 +554,13 @@ def summarize_negative_coverage(entries: list[dict[str, Any]]) -> dict[str, Any]
         if status == "exhausted":
             exhausted_keys.add(dedup_key)
         else:
-            gap = {"index": idx, "archive_id": archive_id, "collection": collection, "status": status, "reason": str(entry.get("notes", "")).strip()}
+            gap = {
+                "index": idx,
+                "archive_id": archive_id,
+                "collection": collection,
+                "status": status,
+                "reason": str(entry.get("notes", "")).strip(),
+            }
             gaps.append((dedup_key, gap))
         if dedup_key in seen_keys:
             duplicates.append({"index": idx, "archive_id": archive_id, "collection": collection, "query": query})
@@ -668,16 +693,30 @@ def apply_atomic_delta(
             raw_pid = op.get("id")
             pid = raw_pid.strip() if isinstance(raw_pid, str) and raw_pid.strip() else person_ids.next_id()
             if pid in people:
-                issues.append({"code": "duplicate_person_id", "severity": "error", "message": f"Person {pid!r} already exists."})
+                issues.append(
+                    {"code": "duplicate_person_id", "severity": "error", "message": f"Person {pid!r} already exists."}
+                )
                 continue
             raw_name = op.get("name")
             name = raw_name.strip() if isinstance(raw_name, str) else ""
             if not name:
-                issues.append({"code": "missing_person_name", "severity": "error", "message": f"operations[{idx}] add_person requires non-empty string name."})
+                issues.append(
+                    {
+                        "code": "missing_person_name",
+                        "severity": "error",
+                        "message": f"operations[{idx}] add_person requires non-empty string name.",
+                    }
+                )
                 continue
             raw_sources = op.get("sources")
             if raw_sources is not None and not isinstance(raw_sources, list):
-                issues.append({"code": "invalid_sources_field", "severity": "error", "message": f"operations[{idx}] add_person sources must be a list."})
+                issues.append(
+                    {
+                        "code": "invalid_sources_field",
+                        "severity": "error",
+                        "message": f"operations[{idx}] add_person sources must be a list.",
+                    }
+                )
                 continue
             research_status = op.get("research_status") or "extend"
             if research_status not in RESEARCH_STAGES:
@@ -704,12 +743,20 @@ def apply_atomic_delta(
             raw_sid = op.get("id")
             sid = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else source_ids.next_id()
             if sid in sources:
-                issues.append({"code": "duplicate_source_id", "severity": "error", "message": f"Source {sid!r} already exists."})
+                issues.append(
+                    {"code": "duplicate_source_id", "severity": "error", "message": f"Source {sid!r} already exists."}
+                )
                 continue
             raw_title = op.get("title")
             title = raw_title.strip() if isinstance(raw_title, str) else ""
             if not title:
-                issues.append({"code": "missing_source_title", "severity": "error", "message": f"operations[{idx}] add_source requires non-empty string title."})
+                issues.append(
+                    {
+                        "code": "missing_source_title",
+                        "severity": "error",
+                        "message": f"operations[{idx}] add_source requires non-empty string title.",
+                    }
+                )
                 continue
             sources[sid] = {"id": sid, "title": title, "citation": op.get("citation", ""), "url": op.get("url", "")}
             source_ids.note(sid)
@@ -722,7 +769,13 @@ def apply_atomic_delta(
             basis = str(op.get("basis", "inferred")).strip().lower()
             raw_cits = op.get("citations")
             if raw_cits is not None and not isinstance(raw_cits, list):
-                issues.append({"code": "invalid_citations_field", "severity": "error", "message": f"operations[{idx}] link_parent citations must be a list."})
+                issues.append(
+                    {
+                        "code": "invalid_citations_field",
+                        "severity": "error",
+                        "message": f"operations[{idx}] link_parent citations must be a list.",
+                    }
+                )
                 continue
             cits = list(raw_cits or [])
             if child_id not in people or parent_id not in people:
@@ -735,7 +788,9 @@ def apply_atomic_delta(
                 )
                 continue
             parents = people[child_id].get("parents") or []
-            if any(isinstance(p, dict) and (p.get("parent_id"), p.get("parent_kind")) == (parent_id, parent_kind) for p in parents):
+            if any(
+                isinstance(p, dict) and (p.get("parent_id"), p.get("parent_kind")) == (parent_id, parent_kind) for p in parents
+            ):
                 issues.append(
                     {
                         "code": "duplicate_parent_link",
@@ -773,7 +828,13 @@ def apply_atomic_delta(
                 issues.append({"code": "duplicate_claim_id", "severity": "error", "message": f"Claim {cid!r} already exists."})
                 continue
             if op.get("citations") is not None and not isinstance(op["citations"], list):
-                issues.append({"code": "invalid_citations_field", "severity": "error", "message": f"operations[{idx}] add_claim citations must be a list."})
+                issues.append(
+                    {
+                        "code": "invalid_citations_field",
+                        "severity": "error",
+                        "message": f"operations[{idx}] add_claim citations must be a list.",
+                    }
+                )
                 continue
             audit = grade_epistemic_claim({**op, "claim_id": cid})
             issues.extend(audit["issues"])
@@ -808,7 +869,9 @@ def apply_atomic_delta(
     }
 
 
-def apply_delta_file(snapshot_path: str | Path, delta: dict[str, Any], *, expected_revision: str | None = None) -> dict[str, Any]:
+def apply_delta_file(
+    snapshot_path: str | Path, delta: dict[str, Any], *, expected_revision: str | None = None
+) -> dict[str, Any]:
     """Apply a delta to a snapshot file with :func:`apply_atomic_delta`.
 
     Reading, checking and writing happen under one OS lock, so concurrent writers wait for each other and

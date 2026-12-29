@@ -417,9 +417,7 @@ def _make_pinned_https_handler(
             port = self.port or 443
             if port != 443:
                 raise ValueError(f"Blocked non-standard HTTPS port: {port}")
-            _validated_host, infos = _resolve_and_validate_target(
-                f"https://{host}/", allowed_hosts, resolver=resolver
-            )
+            _validated_host, infos = _resolve_and_validate_target(f"https://{host}/", allowed_hosts, resolver=resolver)
             last_err: OSError | None = None
             raw_sock: socket.socket | None = None
             for family, socktype, proto, _canon, sockaddr in infos:
@@ -659,11 +657,7 @@ def query_open_archive(
             },
         }
 
-    if (
-        isinstance(timeout_s, bool)
-        or not isinstance(timeout_s, (int, float))
-        or not 0 < timeout_s <= 60
-    ):
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not 0 < timeout_s <= 60:
         return {
             "ok": False,
             "archive_id": archive_id,
@@ -698,9 +692,7 @@ def query_open_archive(
             "archive_id": archive_id,
             "error": {
                 "code": "manual_tos_review_required",
-                "message": (
-                    f"Archive {archive_id!r} requires manual Terms of Service verification before automated use."
-                ),
+                "message": (f"Archive {archive_id!r} requires manual Terms of Service verification before automated use."),
             },
         }
 

@@ -167,9 +167,7 @@ class EvidenceTests(unittest.TestCase):
             {"name": "B", "used_pct": 20, "priority": 1, "cooldown_until_epoch": 10},
         ]
         for now, name in [(9, "A"), (10, "B")]:
-            self.assertEqual(
-                ep.evaluate_subscription_headroom(providers, now_epoch=now)["recommended_provider"], name
-            )
+            self.assertEqual(ep.evaluate_subscription_headroom(providers, now_epoch=now)["recommended_provider"], name)
         for invalid in (
             {},
             [None],
@@ -204,9 +202,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(winners), 1)
         self.assertEqual({item["holder"] for item in results}, {winners[0]["holder"]})
         self.assertTrue(ep.release_integration_lock(self.lock, winners[0]["token"])["released"])
-        self.assertEqual(
-            ep.release_integration_lock(self.lock, winners[0]["token"])["reason"], "lock_not_found"
-        )
+        self.assertEqual(ep.release_integration_lock(self.lock, winners[0]["token"])["reason"], "lock_not_found")
 
     def test_corrupt_lock_waits_for_ttl_before_recovery(self):
         for data in (b'{"expires_at":null}', b"", b"\xff"):
@@ -254,8 +250,7 @@ class IntegrationTests(unittest.TestCase):
         self.note("A.md", "type: person\nid: P1\nname: 'A'\nbirth_date: 1700\nsources: 42")
         self.note(
             "B.md",
-            "type: person\nname: B\n# comment\nparents: [A]\nbirth_year: 1724\n"
-            "sources:\n  - 42\nchildren: []\nliving: false",
+            "type: person\nname: B\n# comment\nparents: [A]\nbirth_year: 1724\nsources:\n  - 42\nchildren: []\nliving: false",
             "[[sources/index.md|INDEX]] [[P1#note]]",
         )
         self.note(".hidden/ignored.md", "")

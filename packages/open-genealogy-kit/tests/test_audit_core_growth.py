@@ -78,7 +78,9 @@ def person(i: int, name: str, *lines: str, born: int | None = 1850, died: int | 
 
 
 def tree(records: list[list[str]]) -> GedcomTree:
-    return parse_gedcom("\n".join(["0 HEAD", "1 GEDC", "2 VERS 5.5.1", *(line for record in records for line in record), "0 TRLR"]))
+    return parse_gedcom(
+        "\n".join(["0 HEAD", "1 GEDC", "2 VERS 5.5.1", *(line for record in records for line in record), "0 TRLR"])
+    )
 
 
 def redaction(records: list[list[str]]) -> Work:
@@ -158,16 +160,31 @@ class GrowthTests(unittest.TestCase):
             return redaction([person(1, name, born=1990, died=None), person(2, "Edgar /Quill/", "1 NOTE A smith.")])
 
         def half_living_children(n: int) -> Work:
-            return redaction([person(i, f"{word(i)} /Quill/", "1 FAMC @F1@", "1 NOTE A smith.", **({"born": 1990, "died": None} if i % 2 else {})) for i in range(n)])
+            return redaction(
+                [
+                    person(
+                        i,
+                        f"{word(i)} /Quill/",
+                        "1 FAMC @F1@",
+                        "1 NOTE A smith.",
+                        **({"born": 1990, "died": None} if i % 2 else {}),
+                    )
+                    for i in range(n)
+                ]
+            )
 
         def one_man_in_many_families(n: int) -> Work:
             families = [[f"0 @F{i}@ FAM", "1 HUSB @I0@"] for i in range(n)]
             words = " farm ".join(map(word, range(n)))
-            return redaction([person(0, "Edgar /Quill/", f"1 NOTE {words}"), person(1, "Tamsin /Quill/", born=1990, died=None), *families])
+            return redaction(
+                [person(0, "Edgar /Quill/", f"1 NOTE {words}"), person(1, "Tamsin /Quill/", born=1990, died=None), *families]
+            )
 
         def many_partners_with_survivors(n: int) -> Work:
             family = ["0 @F1@ FAM", *["1 NOTE He was survived by three sons."] * n]
-            return redaction([person(i, f"{word(i)} /Quill/", "1 FAMS @F1@", born=1800, died=1860) for i in range(n)] + [family])
+            return redaction(
+                [person(i, f"{word(i)} /Quill/", "1 FAMS @F1@", born=1800, died=1860) for i in range(n)] + [family]
+            )
 
         def names_without_spaces(n: int) -> Work:
             living = [person(i, f"\u5c0f{chr(0x4E00 + i)} /\u738b/", born=1990, died=None) for i in range(1, n)]
@@ -205,7 +222,9 @@ class GrowthTests(unittest.TestCase):
 
     def test_one_person_with_very_many_lines(self) -> None:
         def names_and_notes(n: int) -> Work:
-            lines = [line for i in range(n) for line in (f"1 NAME {word(i)} /{word(7 * i)}/", f"1 NOTE Note {i}", f"2 SOUR @S{i}@")]
+            lines = [
+                line for i in range(n) for line in (f"1 NAME {word(i)} /{word(7 * i)}/", f"1 NOTE Note {i}", f"2 SOUR @S{i}@")
+            ]
             text = "\n".join(["0 HEAD", *person(0, "Edgar /Quill/", *lines), "0 TRLR"])
             return lambda: parse_gedcom(text)
 
@@ -228,7 +247,8 @@ class GrowthTests(unittest.TestCase):
 
         def with_other_dates(n: int) -> Work:
             ours, theirs = (
-                [person(i, "John /Smith/", born=1000 + years + i % 800, died=1060 + 3 * years + i % 700) for i in range(n)] for years in (0, 3)
+                [person(i, "John /Smith/", born=1000 + years + i % 800, died=1060 + 3 * years + i % 700) for i in range(n)]
+                for years in (0, 3)
             )
             return comparison(ours, theirs)
 
@@ -375,7 +395,9 @@ class GrowthTests(unittest.TestCase):
             with self.subTest(before + unit), tempfile.TemporaryDirectory() as folder:
 
                 def note(n: int, before: str = before, unit: str = unit, folder: str = folder) -> Work:
-                    text = f"---\ntype: context\n{before}{unit * n}]\n---\n" if before else f"---\ntype: context\n---\n{unit * n}"
+                    text = (
+                        f"---\ntype: context\n{before}{unit * n}]\n---\n" if before else f"---\ntype: context\n---\n{unit * n}"
+                    )
                     Path(folder, "note.md").write_text(text, encoding="utf-8")
                     return lambda: validate_markdown_vault(folder)
 

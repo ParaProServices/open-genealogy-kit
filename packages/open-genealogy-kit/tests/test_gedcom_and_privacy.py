@@ -40,7 +40,10 @@ class TestGenealogyDates(unittest.TestCase):
         self.assertEqual((aft["valid"], aft["qualifier"], aft["start_year"]), (True, "after", 1840))
 
         bet = parse_genealogy_date("BET 1870 AND 1875")
-        self.assertEqual((bet["valid"], bet["qualifier"], bet["start_year"], bet["end_year"], bet["precision"]), (True, "between", 1870, 1875, "range"))
+        self.assertEqual(
+            (bet["valid"], bet["qualifier"], bet["start_year"], bet["end_year"], bet["precision"]),
+            (True, "between", 1870, 1875, "range"),
+        )
 
         ft = parse_genealogy_date("FROM 1900 TO 1910")
         self.assertEqual((ft["valid"], ft["qualifier"], ft["start_year"], ft["end_year"]), (True, "from_to", 1900, 1910))

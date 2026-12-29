@@ -219,7 +219,14 @@ def validate_markdown_vault(
 
     def unreadable(exc: OSError) -> None:
         folder = Path(exc.filename).relative_to(root_resolved).as_posix()
-        issues.append({"code": "unreadable_folder", "severity": "error", "file": folder, "message": f"Folder was not checked: {exc.strerror}."})
+        issues.append(
+            {
+                "code": "unreadable_folder",
+                "severity": "error",
+                "file": folder,
+                "message": f"Folder was not checked: {exc.strerror}.",
+            }
+        )
 
     for dirpath, dirnames, filenames in os.walk(root_resolved, onerror=unreadable, followlinks=False):
         cur_dir = Path(dirpath)
@@ -283,21 +290,46 @@ def validate_markdown_vault(
         try:
             text = _read_regular_markdown_bounded(fp, max_file_bytes)
         except UnicodeDecodeError:
-            issues.append({"code": "unreadable_note", "severity": "error", "file": rel, "message": "Note is not UTF-8 text and was not checked."})
+            issues.append(
+                {
+                    "code": "unreadable_note",
+                    "severity": "error",
+                    "file": rel,
+                    "message": "Note is not UTF-8 text and was not checked.",
+                }
+            )
             continue
         total_bytes_read += len(text.encode("utf-8"))
         if total_bytes_read > max_total_bytes:
             raise ValueError(f"Vault exceeds max_total_bytes limit ({max_total_bytes}).")
         meta, body = _parse_frontmatter(text)
         if meta is None:
-            issues.append({"code": "missing_frontmatter", "severity": "error", "file": rel, "message": "Missing valid --- YAML frontmatter."})
+            issues.append(
+                {
+                    "code": "missing_frontmatter",
+                    "severity": "error",
+                    "file": rel,
+                    "message": "Missing valid --- YAML frontmatter.",
+                }
+            )
             continue
         raw_id = meta.get("id")
-        note_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else (str(raw_id) if isinstance(raw_id, int) and not isinstance(raw_id, bool) else fp.stem)
+        note_id = (
+            raw_id.strip()
+            if isinstance(raw_id, str) and raw_id.strip()
+            else (str(raw_id) if isinstance(raw_id, int) and not isinstance(raw_id, bool) else fp.stem)
+        )
         raw_type = meta.get("type")
         note_type = raw_type.strip().lower() if isinstance(raw_type, str) else ""
         if not note_type:
-            issues.append({"code": "missing_note_type", "severity": "error", "file": rel, "message": "Frontmatter missing required 'type' (person|source|hypothesis|context)."})
+            issues.append(
+                {
+                    "code": "missing_note_type",
+                    "severity": "error",
+                    "file": rel,
+                    "message": "Frontmatter missing required 'type' (person|source|hypothesis|context).",
+                }
+            )
         elif note_type not in _NOTE_TYPES:
             issues.append(
                 {
@@ -308,13 +340,22 @@ def validate_markdown_vault(
                 }
             )
         if note_id in notes:
-            issues.append({"code": "duplicate_note_id", "severity": "error", "file": rel, "message": f"Duplicate note id {note_id!r}."})
+            issues.append(
+                {"code": "duplicate_note_id", "severity": "error", "file": rel, "message": f"Duplicate note id {note_id!r}."}
+            )
             continue
         notes[note_id] = {"id": note_id, "type": note_type, "file": rel, "meta": meta, "body": body}
         stems[fp.stem] = note_id
     stems.update({note_id: note_id for note_id in notes})  # an id wins over a file name
     if not md_files:
-        issues.append({"code": "no_notes_found", "severity": "error", "file": ".", "message": "No Markdown note (*.md) found; nothing was checked."})
+        issues.append(
+            {
+                "code": "no_notes_found",
+                "severity": "error",
+                "file": ".",
+                "message": "No Markdown note (*.md) found; nothing was checked.",
+            }
+        )
 
     def resolve(ref: str) -> str | None:
         """Id of the note a wikilink or a frontmatter field names, with or without folder and ``.md``."""
@@ -333,14 +374,23 @@ def validate_markdown_vault(
         for target in _link_targets(note["body"]):
             clean_target = target.strip()
             if resolve(clean_target) is None and PurePosixPath(clean_target).name not in attachments:
-                issues.append({"code": "broken_wikilink", "severity": "error", "file": rel, "message": f"Broken wikilink [[{clean_target}]]."})
+                issues.append(
+                    {
+                        "code": "broken_wikilink",
+                        "severity": "error",
+                        "file": rel,
+                        "message": f"Broken wikilink [[{clean_target}]].",
+                    }
+                )
 
         if note["type"] != "person":
             continue
 
         raw_name = meta.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
-            issues.append({"code": "missing_person_name", "severity": "error", "file": rel, "message": "Person note missing 'name'."})
+            issues.append(
+                {"code": "missing_person_name", "severity": "error", "file": rel, "message": "Person note missing 'name'."}
+            )
 
         # Research stage rubric
         raw_stage = meta.get("research_status")
@@ -374,37 +424,88 @@ def validate_markdown_vault(
         sources = _refs(meta.get("sources"))
 
         if len(children) != len(set(children)):
-            issues.append({"code": "duplicate_child_link", "severity": "error", "file": rel, "message": "Duplicate child link listed in frontmatter."})
+            issues.append(
+                {
+                    "code": "duplicate_child_link",
+                    "severity": "error",
+                    "file": rel,
+                    "message": "Duplicate child link listed in frontmatter.",
+                }
+            )
         for child in children:
             if child in people:
                 parent_graph[child][nid] = None
             elif child not in notes:
-                issues.append({"code": "broken_child_link", "severity": "error", "file": rel, "message": f"Missing child note {child!r}."})
+                issues.append(
+                    {"code": "broken_child_link", "severity": "error", "file": rel, "message": f"Missing child note {child!r}."}
+                )
 
         for p_ref in parents:
             pid = resolve(p_ref)
             if pid == nid:
-                issues.append({"code": "self_parent", "severity": "error", "file": rel, "message": f"Person {nid!r} lists itself as parent."})
+                issues.append(
+                    {
+                        "code": "self_parent",
+                        "severity": "error",
+                        "file": rel,
+                        "message": f"Person {nid!r} lists itself as parent.",
+                    }
+                )
             elif pid is None:
-                issues.append({"code": "broken_parent_link", "severity": "error", "file": rel, "message": f"Missing parent note {p_ref!r}."})
+                issues.append(
+                    {
+                        "code": "broken_parent_link",
+                        "severity": "error",
+                        "file": rel,
+                        "message": f"Missing parent note {p_ref!r}.",
+                    }
+                )
             if pid in people:
                 parent_graph[nid][pid] = None
 
         for s_ref in sources:
             if resolve(s_ref) is None:
-                issues.append({"code": "broken_source_link", "severity": "error", "file": rel, "message": f"Missing source note {s_ref!r}."})
+                issues.append(
+                    {
+                        "code": "broken_source_link",
+                        "severity": "error",
+                        "file": rel,
+                        "message": f"Missing source note {s_ref!r}.",
+                    }
+                )
 
         # Uncited factual claims (birth/death/parents without any source). A person is no source.
         birth, death = _years(meta, "birth"), _years(meta, "death")
         dated = any(math.isfinite(year) for year in (*birth, *death))
         if (dated or parents) and all(resolve(ref) in people for ref in sources):
-            issues.append({"code": "uncited_fact", "severity": "warning", "file": rel, "message": "Person asserts dates or parent links with zero cited sources."})
+            issues.append(
+                {
+                    "code": "uncited_fact",
+                    "severity": "warning",
+                    "file": rel,
+                    "message": "Person asserts dates or parent links with zero cited sources.",
+                }
+            )
 
         # Chronology & lifespan checks: only what no reading of the dates allows
         if death[1] < birth[0]:
-            issues.append({"code": "death_before_birth", "severity": "error", "file": rel, "message": f"Death year {death[1]} precedes birth year {birth[0]}."})
+            issues.append(
+                {
+                    "code": "death_before_birth",
+                    "severity": "error",
+                    "file": rel,
+                    "message": f"Death year {death[1]} precedes birth year {birth[0]}.",
+                }
+            )
         elif death[0] - birth[1] > 115:
-            issues.append({"code": "implausible_lifespan", "severity": "warning", "file": rel, "message": f"Implausible lifespan ({death[0] - birth[1]} years)."})
+            issues.append(
+                {
+                    "code": "implausible_lifespan",
+                    "severity": "warning",
+                    "file": rel,
+                    "message": f"Implausible lifespan ({death[0] - birth[1]} years).",
+                }
+            )
 
         # Living-person privacy guard (fail-closed: open-ended AFT/FROM dates and non-True deceased fail closed)
         if not _is_deceased(meta):

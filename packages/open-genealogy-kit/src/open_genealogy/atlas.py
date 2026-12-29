@@ -35,9 +35,7 @@ def _safe_json_for_script(obj: Any) -> str:
     )
 
 
-def _pick_default_root(
-    individuals: dict[str, dict[str, Any]], families: dict[str, dict[str, Any]] | None = None
-) -> str | None:
+def _pick_default_root(individuals: dict[str, dict[str, Any]], families: dict[str, dict[str, Any]] | None = None) -> str | None:
     """Pick the most informative default root XREF (preferring someone with parents/FAMC)."""
     parents = _build_parent_map(individuals, families or {})
     return min(
@@ -81,7 +79,9 @@ def build_atlas_payload(
 
     people_rows: list[dict[str, Any]] = []
     timeline: list[dict[str, Any]] = []
-    place_index: dict[str, dict[str, Any]] = defaultdict(lambda: {"place": "", "count": 0, "min_year": None, "max_year": None, "people": []})
+    place_index: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"place": "", "count": 0, "min_year": None, "max_year": None, "people": []}
+    )
 
     redacted_count = 0
     sourced_count = 0
@@ -120,13 +120,9 @@ def build_atlas_payload(
 
         if not is_red:
             if b_year is not None:
-                timeline.append(
-                    {"year": b_year, "event": "Birth", "xref": xref, "name": p.get("name", ""), "place": b_place}
-                )
+                timeline.append({"year": b_year, "event": "Birth", "xref": xref, "name": p.get("name", ""), "place": b_place})
             if d_year is not None:
-                timeline.append(
-                    {"year": d_year, "event": "Death", "xref": xref, "name": p.get("name", ""), "place": d_place}
-                )
+                timeline.append({"year": d_year, "event": "Death", "xref": xref, "name": p.get("name", ""), "place": d_place})
             for pl, yr in ((b_place, b_year), (d_place, d_year)):
                 pl_clean = pl.strip()
                 if not pl_clean:
@@ -207,7 +203,11 @@ def render_atlas_html(payload: dict[str, Any]) -> str:
     safe_json = _safe_json_for_script(payload)
     s = {key: html.escape(str(value)) for key, value in payload["summary"].items()}
     cutoff = (payload.get("privacy_audit") or {}).get("living_cutoff_years", 110)
-    privacy_badge = f"Living-Person Redaction: ON ({cutoff}-yr fail-closed)" if payload.get("redact_living") else "Living-Person Redaction: OFF (Local Private Use Only)"
+    privacy_badge = (
+        f"Living-Person Redaction: ON ({cutoff}-yr fail-closed)"
+        if payload.get("redact_living")
+        else "Living-Person Redaction: OFF (Local Private Use Only)"
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
