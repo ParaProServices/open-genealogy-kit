@@ -367,16 +367,37 @@ def test_ci_runs_the_packages_that_it_built():
     ids=["powershell-5-refuses-it", "hermes-misreads-it", "open.bot-refuses-it", "uvx-needs-uv", "needs-python"],
 )
 def test_install_table_names_only_what_works_and_what_it_needs(words, expected):
-    install = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## ")[1]
-    assert install.startswith("1-Minute Install")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = readme.split("\n## Client setup\n")[1].split("\n## ")[0]
     assert (words in install) is expected
 
 
-def test_first_line_of_the_readme_names_only_clients_that_work():
+def test_client_setup_keeps_the_supported_clients():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    names = re.split(r", and |, | / ", re.search(r"plugin for \*\*(.+?)\*\*", readme)[1])
+    names = ("Claude Code", "Claude Desktop", "Grok Build", "Grok Bot", "ChatGPT", "Codex", "Cursor",
+             "Antigravity", "Gemini CLI", "Hermes", "OpenClaw", "Muse Code", "openbot.run", "Standalone CLI")
     works = [line.split("|")[1].lower() for line in readme.splitlines() if line.startswith("| **") and "| Not yet" not in line]
     assert [name for name in names if not any(name.lower() in client for client in works)] == []
+
+
+def test_readme_quickstart_runs_on_the_linked_example(tmp_path, monkeypatch, capsys):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quickstart = readme.split("\n## ")[1]
+    assert "#client-setup" in quickstart
+    fixture = ROOT / "packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged"
+    assert fixture.relative_to(ROOT).as_posix() in quickstart
+    shutil.copyfile(fixture, tmp_path / "family.ged")
+    monkeypatch.chdir(tmp_path)
+    commands = re.findall(r"^uvx --from open-genealogy-kit open-genealogy (.+)$", quickstart, re.M)
+    assert [command.split()[0] for command in commands] == ["validate", "search", "export-atlas"]
+    answers = []
+    for command in commands:
+        assert cli.main(command.split()) == 0
+        answers.append(json.loads(capsys.readouterr().out))
+    assert answers[0]["summary"]["warnings"] == 2
+    assert answers[1]["total_matches"] == 2
+    assert answers[2]["summary"]["redacted_living"] == 2
+    assert (tmp_path / "atlas.html").is_file()
 
 
 def test_documents_name_files_that_exist():

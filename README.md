@@ -1,41 +1,73 @@
 # open-genealogy-kit
 
-Open-source, privacy-first genealogy research toolkit, read-only MCP server, and universal multi-agent plugin for **Grok Bot, Muse Code, Claude, ChatGPT / Codex, Antigravity, Gemini CLI, Hermes, OpenClaw, OpenBot, and Cursor**.
+Open Genealogy Kit helps family historians check a GEDCOM export for broken links, conflicting dates and missing sources, then explore the tree in an offline HTML atlas.
 
-- **Zero third-party runtime dependencies** (100% Python 3.11+ standard library across both `open-genealogy-kit` and `open-genealogy-mcp`).
-- **Offline & fail-closed by default**: GEDCOM parsing, validation, 110-year living-person redaction, Genealogical Proof Standard (GPS) evidence checks, Shared cM v4 DNA math, X-DNA inheritance checks, Evidence Explained-style citations, and a catalogue of 58 archives and directories work with **zero network calls**.
-- **Opt-in public archives only**: Live HTTPS queries (`archives_query_public`) are not even registered unless `--online` is explicitly passed, enforce SSRF/private-IP guards & rate limits, and hard-block sites whose verified Terms of Service prohibit automation.
+## Quickstart
 
-## 1-Minute Install Across Every Bot & Client
+Install [uv](https://docs.astral.sh/uv/) for `uvx`. Save the [synthetic example](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged) or [export your tree](#export-a-gedcom) as `family.ged`. Run these commands in that folder, choosing a new output name if `atlas.html` already exists.
 
-`uvx` comes with [uv](https://docs.astral.sh/uv/), which also downloads Python if there is none. Everything else needs Python 3.11 or newer. Commands with `python scripts/` run in a clone of this repository.
+```bash
+uvx --from open-genealogy-kit open-genealogy validate family.ged
+uvx --from open-genealogy-kit open-genealogy search family.ged Alder
+uvx --from open-genealogy-kit open-genealogy export-atlas family.ged -o atlas.html
+```
 
-| Bot / Client | Install Command / Setup |
+Read `summary` and `issues` in the first answer. Try your own surname in place of `Alder`. Open `atlas.html` in a browser. With the example, expect two warnings, two Alder matches and two people shown as **Living**.
+
+Prefer pip? In a Python 3.11+ virtual environment, run `pip install open-genealogy-kit` and start each command above at `open-genealogy`.
+
+**Contents** · [How it works](#how-it-works) · [Export a GEDCOM](#export-a-gedcom) · [Client setup](#client-setup) · [MCP tools](#mcp-tools) · [Archive catalogue](#archive-catalogue) · [Contribute](#contribute)
+
+## How it works
+
+Keep editing in Gramps or maintaining your tree in [webtrees](https://webtrees.net/gedcom/). Run the kit on an export before you share it or after you import another branch. Compare two exports to spot changes, check where the evidence runs out, then review the original records before making corrections in your genealogy app.
+
+- **Local by default.** The first install may download packages. After installation the CLI and read-only MCP server can audit GEDCOM 5.5.1 and 7.0 files and browse 58 archives and directories offline. Both packages use the Python standard library. Live public archive queries require explicit opt-in.
+- **Review before sharing.** By default the kit hides people who may be living, including those with unknown birth dates and no death evidence. The 110-year rule is a precaution. Inspect the report for sensitive relationships and places. A cloud assistant has its own data handling policies.
+- **Limits.** The kit flags possible duplicates and gaps. It cannot prove a relationship, correct the source GEDCOM or keep an atlas in sync with later edits. Export again after a change.
+
+## Export a GEDCOM
+
+Choose a plain `.ged` file and review the privacy options before saving. Keep your original tree and media in the application.
+
+- **[Gramps](https://gramps-project.org/wiki/index.php/Gramps_6.0_Wiki_Manual_-_Manage_Family_Trees)** — Open the tree, choose **Family Trees → Export**, select **GEDCOM** in the assistant, choose the records to include and finish the export.
+- **[Family Tree Maker](https://support.mackiev.com/572636-Export-and-Import-of-GEDCOM-Files-in-Family-Tree-Maker)** — Choose **File → Export**, select the people to include, choose a **GEDCOM** output format and save without ZIP compression.
+
+## Client setup
+
+Use the CLI on its own or connect a client to the read-only MCP server.
+
+Install [uv](https://docs.astral.sh/uv/) for `uvx`. Run `python scripts/` commands from a clone with Python 3.11 or newer. The installer prints instructions for each client except Claude Desktop and Cursor, where it edits settings. Preview those changes with `--dry-run`.
+
+| Bot / Client | Install or get setup instructions |
 | --- | --- |
-| **Claude Code** | `claude plugin marketplace add ParaProServices/open-genealogy-kit`<br>`claude plugin install open-genealogy-kit@paraproservices-open-genealogy` |
-| **Claude Desktop (1-Click Offline)** | Download `open-genealogy-mcp-0.1.1.mcpb` from Releases and open it (self-contained MCPB v0.3 bundle; it starts the Python 3.11 or newer on your computer) **or** run `python scripts/install_client.py claude-desktop` |
-| **Grok Build** | `grok mcp add open-genealogy-mcp -- uvx open-genealogy-mcp` (or `.grok-plugin/plugin.json`) |
-| **Grok Bot** | Custom MCP (`Type: Command`, Command `uvx`, Args `open-genealogy-mcp`). It runs on the Bot's cloud computer, so it cannot read files on yours |
-| **ChatGPT Desktop / Codex** | `codex plugin marketplace add ParaProServices/open-genealogy-kit`<br>`codex plugin add open-genealogy-kit@paraproservices-open-genealogy`<br>Server only: `codex mcp add open-genealogy-mcp -- uvx open-genealogy-mcp` |
-| **Cursor** | `python scripts/install_client.py cursor` (or Cursor Plugin Marketplace via `.cursor-plugin/plugin.json`) |
-| **Antigravity** | `agy plugin install https://github.com/ParaProServices/open-genealogy-kit`<br>Server only: `agy mcp add open-genealogy-mcp -- uvx open-genealogy-mcp` |
-| **Gemini CLI** | `gemini extensions install https://github.com/ParaProServices/open-genealogy-kit`. Since June 2026 Gemini CLI is only for Gemini Code Assist licences and paid API keys; other users have Antigravity |
-| **Hermes Agent** | `hermes plugins install ParaProServices/open-genealogy-kit`<br>`hermes plugins enable open-genealogy-kit`<br>Server only: `hermes mcp add open-genealogy-mcp --command uvx --args open-genealogy-mcp` |
-| **OpenClaw / ClawHub** | `openclaw plugins install https://github.com/ParaProServices/open-genealogy-kit` (`openclaw.plugin.json`) |
-| **Muse Code** | `python scripts/install_client.py muse` prints the block for its settings file |
+| **Claude Code** | `python scripts/install_client.py claude-code` prints the marketplace and server-only commands |
+| **Claude Desktop** | Open `open-genealogy-mcp-0.1.1.mcpb` from [Releases](https://github.com/ParaProServices/open-genealogy-kit/releases) with Python 3.11+ installed, or run `python scripts/install_client.py claude-desktop` |
+| **Grok Build** | `python scripts/install_client.py grok` prints the server command. The plugin uses [the Grok manifest](.grok-plugin/plugin.json) |
+| **Grok Bot** | Custom MCP, type `Command`, command `uvx`, argument `open-genealogy-mcp` on the Bot's computer |
+| **ChatGPT Desktop / Codex** | `codex plugin marketplace add ParaProServices/open-genealogy-kit`<br>`codex plugin add open-genealogy-kit@paraproservices-open-genealogy`<br>For the server alone, use `python scripts/install_client.py codex` |
+| **Cursor** | `python scripts/install_client.py cursor` or the [Cursor plugin manifest](.cursor-plugin/plugin.json) |
+| **Antigravity** | `python scripts/install_client.py antigravity` prints plugin and server-only commands |
+| **Gemini CLI** | `python scripts/install_client.py gemini` prints the extension command |
+| **Hermes Agent** | `python scripts/install_client.py hermes` prints plugin and server-only commands |
+| **OpenClaw / ClawHub** | `python scripts/install_client.py openclaw` for the [OpenClaw plugin](openclaw.plugin.json) |
+| **Muse Code** | `python scripts/install_client.py muse` prints the settings block |
 | **`openbot.run`** | Add an MCP server with command `uvx` and argument `open-genealogy-mcp` |
-| **Muse App** | Not yet: for a listed connector Meta needs the endpoint of a service and a review ([guidelines](https://platform.muse.ai/docs)); this server runs on your own computer |
-| **`open.bot`** | Not yet: it takes only servers with an https address and refuses `localhost` ([integrations](https://open.bot/integrations)) |
-| **Standalone CLI & Python** | `pip install open-genealogy-kit`<br>`open-genealogy --help` |
+| **Muse App** | Not yet supported. See the [connector guidelines](https://platform.muse.ai/docs) |
+| **`open.bot`** | Not yet supported. See [remote integrations](https://open.bot/integrations) |
+| **Standalone CLI & Python** | `pip install open-genealogy-kit` then `open-genealogy --help` |
 
-Preview any client setup without modifying files:
+Preview setup without modifying settings.
 
 ```bash
 python scripts/install_client.py all-instructions
 python scripts/install_client.py claude-desktop --dry-run
+python scripts/install_client.py cursor --dry-run
 ```
 
-## MCP Tools (17 Offline Read-Only + 1 Opt-In `--online`)
+## MCP tools
+
+**Tool list (17 Offline Read-Only + 1 Opt-In `--online`)**
 
 | Tool | Offline? | Purpose |
 | --- | :---: | --- |
@@ -60,13 +92,19 @@ python scripts/install_client.py claude-desktop --dry-run
 
 All 5 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
 
-## Archive Catalogue (58 Sources, 19 Countries)
+## Archive catalogue
+
+**Coverage (58 Sources, 19 Countries)**
 
 Every entry has a tier (A+ to D; D means that automated access is forbidden or refused), an automation verdict and the date on which its official page was last read (`verified_date`). Trove and FactGrid could not be opened live in the review of 2026-12-25; they keep the date of the check before it and were compared with archived copies of their pages.
 - **US & Five Tribes / Oklahoma**: NARA Catalog AWS S3 bulk + API v2, NARA 1950 Census S3, **Dawes / Five Civilized Tribes NAIDs** (`608958`, `251747`, `617283`, `649436`, `652462`, `650814`, `559520`), **Guion Miller Eastern Cherokee NAIDs** (`301643`, `300330`, `300329`), Library of Congress / Chronicling America, Oklahoma Historical Society Indian Pioneer Histories, Oklahoma Digital Prairie, BLM GLO, WikiTree.
 - **UK, Ireland, Canada & Australia**: UK National Archives Discovery API, Trove (NLA), National Archives of Ireland 1926 Census (CC BY 4.0), Library & Archives Canada Census Exports (CSV files, downloaded by a person), IrishGenealogy.ie (link-out only).
 - **Continental Europe, Global Gazetteers, Latin America, Asia & Africa**: Open Archives / Open Archieven (NL), Riksarkivet (Sweden), Wikidata (CC0), GeoNames (CC BY), Getty Vocabularies TGN/ULAN/AAT (CC0), Who's On First, DBpedia, National Archives of Korea OpenAPI, plus curated discovery links for Mexico AGN, Brazil DIBRARQ, Chile, Japan, India, Singapore, and South Africa.
 - **Strict ToS Compliance**: Sites that forbid or refuse automated access (`FreeBMD`, `FreeCEN`, `FreeREG`, `ScotlandsPeople`, `Portale Antenati`, `Matricula Online`, `Archion`, `Geneanet`, `Filae`, `Ellis Island`) are hard-blocked (`automation_prohibited: true`) and never scraped. FamilySearch and Linkpendium allow links but forbid scraping and bulk copying: the kit only builds links for a person to open.
+
+## Contribute
+
+[Report a bug or propose an improvement](https://github.com/ParaProServices/open-genealogy-kit/issues) with a small invented example. Keep family data and DNA results private. Follow [`SECURITY.md`](SECURITY.md) for security reports.
 
 ## Packages & Docs
 
