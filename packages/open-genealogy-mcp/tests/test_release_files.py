@@ -482,7 +482,14 @@ def test_every_command_of_the_kit_quickstart_runs(tmp_path, monkeypatch):
 
 def test_documents_give_the_real_numbers():
     listing = GenealogyMCPServer().handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    tools = len(listing["result"]["tools"])
+    tools = [tool["name"] for tool in listing["result"]["tools"]]
+    contract = (ROOT / "docs/INTERFACE-CONTRACT.md").read_text(encoding="utf-8")
+    assert f"{len(tools)} offline read-only tools" in contract
+    assert sorted(re.findall(r"^\d+\. `(\w+)` \(offline", contract, re.M)) == sorted(tools)
+    # Check the released tool table and both of its counts separately from unreleased tools.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"({tools} Offline Read-Only + 1 Opt-In" in readme
-    assert f"{tools} read-only tools" in (ROOT / "packages" / NAME / "README.md").read_text(encoding="utf-8")
+    released = re.findall(r"^\| `(\w+)` \| Yes \|", readme, re.M)
+    additions = re.findall(r"^\d+\. `(\w+)` \(offline, new since 0\.1\.1\)", contract, re.M)
+    assert sorted(released + additions) == sorted(tools)
+    assert f"({len(released)} Offline Read-Only + 1 Opt-In" in readme
+    assert f"{len(released)} read-only tools" in (ROOT / "packages" / NAME / "README.md").read_text(encoding="utf-8")

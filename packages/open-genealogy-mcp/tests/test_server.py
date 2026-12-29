@@ -61,6 +61,7 @@ def _fake_core() -> dict[str, Any]:
         "citations": SimpleNamespace(
             format_citation=lambda source_type, fields: {"source_type": source_type, "footnote": "1900 U.S. census"}
         ),
+        "land_records": SimpleNamespace(build_land_search_links=lambda **kw: {"query": kw, "urls": []}),
         "archives": SimpleNamespace(
             list_open_archives=lambda **kw: {"archives": [{"id": "nara_catalog"}]},
             build_archive_search_urls=lambda **kw: {"surname": kw["surname"], "urls": ["https://catalog.archives.gov"]},
@@ -97,8 +98,8 @@ def _fake_core() -> dict[str, Any]:
 def test_offline_tool_count_and_annotations() -> None:
     offline = build_tool_definitions(allow_online=False)
     online = build_tool_definitions(allow_online=True)
-    assert len(offline) == 17
-    assert len(online) == 18
+    assert len(offline) == 18
+    assert len(online) == 19
     assert all(t["annotations"]["readOnlyHint"] is True for t in offline)
     assert all(t["annotations"]["openWorldHint"] is False for t in offline)
     assert online[-1]["name"] == "archives_query_public"
@@ -241,7 +242,7 @@ def test_gedcom_path_security_guards(tmp_path: Path) -> None:
     assert res_http["error"]["code"] == -32602
 
 
-def test_all_18_tools_dispatch(tmp_path: Path) -> None:
+def test_all_tools_dispatch(tmp_path: Path) -> None:
     ged = tmp_path / "sample.ged"
     ged.write_text("0 HEAD\n0 TRLR\n", encoding="utf-8")
     vault = tmp_path / "vault"
@@ -263,6 +264,7 @@ def test_all_18_tools_dispatch(tmp_path: Path) -> None:
         ("dna_shared_cm_relationships", {"shared_cm": 850}),
         ("dna_check_xdna_path", {"path": ["F", "M", "F"]}),
         ("citation_format", {"source_type": "census", "fields": {"year": 1900}}),
+        ("land_search_links", {"surname": "Doe", "state": "OK"}),
         ("archives_list_open", {"region": "US"}),
         ("archives_build_search_urls", {"surname": "Doe"}),
         ("epistemic_audit_claim", {"mode": "claim", "payload": {"claim_id": "c1", "status": "documented", "basis": "primary_record", "citations": ["1900 census"]}}),
@@ -400,7 +402,7 @@ def test_stdio_and_hardened_streamable_http(monkeypatch: pytest.MonkeyPatch) -> 
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read())
             assert body["id"] == 9
-            assert len(body["result"]["tools"]) == 17
+            assert len(body["result"]["tools"]) == 18
     finally:
         httpd.shutdown()
         httpd.server_close()

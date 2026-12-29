@@ -42,6 +42,7 @@ from .gedcom import (
     validate_gedcom,
 )
 from .gps import evaluate_gps
+from .land_records import build_land_search_links
 from .pii_guard import scan_path_for_pii
 from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
@@ -156,6 +157,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_cite = sub.add_parser("cite", help="Format an Evidence Explained-style genealogy citation", allow_abbrev=False)
     p_cite.add_argument("source_type", choices=SUPPORTED_SOURCE_TYPES)
     p_cite.add_argument("--fields-json", required=True, help="JSON object string or path to JSON file of citation fields")
+
+    # land
+    p_land = sub.add_parser(
+        "land", help="Build GLO patent links, a citation stub and land research leads offline", allow_abbrev=False
+    )
+    p_land.add_argument("--surname", required=True)
+    p_land.add_argument("--given-name", default="")
+    p_land.add_argument("--state", default="", help="Two-letter US state code, e.g. OK")
+    p_land.add_argument("--county", default="", help="County name as listed in GLO (requires --state)")
+    p_land.add_argument("--township", default="", help="PLSS township, e.g. 10N or 0100N (requires --state)")
+    p_land.add_argument("--range", default="", help="PLSS range, e.g. 3E or 0030E (requires --state)")
+    p_land.add_argument("--section", type=int, help="Section 1–36 (requires township and range)")
+    p_land.add_argument("--meridian", default="", help="Two-digit GLO meridian code (requires --state)")
+    p_land.add_argument("--date-from", default="", help="First date, YYYY or YYYY-MM-DD")
+    p_land.add_argument("--date-to", default="", help="Last date, YYYY or YYYY-MM-DD")
+    p_land.add_argument("--nation", default="", help="Five Tribes nation for the Oklahoma Dawes index")
+    p_land.add_argument("--dawes-roll", default="", help="Approved Dawes enrollment number for an allotment jacket")
 
     # archives
     p_arch = sub.add_parser("archives", help="Browse the archive catalog, build search links, or opt-in query", allow_abbrev=False)
@@ -315,6 +333,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raw_fields = _read_text(raw_fields)
             fields_obj = json.loads(raw_fields)
             result = format_citation(args.source_type, fields_obj)
+        elif args.command == "land":
+            result = build_land_search_links(
+                surname=args.surname, given_name=args.given_name, state=args.state, county=args.county,
+                township=args.township, range=args.range, section=args.section, meridian=args.meridian,
+                date_from=args.date_from, date_to=args.date_to, nation=args.nation, dawes_roll=args.dawes_roll,
+            )
         elif args.command == "archives":
             if args.archives_cmd == "list":
                 result = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
