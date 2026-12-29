@@ -234,14 +234,27 @@ class PrivacyTests(unittest.TestCase):
             ("workplace", "2021-05-04"),
             ("residence", "FROM 1900 TO 2020"),
             ("residence", "BET 1900 AND 2020"),
+            ("residence", "2021 city directory"),
+            ("workplace", "2021 city directory"),
+            ("residence", "BET 2019 AND present"),
+            ("workplace", "BET 2019 AND present"),
+            ("residence", "FROM 2020 TO 1900"),
+            ("workplace", "FROM 2020 TO 1900"),
         ):
             data = ledger(entry(), entry("newer", place_type=kind, date_text=when))
-            for proof in ({"death_year": 1908}, {"birth_year": 1890}):
+            for proof in ({"death_year": 1908}, {"birth_year": 1890}, {"birth_year": 1912}):
                 data["individuals"]["subject"] = proof
                 with self.subTest(kind=kind, when=when, proof=proof):
                     self.assertEqual(build_places_bundle(data)["records"], {})
                     data["records"].reverse()
                     self.assertEqual(build_places_bundle(data)["records"], {})
+
+    def test_unparseable_yearless_life_date_fails_closed_without_death_proof(self):
+        for kind in ("residence", "workplace"):
+            data = ledger(entry(), entry("newer", place_type=kind, date_text="presently living"))
+            data["individuals"]["subject"] = {"birth_year": 1912}
+            with self.subTest(kind=kind):
+                self.assertEqual(build_places_bundle(data)["records"], {})
 
     def test_withhold_instead_of_rewriting_cross_references_in_canonical_fields_and_sources(self):
         data = ledger(

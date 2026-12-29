@@ -57,7 +57,9 @@ def _year(value: Any, latest: int) -> TypeGuard[int]:
     return type(value) is int and 1000 <= value <= latest
 
 
-def _may_show(person: Any, reference_year: int, seen_alive: int) -> bool:
+def _may_show(
+    person: Any, reference_year: int, seen_alive: int, *, unknown_life_date: bool = False
+) -> bool:
     """Only pass well-formed evidence to the kit's 110-year rule.
 
     A text such as 'unknown' in a death field is not an assertion of death.
@@ -82,23 +84,35 @@ def _may_show(person: Any, reference_year: int, seen_alive: int) -> bool:
         return False
     if person.get("death_year") and max(seen_alive, person.get("birth_year") or 0) > person["death_year"]:
         return False
+    if unknown_life_date and not (person.get("death_year") or (_ASSERTIONS & person.keys())):
+        return False
     return not is_likely_living(person, reference_year=reference_year, seen_alive=seen_alive)
 
 
-def _life_year(entry: dict[str, Any]) -> int:
-    """A dated residence or job can contradict a death for *all* of a person's records."""
+def _life_year(entry: dict[str, Any], reference_year: int) -> tuple[int, bool]:
+    """A dated residence or job can contradict a death for *all* of a person's records.
+
+    Returns ``(seen_alive_year, has_unparseable_yearless_date)``. When a
+    residence or workplace has a ``date_text`` that does not parse, take the
+    largest four-digit year up to ``reference_year`` found in the text; if
+    there is none, fail closed as unknown unless death is documented.
+    """
     text = entry.get("date_text")
     if entry.get("place_type") not in ("residence", "workplace") or not _text(text):
-        return 0
+        return 0, False
     parsed = parse_genealogy_date(text)
     if parsed["valid"]:
         if parsed["qualifier"] in ("before", "to"):
-            return 0
-        return max(parsed["gregorian_start_year"] or 0, parsed["gregorian_end_year"] or 0)
+            return 0, False
+        return max(parsed["gregorian_start_year"] or 0, parsed["gregorian_end_year"] or 0), False
     try:
-        return date.fromisoformat(text).year
+        return date.fromisoformat(text).year, False
     except ValueError:
-        return 0
+        pass
+    years = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", text) if 1000 <= int(y) <= reference_year]
+    if years:
+        return max(years), False
+    return 0, True
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -300,6 +314,7 @@ def build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]:
     # Check identity and contrary evidence across the whole ledger before exporting any row.
     by_id: dict[str, dict[str, Any]] = {}
     seen_alive: dict[str, int] = defaultdict(int)
+    unknown_life_dates: set[str] = set()
     for entry in entries:
         if not isinstance(entry, dict) or not _identifier(entry.get("record_id")):
             raise ValueError("Each place needs a stable record_id")
@@ -307,10 +322,16 @@ def build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]:
         if rid in by_id:
             raise ValueError("Duplicate record_id")
         by_id[rid] = entry
-        when = _life_year(entry)
+        when, unknown_life = _life_year(entry, year)
         for pid in _subjects(entry):
             seen_alive[pid] = max(seen_alive[pid], when)
-    visible = {pid for pid, person in people.items() if _may_show(person, year, seen_alive[pid])}
+            if unknown_life:
+                unknown_life_dates.add(pid)
+    visible = {
+        pid
+        for pid, person in people.items()
+        if _may_show(person, year, seen_alive[pid], unknown_life_date=pid in unknown_life_dates)
+    }
     hidden = (people.keys() | seen_alive.keys()) - visible
     scrubber = _LivingNameScrubber(_name_parts(n) for pid in hidden for n in _names(people.get(pid)))
 
