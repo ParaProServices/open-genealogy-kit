@@ -400,6 +400,31 @@ def test_readme_quickstart_runs_on_the_linked_example(tmp_path, monkeypatch, cap
     assert (tmp_path / "atlas.html").is_file()
 
 
+def test_readme_validation_messages_match_the_cli(capsys):
+    fixture = ROOT / "packages/open-genealogy-kit/tests/fixtures/broken_tree.ged"
+    assert cli.main(["validate", str(fixture)]) == 0
+    report = capsys.readouterr().out
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    excerpt = readme.split("broken_tree.ged", 1)[1].split("```text\n")[1].split("```")[0]
+    lines = excerpt.splitlines()
+    assert len(lines) == 3
+    issues = json.loads(report)["issues"]
+    for line, code in zip(lines, ("broken_source_xref", "birth_after_death", "unsourced_individual")):
+        assert line in report.splitlines()
+        assert json.loads("{" + line + "}")["message"] == next(i["message"] for i in issues if i["code"] == code)
+
+
+def test_atlas_preview_is_above_setup_and_uses_public_urls_in_packages():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name in ("atlas-demo.png", "atlas-demo.gif"):
+        path = f"assets/{name}"
+        assert (ROOT / path).is_file()
+        assert readme.index(path) < readme.index("| Bot / Client |")
+        for package in ("open-genealogy-kit", NAME):
+            description = (ROOT / "packages" / package / "README.md").read_text(encoding="utf-8")
+            assert f"https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/{path}" in description
+
+
 def test_documents_name_files_that_exist():
     readme, checklist = ((ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "docs/PUBLISHING-CHECKLIST.md"))
     version = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["version"]

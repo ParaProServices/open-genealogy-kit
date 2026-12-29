@@ -16,7 +16,23 @@ Read `summary` and `issues` in the first answer. Try your own surname in place o
 
 Prefer pip? In a Python 3.11+ virtual environment, run `pip install open-genealogy-kit` and start each command above at `open-genealogy`.
 
-**Contents** · [How it works](#how-it-works) · [Export a GEDCOM](#export-a-gedcom) · [Client setup](#client-setup) · [MCP tools](#mcp-tools) · [Archive catalogue](#archive-catalogue) · [Contribute](#contribute)
+**Contents** · [Atlas and audit](#atlas-and-audit) · [How it works](#how-it-works) · [Export a GEDCOM](#export-a-gedcom) · [Client setup](#client-setup) · [MCP tools](#mcp-tools) · [Archive catalogue](#archive-catalogue) · [Contribute](#contribute)
+
+## Atlas and audit
+
+![The synthetic Alder tree in the offline atlas, cycling through a redacted pedigree, seven timeline events, three places and source coverage for six people](assets/atlas-demo.gif)
+
+[View the still image](assets/atlas-demo.png) · [Regenerate both images](docs/atlas-demo.md)
+
+For a tree with mistakes, try `open-genealogy validate packages/open-genealogy-kit/tests/fixtures/broken_tree.ged` from a clone with the CLI installed. Here are three `message` lines from the report.
+
+```text
+      "message": "SOUR points to missing source @S999@"
+      "message": "Birth year (1900) is after death year (1890)"
+      "message": "Individual has no attached source citations"
+```
+
+Check the referenced records before editing. A missing citation is a warning. The broken source link and the birth after death are errors.
 
 ## How it works
 
