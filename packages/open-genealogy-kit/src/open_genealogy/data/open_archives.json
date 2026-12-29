@@ -1,5 +1,5 @@
 {
-  "catalog_version": "0.3.0",
+  "catalog_version": "0.4.0",
   "verified_date": "2026-12-24",
   "description": "Curated catalog of genealogy archives, datasets and directories with terms of use, caching, rate-limit and automation flags. Five are paid sites (tier D).",
   "archives": [
@@ -440,7 +440,7 @@
       "homepage": "https://www.okhistory.org/research/dawes",
       "api_base_url": null,
       "docs_url": "https://www.okhistory.org/research/dawes",
-      "search_url_template": "https://www.okhistory.org/research/dawesresults.php?fname={given_name}&lname={surname}",
+      "search_url_template": "https://www.okhistory.org/research/dawesresults?fname={given_name}&lname={surname}",
       "allowed_hosts": [
         "www.okhistory.org"
       ],
@@ -448,7 +448,7 @@
       "rate_limit_rpm": 10,
       "cache_policy": "link_out_only",
       "license_tos": "Public research index provided by Oklahoma Historical Society; web lookup only",
-      "verified_date": "2026-12-25",
+      "verified_date": "2026-12-29",
       "automation_decision": "manual-only",
       "licence_scope": "link_out_only"
     },
@@ -654,10 +654,191 @@
       "auth": "none",
       "rate_limit_rpm": 10,
       "cache_policy": "link_out_only",
-      "license_tos": "Outbound discovery link only (not open bulk corpus). The link is a word search for the surname, not an exact name match: choose state and other filters on the page",
-      "verified_date": "2026-12-25",
+      "license_tos": "Outbound discovery only. The general archive link searches for a word. Use the land helper for Advanced Search patent filters.",
+      "verified_date": "2026-12-29",
       "automation_decision": "manual-only",
       "licence_scope": "link_out_only"
+    },
+    {
+      "id": "nara_land_entry_files",
+      "name": "National Archives — Land Entry Case Files (RG 49)",
+      "region": "US",
+      "tier": "C",
+      "categories": [
+        "land",
+        "land_entry_files",
+        "homestead",
+        "cash_entry"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://www.archives.gov/research/land/accessing-land-entry-files",
+      "api_base_url": null,
+      "docs_url": "https://www.archives.gov/files/dc-metro/washington/natf-84.pdf",
+      "search_url_template": "https://www.archives.gov/research/land/accessing-land-entry-files",
+      "allowed_hosts": [
+        "www.archives.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Public research guide. Request copies separately via NATF Form 84 or the NARA order service. Fees may apply.",
+      "verified_date": "2026-12-29"
+    },
+    {
+      "id": "us_ok_pottawatomie_deeds",
+      "name": "Pottawatomie County Clerk — Land Records and Deed Index",
+      "region": "US-OK",
+      "county": "Pottawatomie",
+      "tier": "C",
+      "categories": [
+        "land",
+        "deeds",
+        "grantor_grantee"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://www.pottawatomiecountyok.gov/175/County-Clerks-Office",
+      "api_base_url": null,
+      "docs_url": "https://kofilequicklinks.com/PottawatomieOK/Default.aspx",
+      "search_url_template": "https://www.pottawatomiecountyok.gov/175/County-Clerks-Office",
+      "allowed_hosts": [
+        "www.pottawatomiecountyok.gov",
+        "kofilequicklinks.com"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Open Land Records on the clerk's page manually. The pre-1985 link includes the 1892–1952 deed index. Check each provider's terms before obtaining copies.",
+      "verified_date": "2026-12-29"
+    },
+    {
+      "id": "us_oh_union_deeds",
+      "name": "Union County Recorder — Grantor and Grantee Deed Indexes",
+      "region": "US-OH",
+      "county": "Union",
+      "tier": "C",
+      "categories": [
+        "land",
+        "deeds",
+        "grantor_grantee"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://www.unioncountyohio.gov/Recorder-Disclaimer/",
+      "api_base_url": null,
+      "docs_url": "https://www.unioncountyohio.gov/Recorder-Disclaimer/",
+      "search_url_template": "https://www.unioncountyohio.gov/Recorder-Disclaimer/",
+      "allowed_hosts": [
+        "www.unioncountyohio.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Manual access to direct and reverse index books from 1875 to 1994 with gaps. See the recorder's disclaimer and separate search for 1995 onward.",
+      "verified_date": "2026-12-29"
+    },
+    {
+      "id": "us_pa_bucks_deeds",
+      "name": "Bucks County Recorder of Deeds — Direct and Indirect Party Indexes",
+      "region": "US-PA",
+      "county": "Bucks",
+      "tier": "C",
+      "categories": [
+        "land",
+        "deeds",
+        "grantor_grantee"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://buckscounty.gov/601/Property-Records",
+      "api_base_url": null,
+      "docs_url": "https://buckscounty.gov/601/Property-Records",
+      "search_url_template": "https://buckscounty.gov/601/Property-Records",
+      "allowed_hosts": [
+        "buckscounty.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Public guide to grantor and grantee books grouped by year. Consult the recorder's office for access and copy fees.",
+      "verified_date": "2026-12-29"
+    },
+    {
+      "id": "us_ca_san_bernardino_deeds",
+      "name": "San Bernardino County Recorder-Clerk — Grantor/Grantee Index",
+      "region": "US-CA",
+      "county": "San Bernardino",
+      "tier": "C",
+      "categories": [
+        "land",
+        "deeds",
+        "grantor_grantee"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://arc.sbcounty.gov/property-research/",
+      "api_base_url": null,
+      "docs_url": "https://arc.sbcounty.gov/property-research/",
+      "search_url_template": "https://arc.sbcounty.gov/property-research/",
+      "allowed_hosts": [
+        "arc.sbcounty.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Manual name index from 1958. Deed images are not shown in the online index. Consult earlier microfilm at the recorder's office.",
+      "verified_date": "2026-12-29"
+    },
+    {
+      "id": "us_tx_travis_deeds",
+      "name": "Travis County Clerk — Real Property Records",
+      "region": "US-TX",
+      "county": "Travis",
+      "tier": "C",
+      "categories": [
+        "land",
+        "deeds",
+        "grantor_grantee"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "automation_decision": "manual-only",
+      "homepage": "https://countyclerk.traviscountytx.gov/departments/recording/real-property/",
+      "api_base_url": null,
+      "docs_url": "https://countyclerk.traviscountytx.gov/departments/recording/search-copies-of-records/",
+      "search_url_template": "https://countyclerk.traviscountytx.gov/departments/recording/real-property/",
+      "allowed_hosts": [
+        "countyclerk.traviscountytx.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "licence_scope": "link_out_only",
+      "license_tos": "Use the clerk's Public Records Search manually for unrestricted records. See the clerk's instructions for copies and fees.",
+      "verified_date": "2026-12-29"
     },
     {
       "id": "familysearch_catalog",
@@ -677,6 +858,7 @@
       "automation_allowed": false,
       "automation_prohibited": false,
       "homepage": "https://www.familysearch.org/search/",
+      "allotment_jackets_url": "https://www.familysearch.org/en/search/collection/1390101",
       "api_base_url": null,
       "docs_url": "https://developers.familysearch.org/main/docs/authentication",
       "search_url_template": "https://www.familysearch.org/search/record/results?q.surname={surname}&q.givenName={given_name}&q.birthLikeDate.from={birth_year_from}&q.birthLikeDate.to={birth_year_to}&q.anyPlace={location}",

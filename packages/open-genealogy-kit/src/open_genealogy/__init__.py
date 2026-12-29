@@ -35,6 +35,7 @@ from .gedcom import (
     validate_gedcom,
 )
 from .gps import evaluate_gps
+from .land_records import build_land_search_links
 from .pii_guard import check_zero_name_outbound, scan_path_for_pii, scan_text_for_pii, strip_image_metadata_bytes
 from .places_bundle import build_places_bundle, export_places_bundle
 from .privacy import is_likely_living, redact_person, redact_tree, scrub_living_names_in_notes
@@ -57,6 +58,7 @@ __all__ = [
     "build_ahnentafel_tracker",
     "build_archive_search_urls",
     "build_atlas_payload",
+    "build_land_search_links",
     "build_places_bundle",
     "check_xdna_inheritance",
     "check_zero_name_outbound",

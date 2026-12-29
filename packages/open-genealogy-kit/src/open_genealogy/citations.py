@@ -88,9 +88,10 @@ _REQUIRED_FIELDS: dict[str, dict[str, str]] = {
 }
 _ONLINE_FIELDS = {"website": "[Website]", "url": "", "access_date": ""}
 _MARKER_READ = {"observed": "[read or photographed by, date]"}
+_PATENT_LOCATOR = {"accession_number": "[Accession number]"}
 SUPPORTED_SOURCE_TYPES: tuple[str, ...] = tuple(_REQUIRED_FIELDS)
 UNFILLED_PLACEHOLDERS: frozenset[str] = frozenset(
-    p for spec in (*_REQUIRED_FIELDS.values(), _ONLINE_FIELDS, _MARKER_READ) for p in spec.values() if p
+    p for spec in (*_REQUIRED_FIELDS.values(), _ONLINE_FIELDS, _MARKER_READ, _PATENT_LOCATOR) for p in spec.values() if p
 )
 
 # Three different records carry a Dawes enrollee; the titles are those of the National Archives' film publications.
@@ -206,10 +207,29 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
         listed = [*_largest_first(get("county_state")), get("court"), "Probate records"]
 
     elif stype == "land":
+        # Keep the patent stub's field names in missing_fields. A certificate number
+        # locates an entry file within a land office and cannot stand in for the accession.
+        def land_field(key: str, patent_key: str) -> str:
+            if patent_key in fields and not _val(fields, key):
+                placeholder = required.pop(key)
+                required[patent_key] = _PATENT_LOCATOR.get(patent_key, placeholder)
+                return get(patent_key)
+            return get(key)
+
+        kind = land_field("record_type", "document_type")
+        date = land_field("date", "issue_date")
+        number = land_field("book_page_or_patent_no", "accession_number")
+        if "accession_number" in required:
+            number = f"accession no. {number}"
+        office, certificate, authority = get("land_office"), get("certificate_number"), get("authority")
         parties = " to ".join(p for p in (get("grantor_or_patentee"), get("grantee")) if p)
-        short = _commas(get("county_state"), get("record_type"), get("book_page_or_patent_no"), parties)
-        note = _commas(short, get("date"))
-        listed = [*_largest_first(get("county_state")), f"{get('record_type')} records"]
+        short = _commas(get("county_state"), kind, number, parties)
+        note = _commas(
+            short, date, f"land office {office}" if office else "",
+            f"certificate no. {certificate}" if certificate else "",
+            get("legal_land_description"), f"authority {authority}" if authority else "",
+        )
+        listed = [*_largest_first(get("county_state")), f"{kind} records"]
 
     elif stype == "military":
         record, number = get("record_type"), get("file_number")

@@ -33,7 +33,6 @@ uvx open-genealogy-mcp --workspace /private/research.sqlite
 
 # Separately opt in to saving pending proposals and their audit events
 uvx open-genealogy-mcp --workspace /private/research.sqlite --enable-workspace-proposals
-
 # Stateless Streamable HTTP transport (loopback only by default; gedcom_path disabled in HTTP mode)
 uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
 ```

@@ -340,6 +340,7 @@ def is_likely_living(
 
 def _withhold_event(event: dict[str, Any]) -> None:
     """Empty an event in place but keep its tag and whether it happened."""
+    event.pop("legal_land_description", None)
     event.update({"value": "", "date": "", "date_parsed": None, "year": None, "place": "", "sources": [], "notes": []})
 
 
@@ -925,9 +926,9 @@ def _scrub_record(record: dict[str, Any], scrub: Callable[[str], str]) -> int:
     """
     changed = 0
 
-    def clean(text: Any) -> Any:
+    def clean(text: Any, *, allow_pointer: bool = True) -> Any:
         nonlocal changed
-        if not isinstance(text, str) or not text or _POINTER_RE.fullmatch(text):
+        if not isinstance(text, str) or not text or (allow_pointer and _POINTER_RE.fullmatch(text)):
             return text
         result = scrub(text)
         changed += result != text
@@ -947,6 +948,11 @@ def _scrub_record(record: dict[str, Any], scrub: Callable[[str], str]) -> int:
                 node[key] = ", ".join(word for word in (*_WITHHELD_RESTRICTIONS, "locked") if word in str(val).lower())
             elif key == "famc_pedi" and isinstance(val, dict):
                 node[key] = {fxref: clean(pedi) for fxref, pedi in val.items()}
+            elif key == "legal_land_description" and isinstance(val, dict):
+                # Withholding the sentence must also withhold the parcel coordinates read from it.
+                raw = clean(val.get("raw"), allow_pointer=False)
+                if raw != val.get("raw"):
+                    node[key] = {"system": val.get("system"), "raw": raw}
             elif isinstance(val, dict):
                 stack.append(val)
             elif isinstance(val, list):
@@ -954,7 +960,8 @@ def _scrub_record(record: dict[str, Any], scrub: Callable[[str], str]) -> int:
                     node[key] = [clean(item) for item in val]
                 stack.extend(item for item in val if isinstance(item, dict))
             elif key in _FREE_TEXT_KEYS and not (plain_date and key in ("date", "raw") and "(" not in val):
-                node[key] = clean(val)
+                # A PROP or RESI value is text even when it begins and ends with an at sign.
+                node[key] = clean(val, allow_pointer=key != "value" or node.get("tag") not in ("PROP", "RESI"))
     return changed
 
 
@@ -993,12 +1000,19 @@ class _FamilyLinks:
             for fxref, xrefs in members.items():
                 for xref in xrefs:
                     self.families_of[xref].add(fxref)
-        # Latest year in which a marriage, a divorce or the birth of a child shows somebody alive.
+        # Latest year in which a marriage, a divorce, a family residence or the birth of a child shows somebody alive.
         self.seen_alive: dict[str, int] = {}
         for fxref, spouses in self.spouses.items():
             fam = families.get(fxref) or {}
             births = [(individuals.get(xref) or {}).get("birth") for xref in self.children.get(fxref, ())]
-            married = max((year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"))) if year is not None), default=0)
+            resis = [
+                ev
+                for ev in (fam.get("events") or ())
+                if isinstance(ev, dict)
+                and str(ev.get("tag") or "").upper() == "RESI"
+                and str(ev.get("value") or "").strip().upper() not in _NEGATIVE_VALUES
+            ]
+            married = max((year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"), *resis)) if year is not None), default=0)
             born = max((year for year in map(_earliest_year, births) if year is not None), default=0)
             for xref in spouses if married or born else ():
                 # A child born after a recorded death is more likely a step-child or a wrong link than a sign of life.
@@ -1167,7 +1181,9 @@ def redact_tree(
             fam_copy.update({"marriage": None, "divorce": None, "sources": [], "notes": []})
         elif children & hidden:
             withhold_texts(fam_copy)
-        for event in (fam_copy.get("marriage"), fam_copy.get("divorce")):
+        if "events" in fam_copy and (withheld or children & hidden):
+            fam_copy["events"] = []  # a family residence can also locate a living child
+        for event in (fam_copy.get("marriage"), fam_copy.get("divorce"), *(fam_copy.get("events") or [])):
             if isinstance(event, dict):
                 if _is_restricted(event):
                     _withhold_event(event)
