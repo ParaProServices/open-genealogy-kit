@@ -151,12 +151,13 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(ws.workspace_summary(parent / self.db.name)["ok"])
         created = ws.init_workspace(parent / "via_parent.sqlite")
         self.assertTrue(created["ok"])
-        self.assertTrue((self.db.parent / "via_parent.sqlite").is_file())
+        via_parent = self.db.parent / "via_parent.sqlite"
+        self.assertTrue(via_parent.is_file())
         target = self.root / "unrelated"
         target.write_bytes(b"unrelated")
-        Path(str(self.db) + "-wal").symlink_to(target)
+        Path(str(via_parent) + "-wal").symlink_to(target)
         with self.assertRaisesRegex(ValueError, "Symlink"):
-            import_gedcom(self.db, TREE)
+            import_gedcom(via_parent, TREE)
         self.assertEqual(target.read_bytes(), b"unrelated")
 
     @unittest.skipUnless(os.name == "nt", "junctions exist on Windows only")

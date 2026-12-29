@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import sqlite3
 from collections import Counter
@@ -562,12 +561,11 @@ def import_gedcom(
     db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local"
 ) -> dict[str, Any]:
     """Import one read-only GEDCOM file as an atomic, reversible evidence batch."""
-    if "\0" in str(source_path):
+    raw_source = str(source_path)
+    if "\0" in raw_source:
         raise ValueError("Import requires a regular GEDCOM file.")
+    ws._check_windows_path(raw_source, "Choose a local GEDCOM file outside network and device paths.")
     path = Path(source_path).expanduser()
-    norm_source = os.path.normpath(path)
-    if os.name == "nt" and (norm_source.startswith(("\\\\", "\\??\\")) or ":" in path.name):
-        raise ValueError("Choose a local GEDCOM file outside network and device paths.")
     if ws._is_link(path):
         raise ValueError("Symlinks are not permitted for GEDCOM imports.")
     if not path.is_file():

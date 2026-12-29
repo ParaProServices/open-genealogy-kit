@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import sqlite3
@@ -16,7 +17,7 @@ import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from .epistemic import compute_revision
@@ -191,14 +192,21 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _check_windows_path(raw: str, error_message: str) -> None:
+    """Reject Windows network/device paths and NTFS streams before Path() touches the OS."""
+    if os.name != "nt":
+        return
+    norm = ntpath.normpath(raw)
+    if norm.startswith(("\\\\", "\\??\\")) or ":" in PureWindowsPath(raw).name:
+        raise ValueError(error_message)
+
+
 def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
     raw = str(db_path)
     if "\0" in raw:
         raise ValueError("Choose a local workspace file outside network and device paths.")
+    _check_windows_path(raw, "Choose a local workspace file outside network and device paths.")
     candidate_input = Path(db_path).expanduser()
-    norm_input = os.path.normpath(candidate_input)
-    if os.name == "nt" and (norm_input.startswith(("\\\\", "\\??\\")) or ":" in candidate_input.name):
-        raise ValueError("Choose a local workspace file outside network and device paths.")
     if candidate_input.suffix.lower() in (".ged", ".gedcom") or candidate_input.name == ":memory:":
         raise ValueError("Choose a separate SQLite workspace file.")
     if _is_link(candidate_input):
