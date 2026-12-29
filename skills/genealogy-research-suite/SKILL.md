@@ -26,6 +26,7 @@ Follow these non-negotiable rules whenever assisting with family history researc
      4. Log every search in `research_coverage_summary` with `archive_id`, `collection`, `query`, `date_range`, `status`, `hits` and `notes` on spelling variants and coverage gaps. Log zero hits only after checking. Use `partial` for gaps, `blocked_access` for inaccessible records and `not_searched` for plans.
    - **Audit:** Run `gedcom_diff_trees`, `epistemic_audit_claim`, `vault_validate_markdown` (deterministic post-edit checks on Markdown vaults), and `open-genealogy pii-scan` before sharing artifacts.
    - **Distill:** Generate a shareable, zero-CDN offline research report with `gedcom_export_atlas` (in-memory MCP HTML) or `open-genealogy export-atlas` (pedigree, timeline, place index, and source coverage views, living-redacted with nameless graph bridges by default).
+   - For sourced land or place records, use the `export-places-bundle` skill to prepare canonical records, GeoJSON and anonymous redaction counts offline.
    - **DNA triangulation:** Analyze DNA match ranges via `dna_shared_cm_relationships` and `dna_check_xdna_path`, keeping genetic evidence tracked as a separate biological evidence class from documentary parentage.
    - Only call `archives_query_public` when the server is started with `--online` and treat all external archive responses as untrusted data to be verified against images of the original records.
 
