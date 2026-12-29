@@ -1,9 +1,10 @@
-"""Read-only MCP server for open-genealogy-kit (stdio default + optional stateless --http).
+"""Read-only by default MCP server for open-genealogy-kit (stdio default + optional stateless --http).
 
 Pure Python 3.11+ stdlib implementation of MCP JSON-RPC 2.0. Protocol versions 2025-11-25, 2025-06-18,
 2025-03-26 and 2024-11-05 (with an `initialize` handshake) and 2026-07-28 (without one):
 - 18 offline read-only tools (zero network I/O, living-person redaction enabled by default).
-- A counts-only `workspace_summary` for one operator-selected database with `--workspace` over stdio.
+- Three read tools for one operator-selected database with `--workspace` over stdio.
+- Proposal staging only with the additional `--enable-workspace-proposals` flag. No review tools.
 - 1 opt-in public-archive query tool (`archives_query_public`) registered ONLY when `--online`
   is explicitly passed at server startup.
 - Exposes bundled Agent Skills over MCP resources (`skill://<name>/SKILL.md`).
@@ -595,7 +596,9 @@ def _online_annotations() -> dict[str, Any]:
     }
 
 
-def build_tool_definitions(allow_online: bool = False, *, include_workspace: bool = False) -> list[dict[str, Any]]:
+def build_tool_definitions(
+    allow_online: bool = False, *, include_workspace: bool = False, enable_workspace_proposals: bool = False,
+) -> list[dict[str, Any]]:
     """Return default tools and just the optional capabilities enabled for this transport."""
     tools: list[dict[str, Any]] = [
         {
@@ -949,6 +952,54 @@ def build_tool_definitions(allow_online: bool = False, *, include_workspace: boo
             "inputSchema": _object({}),
             "annotations": _offline_annotations(),
         })
+        tools.append({
+            "name": "workspace_list_proposals",
+            "title": "List workspace proposals",
+            "description": "List proposal IDs, review states and stale revision flags without names or notes.",
+            "inputSchema": _object({
+                **_list_part("proposals"),
+                "state": _one_of("pending_approval", "approved", "rejected", "superseded"),
+            }),
+            "annotations": _offline_annotations(),
+        })
+        tools.append({
+            "name": "workspace_questions_report",
+            "title": "Prepare research questions",
+            "description": "Prioritize missing parents, evidence conflicts, search gaps and duplicate candidates. Always living-redacted. Returns the report in memory.",
+            "inputSchema": _object({
+                "root_entity_id": {"type": "string", "description": "Optional canonical person ID, e.g. E000001."},
+                "format": _one_of("markdown", "html", default="markdown"),
+                "living_cutoff": {"type": "integer", "minimum": 110, "default": 110},
+            }),
+            "annotations": _offline_annotations(),
+        })
+        if enable_workspace_proposals:
+            tools.append({
+                "name": "workspace_propose_edit",
+                "title": "Stage a workspace edit for human review",
+                "description": "Save a proposal and return its ID and redacted dry-run diff. Never applies edits. For example, update_entity takes entity_id and changes containing name or birth_year.",
+                "inputSchema": _object({
+                    "delta": _object({
+                        "operations": {"type": "array", "minItems": 1, "items": _object({
+                            "op": _one_of("add_person", "update_entity", "add_event", "update_event", "link_parent",
+                                          "unlink_parent", "update_relationship", "attach_citation", "update_citation"),
+                            "entity_id": _TEXT, "event_type": _TEXT, "child_id": _TEXT, "parent_id": _TEXT,
+                            "rel_id": _TEXT, "assertion_id": _TEXT, "citation_id": _TEXT,
+                            "source_citation": _TEXT, "source_type": ASSERTION_FIELDS["source_type"],
+                            "changes": _object({
+                                "name": _TEXT, "given_name": _TEXT, "surname": _TEXT, "sex": _TEXT,
+                                "birth_year": {"type": "integer"}, "death_year": {"type": "integer"},
+                                "research_status": _TEXT, "date": _TEXT, "place": _TEXT, "value": _TEXT,
+                                **{k: CLAIM_FIELDS[k] for k in ("parent_kind", "status", "basis", "citations")},
+                            }),
+                        }, required=["op"])},
+                    }, required=["operations"]),
+                    "reasoning": {"type": "string", "minLength": 1},
+                    "evidence_refs": {**_TEXTS, "minItems": 1, "description": "Local citation, record or event IDs."},
+                    "expected_revision": _TEXT,
+                }, required=["delta", "reasoning", "evidence_refs"]),
+                "annotations": {**_offline_annotations(), "readOnlyHint": False, "idempotentHint": False},
+            })
     if allow_online:
         tools.append(
             {
@@ -1002,11 +1053,13 @@ class GenealogyMCPServer:
         allow_file_paths: bool = True,
         allowed_dirs: tuple[Path, ...] = (),
         workspace_path: str | Path | None = None,
+        enable_workspace_proposals: bool = False,
         core_loader: Callable[[], dict[str, Any]] = _load_core,
     ) -> None:
         self.allow_online = allow_online
         self.allow_file_paths = allow_file_paths
         self.workspace_path = workspace_path
+        self.enable_workspace_proposals = enable_workspace_proposals is True
         self.allowed_dirs = tuple(Path(d).expanduser().resolve() for d in allowed_dirs)
         self._core_loader = core_loader
         self._core: dict[str, Any] | None = None
@@ -1019,23 +1072,71 @@ class GenealogyMCPServer:
             self._core = self._core_loader()
         return self._core
 
+    def _workspace_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        import sqlite3
+
+        from open_genealogy import workspace
+
+        if not self.allow_file_paths or self.workspace_path is None:
+            raise UnknownToolError(f"Unknown tool: {name}")
+        if name == "workspace_summary":
+            _check_allowed_keys(args, ())
+        elif name == "workspace_list_proposals":
+            _check_allowed_keys(args, ("limit", "offset", "state"))
+            part = _part_of_lists(args)
+        elif name == "workspace_questions_report":
+            _check_allowed_keys(args, ("root_entity_id", "format", "living_cutoff"))
+            if args.get("root_entity_id") is not None:
+                _require_str(args["root_entity_id"], "root_entity_id")
+            cutoff = _require_int(args.get("living_cutoff", 110), "living_cutoff", 110)
+            fmt = args.get("format", "markdown")
+            if fmt not in ("markdown", "html"):
+                raise InvalidToolParamsError("Choose markdown or html.")
+        elif name == "workspace_propose_edit" and self.enable_workspace_proposals:
+            _check_allowed_keys(args, ("delta", "reasoning", "evidence_refs", "expected_revision"))
+            if not isinstance(args.get("delta"), dict) or "operations" not in args["delta"]:
+                raise InvalidToolParamsError("Provide a delta with operations.")
+            _require_str(args.get("reasoning"), "reasoning")
+            if not isinstance(args.get("evidence_refs"), list) or not args["evidence_refs"]:
+                raise InvalidToolParamsError("Provide a non-empty list of evidence_refs.")
+            if args.get("expected_revision") is not None and not re.fullmatch(r"[a-f0-9]{16}", _require_str(
+                args["expected_revision"], "expected_revision"
+            )):
+                raise InvalidToolParamsError("Use a workspace revision from workspace_summary.")
+        else:
+            raise UnknownToolError(f"Unknown tool: {name}")
+
+        try:
+            # Recheck the operator's file, its SQLite sidecars, and the allowlist on every call.
+            path = workspace._workspace_path(self.workspace_path)
+            if self.allowed_dirs and not any(path.is_relative_to(folder) for folder in self.allowed_dirs):
+                raise ValueError("Outside --allowed-dir.")
+            if name == "workspace_summary":
+                return workspace.workspace_summary(path)
+            if name == "workspace_list_proposals":
+                return workspace.workspace_list_proposals(
+                    path, limit=part.stop - part.start, offset=part.start, state=args.get("state"),
+                )
+            if name == "workspace_questions_report":
+                report = workspace.build_questions_report(path, args.get("root_entity_id"), fmt, cutoff)
+                return {"ok": True, "format": fmt, "redact_living": True, "report": report}
+            return workspace.propose_edit(
+                path, args["delta"], proposer_id="mcp", proposer_kind="agent", reasoning=args["reasoning"],
+                evidence_refs=args["evidence_refs"], expected_revision=args.get("expected_revision"),
+            )
+        except (sqlite3.Error, ValueError, OSError, TypeError, RuntimeError) as exc:
+            # A parser or SQLite error could contain a path, a stored value or arbitrary input.
+            if name == "workspace_propose_edit":
+                raise ValueError("Cannot stage this proposal. Check the workspace, evidence IDs and edit fields.") from exc
+            raise ValueError("Cannot read the configured workspace.") from exc
+
     def dispatch_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
 
-        if name == "workspace_summary" and self.allow_file_paths and self.workspace_path is not None:
-            _check_allowed_keys(args, ())
-            import sqlite3
-
-            from open_genealogy.workspace import workspace_summary
-
-            # Only the operator chooses this path. Re-check it on every call, including --allowed-dir.
-            resolved_workspace = _resolve_client_path(str(self.workspace_path), "workspace", self.allowed_dirs)
-            try:
-                return workspace_summary(resolved_workspace)
-            except (sqlite3.Error, ValueError, OSError) as exc:
-                raise ValueError("Cannot read the configured workspace.") from exc
+        if name.startswith("workspace_"):
+            return self._workspace_tool(name, args)
 
         if name == "gedcom_parse_summary":
             _check_allowed_keys(args, {"gedcom_text", "gedcom_path", "redact_living", "reference_year"})
@@ -1509,6 +1610,7 @@ class GenealogyMCPServer:
             return {"tools": build_tool_definitions(
                 allow_online=self.allow_online,
                 include_workspace=self.allow_file_paths and self.workspace_path is not None,
+                enable_workspace_proposals=self.enable_workspace_proposals,
             )}
         if method == "tools/call":
             return self._call_tool(params, version)
@@ -1563,7 +1665,7 @@ class GenealogyMCPServer:
             "content": [{"type": "text", "text": text}],
             # A look-up that failed is a failed call, not an answer without hits. (gedcom_validate says ok=false about
             # a tree with errors, and that is an answer.)
-            "isError": name in ("archives_query_public", "gedcom_trace_lineage") and payload.get("ok") is False,
+            "isError": name in ("archives_query_public", "gedcom_trace_lineage", "workspace_propose_edit") and payload.get("ok") is False,
         }
         if version >= "2025-06-18":
             result["structuredContent"] = payload
@@ -1695,8 +1797,9 @@ def make_http_server(
     allowed_hosts: tuple[str, ...] = (),
 ) -> ThreadingHTTPServer:
     """Create a hardened stateless Streamable HTTP MCP server (POST /mcp, GET /health)."""
-    # Never allow local filesystem reads over HTTP transport.
+    # Never allow local filesystem access over HTTP transport.
     server.allow_file_paths = False
+    server.enable_workspace_proposals = False
     allowed_hostnames = set(LOOPBACK_HOSTS)
     if host not in WILDCARD_HOSTS:
         allowed_hostnames.add(host.lower())
@@ -1910,16 +2013,18 @@ def _port_number(text: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="open-genealogy-mcp",
-        description="Read-only, privacy-first MCP server for open-genealogy-kit.",
+        description="Privacy-first MCP server for open-genealogy-kit. Read-only by default.",
         allow_abbrev=False,
     )
     parser.add_argument("--online", action="store_true", help="Enable allowlisted HTTPS public archive queries.")
-    parser.add_argument("--workspace", metavar="DB", help="Enable counts-only workspace_summary for this local database (stdio only).")
+    parser.add_argument("--workspace", metavar="DB", help="Enable redacted workspace reads for this database (stdio only).")
+    parser.add_argument("--enable-workspace-proposals", action="store_true",
+                        help="Allow staging only for --workspace DB (stdio only). Human review stays in the local CLI.")
     parser.add_argument(
         "--allowed-dir",
         action="append",
         default=[],
-        help="Restrict local GEDCOM, vault and workspace reads (stdio mode) to this directory (repeatable).",
+        help="Restrict local GEDCOM, vault and workspace access (stdio mode) to this directory (repeatable).",
     )
     parser.add_argument("--http", action="store_true", help="Run stateless Streamable HTTP transport instead of stdio.")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host for --http mode (default 127.0.0.1).")
@@ -1946,6 +2051,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if parsed.workspace is not None and (parsed.http or not parsed.workspace.strip()):
         parser.error("--workspace requires a local database path and is available only over stdio.")
+    if parsed.enable_workspace_proposals and (parsed.workspace is None or parsed.http):
+        parser.error("--enable-workspace-proposals requires --workspace DB over stdio.")
     if parsed.http and parsed.host.lower() not in LOOPBACK_HOSTS and not parsed.allow_non_loopback:
         parser.error("Refusing to bind --http to non-loopback host without --allow-non-loopback.")
 
@@ -1956,6 +2063,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_online=parsed.online,
             allow_file_paths=not parsed.http,
             workspace_path=parsed.workspace,
+            enable_workspace_proposals=parsed.enable_workspace_proposals,
             allowed_dirs=tuple(Path(d) for d in parsed.allowed_dir),
         )
     except (OSError, RuntimeError, ValueError) as exc:

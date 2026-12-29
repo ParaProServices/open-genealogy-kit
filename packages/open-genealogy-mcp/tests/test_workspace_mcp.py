@@ -1,4 +1,4 @@
-"""Only an operator's explicit stdio workspace enables aggregate, read-only access."""
+"""Only an operator's explicit stdio workspace enables redacted, read-only access."""
 
 import io
 import json
@@ -38,8 +38,9 @@ def names(srv):
 def test_summary_needs_explicit_workspace_and_offers_no_mutations(workspace):
     default = server.GenealogyMCPServer()
     enabled = server.GenealogyMCPServer(workspace_path=workspace)
-    assert names(enabled) - names(default) == {"workspace_summary"}
-    assert {n for n in names(enabled) if n.startswith("workspace_")} == {"workspace_summary"}
+    reads = {"workspace_summary", "workspace_list_proposals", "workspace_questions_report"}
+    assert names(enabled) - names(default) == reads
+    assert {n for n in names(enabled) if n.startswith("workspace_")} == reads
     assert "workspace_summary" not in names(server.GenealogyMCPServer(allow_online=True))
     with pytest.raises(server.UnknownToolError):
         default.dispatch_tool("workspace_summary", {})

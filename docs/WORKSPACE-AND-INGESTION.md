@@ -40,7 +40,87 @@ Matching names or similar-sounding names with birth or death years within two ye
 
 To protect against pathological parent-child explosions, a single import allows at most `max(50,000, 8 * individuals)` parent-child relationship edges and fails closed without committing if a file exceeds that cap.
 
-## Review and undo
+## Record evidence and search coverage
+
+Use the canonical person ID from `entities`. The following examples use fictional data and sequential IDs. Substitute the IDs returned by your own workspace. The first import event is a useful starting reference. A new citation can also serve as its assertion's reference.
+
+```sh
+open-genealogy workspace record-evidence research.sqlite E000001 \
+  --claim-type birth_date --value "2 FEB 1872" \
+  --source-citation "Imaginary Archive, Example Valley birth register, 1872, entry 12." \
+  --source-type original --information-type primary --evidence-type direct \
+  --reasoning "The registrar recorded the date in the birth register." --evidence-ref EV000001
+
+open-genealogy workspace record-negative-search research.sqlite E000001 \
+  --archive-id imaginary --collection "Example Valley baptisms" \
+  --query "Mica Fable" --date-range 1870-1874 --status partial --hits 0 \
+  --notes "The volume for 1872 is missing."
+```
+
+A structured `--source-citation` can also be an inline JSON object with `source_type` and `fields` from the `cite` command. GPS source classification is separate. The record starts as a candidate. The coverage statuses are `partial`, `blocked_access`, `blocked_paywall`, `not_searched` and `exhausted`. An exhausted search closes earlier gaps for the same normalized archive, collection, query and date range.
+
+## Stage, review and reverse an edit
+
+Save this fictional example as `edit.json`. The original export and canonical tables stay unchanged during staging. **The local proposal and diff commands show private field values and rationale.** Review them in a private terminal.
+
+```json
+{
+  "operations": [
+    {"op": "update_entity", "entity_id": "E000001", "changes": {"name": "Mika Fable"}},
+    {"op": "update_event", "entity_id": "E000001", "event_type": "birth", "changes": {"date": "2 FEB 1872"}}
+  ]
+}
+```
+
+```sh
+open-genealogy workspace propose research.sqlite edit.json \
+  --reasoning "The register gives a different spelling and birth date." --evidence-ref C000001
+open-genealogy workspace list-proposals research.sqlite --state pending_approval
+open-genealogy workspace diff-proposal research.sqlite P000001
+open-genealogy workspace approve research.sqlite P000001 \
+  --reviewer "Example reviewer" --reasoning "Checked the image and the household."
+```
+
+Use `add_event` if there is no birth event yet. Replace `C000001` with the citation ID from `record-evidence`. Repeat `--evidence-ref` to cite more records, citations or audit events, or supply a JSON array via `--evidence-refs`. Reviews inherit the proposal's references unless you give new ones. An undo defaults to the event it compensates.
+
+| Operation | Target and fields |
+| --- | --- |
+| `add_person`, `update_entity` | Put `name`, `given_name`, `surname`, `sex`, `birth_year`, `death_year` or `research_status` in `changes`. Updates require `entity_id`. A year replaces the preferred event date. Use a full event date to keep month and day. |
+| `add_event`, `update_event` | Use `entity_id` and `event_type` with `date`, `place` or `value` in `changes`. Supported person events are birth, death, christening, burial and cremation. Family events are marriage and divorce. |
+| `link_parent`, `update_relationship`, `unlink_parent` | Use `child_id` and `parent_id` for a new link, or `rel_id` for an existing link. Changes may include `parent_kind`, `status`, `basis` and `citations` (citation IDs). Unlink takes only `rel_id`. |
+| `attach_citation`, `update_citation` | Attach to an `assertion_id` using an existing `citation_id` or a new `source_citation` and optional GPS `source_type`. To correct a citation, give its `citation_id` and a replacement `source_citation`. |
+
+If another change advanced the research revision, approval fails with `occ_conflict`. Review the current facts and create a fresh proposal. Reject the stale one with its own explanation. To reverse an approved edit, use the **event ID returned by approval**, not the staging event. These are separate examples.
+
+```sh
+open-genealogy workspace reject research.sqlite P000002 \
+  --reviewer "Example reviewer" --reasoning "The later register contradicts this date."
+open-genealogy workspace undo research.sqlite EV000006 \
+  --reviewer "Example reviewer" --reasoning "The annotation belongs to a different household."
+open-genealogy workspace audit research.sqlite --include-decisions
+```
+
+The default audit omits free text. `--include-decisions` displays unredacted evidence references and reasoning. Undo keeps history and supersedes the approved proposal. If later active changes overlap, the refusal gives the exact `blocking_event_ids`.
+
+## Ask relatives and resolve duplicate candidates
+
+```sh
+open-genealogy workspace questions research.sqlite --root E000001
+open-genealogy workspace questions research.sqlite --format html --living-cutoff 120 -o questions.html
+open-genealogy workspace resolve-duplicate research.sqlite D000001 \
+  --ruling same_person --reviewer "Example reviewer" --evidence-ref C000001 \
+  --corroborating-facts '[{"type":"birth_year","value":1872,"source_id":"register"},{"type":"residence","value":"Example Valley","source_id":"directory"}]' \
+  --reasoning "The dated register and directory independently link these entries."
+```
+
+The report lists pending pair IDs and prioritizes nearby missing parents, evidence conflicts, missing primary citations and search gaps. Omit `--root` to include all active people. The default Markdown and self-contained HTML omit living names, restricted names and private free text. The cutoff must be at least 110. Only use `--no-redact` for a private local copy. Review every report before sharing.
+
+A `same_person` decision requires two distinct non-name facts with different values. Give each fact a `type` and `value`. Supported types include `birth_date`, `birth_place`, `death_date`, `death_place`, `marriage_date`, `marriage_place`, `residence`, `occupation`, `spouse`, `parents` and `military_service`. A year and date for the same birth count once. If you provide `source_id`, supply it for both facts and use independent sources. Source labels are researcher statements. Use `--evidence-ref` for actual workspace IDs and `--conflict-explanation` to explain conflicts.
+
+A ruling preserves both people and their original records. Other choices are `distinct_people` and `deferred`. To revisit a decision, undo the ruling event first. Apply accepted conclusions manually in Gramps or webtrees and export a fresh copy for a future comparison. There is no automatic write-back.
+
+
+## Reverse an import
 
 Use the batch ID from import or audit. For example, to reverse the second import above, run
 
@@ -57,8 +137,18 @@ Undo deactivates the entire batch and its new entities, retains older entities i
 
 Schema v1 uses Python's standard `sqlite3`, WAL mode, foreign keys and one `BEGIN IMMEDIATE` transaction per write. The workspace UUID scopes sequential IDs such as `E000001` (person), `F000001` (family), `S000001` (source), `A000001` (assertion), `C000001` (citation) and `EV000001` (audit event). An entity's full ID looks like `urn:ogk:<workspace_id>:E000001`. IDs survive reopening and are never reused after undo.
 
-Each batch keeps a SHA-256 digest of the input bytes. Ordered records keep the original XREF, decoded text, nested nodes and record digest, including vendor tags. Assertions, citations and relationships reference their origins. The schema also reserves GPS evaluations, search coverage and proposals for follow-up review work.
+Each batch keeps a SHA-256 digest of the input bytes. Ordered records keep the original XREF, decoded text, nested nodes and record digest, including vendor tags. Assertions, citations and relationships reference their origins. [ADR-0002](ADR-0002-workspace.md) explains ledger compatibility, approval transactions and undo.
 
 `audit` verifies the entire append-only `audit_events` SHA-256 hash chain and revision links before listing events, even when showing only one page. SQLite triggers abort updates and deletes on `audit_events`. The chain detects accidental mutations or naive tampering with audit history. **Anyone with write access to the database file can rewrite the entire file and chain.** This provides no cryptographic non-repudiation or independent verification of the underlying facts.
 
-`summary` returns counts and workspace metadata. `entities` withholds the name if any active record for that person is likely living or restricted. For an MCP client, start `open-genealogy-mcp --workspace research.sqlite` over stdio. The only workspace tool, `workspace_summary`, takes no arguments and reads that database in read-only mode. SQLite may create WAL sidecars when reading. `--allowed-dir` applies, and `--http` refuses `--workspace`.
+`summary` returns counts and workspace metadata. `entities` withholds the name if any active record for that person is likely living or restricted. SQLite may create WAL sidecars when reading.
+
+## MCP access
+
+| Stdio startup | Workspace capabilities |
+| --- | --- |
+| `open-genealogy-mcp` | None. All 18 default tools remain read-only. |
+| `open-genealogy-mcp --workspace research.sqlite` | Read-only `workspace_summary`, `workspace_list_proposals` and `workspace_questions_report`. The queue shows IDs, states and revision conflicts. The report always redacts living people. |
+| `open-genealogy-mcp --workspace research.sqlite --enable-workspace-proposals` | Also enables `workspace_propose_edit`. It saves a pending proposal and audit event, then returns a proposal ID and a preview with values withheld. Review exact fields with the private CLI. |
+
+The operator selects the file and can restrict its location with `--allowed-dir`. Clients cannot choose paths, change the redaction policy or call approval, rejection, duplicate resolution or undo. HTTP refuses both options. The independent `--online` flag only enables public archive queries.
