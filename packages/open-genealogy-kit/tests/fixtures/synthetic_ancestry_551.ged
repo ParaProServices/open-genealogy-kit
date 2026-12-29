@@ -1,0 +1,36 @@
+0 HEAD
+1 SOUR Ancestry.com
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Rune /Example/
+1 _UID 11111111222233334444555555555555
+1 RIN 101
+1 BIRT
+2 DATE 2 FEB 1880
+2 PLAC Fiction,  Imaginary County , Example
+2 SOUR @S1@
+3 PAGE Synthetic page 12
+3 _APID 1,9999::1001
+3 DATA
+4 TEXT Synthetic transcription
+3 QUAY 2
+2 SOUR @S1@
+3 PAGE Synthetic page 13
+1 WWW https://example.invalid/fictional
+1 _CUSTOM kept
+2 _NESTED value
+0 @I2@ INDI
+1 NAME Delta /Invented/
+1 BIRT
+2 DATE 2011
+1 SOUR @S1@
+2 PAGE Synthetic page 12
+2 _APID 1,9999::1001
+1 NOTE Synthetic private note
+0 @S1@ SOUR
+1 TITL Imaginary register
+1 _APID 1,9999::0
+0 TRLR

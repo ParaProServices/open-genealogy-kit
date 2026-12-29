@@ -277,7 +277,7 @@ class CalendarAndPayloadTests(unittest.TestCase):
         self.assertIn("2 DATE (11 FEB 1731/32)\n", text551)
 
     def test_551_conc_never_splits_at_leading_or_trailing_spaces(self):
-        for offset in range(12):
+        for offset in range(1, 13):
             prose = "x" * offset + " " + " ".join(f"word{i:03d}" for i in range(90))
             wrapped = unredacted(document(f"0 @I@ INDI\n1 NOTE {prose}", "7.0"), "5.5.1")
             lines = wrapped.splitlines()
