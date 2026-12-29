@@ -292,7 +292,7 @@ def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
             entry["id"], entry["name"], entry["region"], "; ".join(entry["categories"]),
             entry["automation_decision"], entry["homepage"],
         )
-        writer.writerow("'" + cell if cell.startswith(("=", "+", "-", "@", "\t", "\r")) else cell for cell in fields)
+        writer.writerow("'" + cell if cell.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else cell for cell in fields)
     # Avoid translating CSV's CRLF a second time on Windows.
     if hasattr(sys.stdout, "buffer"):
         sys.stdout.buffer.write(output.getvalue().encode("utf-8"))

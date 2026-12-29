@@ -344,7 +344,7 @@ class TestArchiveCsv(unittest.TestCase):
     def test_csv_quotes_fields_and_neutralizes_formula_prefixes(self):
         from unittest.mock import patch
 
-        values = ["=1", '+a, "b"', "-1", "@name", "\tvalue", "\rvalue"]
+        values = ["=1", '+a, "b"', "\n=1", "@name", "\tvalue", "\rvalue"]
         entry = dict(zip(("id", "name", "region", "automation_decision", "homepage"), values[:3] + values[4:], strict=True))
         entry["categories"] = [values[3]]
         output = io.StringIO(newline="")
