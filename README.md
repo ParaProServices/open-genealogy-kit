@@ -120,7 +120,9 @@ Every entry has a tier (A+ to D; D means that automated access is forbidden or r
 
 ## Contribute
 
-[Report a bug or propose an improvement](https://github.com/ParaProServices/open-genealogy-kit/issues) with a small invented example. Keep family data and DNA results private. Follow [`SECURITY.md`](SECURITY.md) for security reports.
+Ask research and setup questions in [GitHub Discussions](https://github.com/ParaProServices/open-genealogy-kit/discussions) or [report a bug or request a feature](https://github.com/ParaProServices/open-genealogy-kit/issues/new/choose). Use invented examples only. Keep family data and DNA results private. Report security issues through [`SECURITY.md`](SECURITY.md).
+
+Pick a [good first issue](https://github.com/ParaProServices/open-genealogy-kit/labels/good%20first%20issue) and follow the [contributor guide](CONTRIBUTING.md) for setup, tests, archive updates and pull requests. See the [code of conduct](CODE_OF_CONDUCT.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).
 
 ## Packages & Docs
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Research and setup questions
+    url: https://github.com/ParaProServices/open-genealogy-kit/discussions/categories/q-a
+    about: Ask the community using invented examples only.
+  - name: Report a security or privacy problem privately
+    url: https://github.com/ParaProServices/open-genealogy-kit/security/advisories/new
+    about: Do not disclose a vulnerability in a public issue.
