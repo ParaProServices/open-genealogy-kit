@@ -792,8 +792,8 @@ def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list
     return warnings, {_xref_key(old): new for old, new in renamed.items()}
 
 
-def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
-    """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
+def _parse_nodes(text: str, max_bytes: int) -> tuple[GedcomTree, list[_Node]]:
+    """Read ordered nodes with their original identifiers, before preparing a public tree."""
     if not isinstance(text, str):
         raise TypeError("GEDCOM input must be a string")
     if len(text.encode("utf-8")) > max_bytes:
@@ -855,6 +855,12 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
             node.value = node.value.replace("@@", "@")
             pending.extend(node.children)
 
+    return tree, root_nodes
+
+
+def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
+    """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
+    tree, root_nodes = _parse_nodes(text, max_bytes)
     # Before any record is read, so that every reader of these nodes -- this one and the public
     # re-read below -- files each record under the same name.
     warnings, tree.renamed_xrefs = _rename_odd_identifiers(root_nodes, tree.version)

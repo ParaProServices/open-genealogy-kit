@@ -20,12 +20,16 @@ uvx open-genealogy-mcp --online
 # Restrict local .ged file reads to an explicit directory
 uvx open-genealogy-mcp --allowed-dir /path/to/gedcoms
 
+# Enable workspace_summary for one existing database over stdio
+uvx open-genealogy-mcp --workspace /private/research.sqlite
+
 # Stateless Streamable HTTP transport (loopback only by default; gedcom_path disabled in HTTP mode)
 uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
 ```
 
 ## Security & Privacy Defaults
 
+- **Workspace access**. `--workspace DB` enables only aggregate counts and workspace metadata. The tool takes no arguments and respects `--allowed-dir`. HTTP mode refuses this option. The underlying database stores living people unredacted.
 - **Offline by default**: `archives_query_public` is not even registered unless `--online` is passed.
 - **110-year living-person redaction**: enabled by default across all GEDCOM tools (`redact_living=True`).
 - **Strict file boundary**: `gedcom_path` is disabled in `--http` mode; in `stdio` mode only regular `.ged`/`.gedcom` files with a valid `0 HEAD` header (no symlinks, bounded 10 MiB read, optional `--allowed-dir` allowlist) are accepted.

@@ -159,7 +159,26 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
 - `validate_markdown_vault(vault_dir: str | Path, *, reference_year: int | None = None, living_cutoff_years: int = 111, max_file_bytes: int = 524288, max_total_bytes: int = 20971520, max_files: int = 5000, max_issues: int = 1000) -> dict[str, Any]` — deterministic post-edit Markdown genealogy vault checks (frontmatter, unique IDs, broken wikilinks/refs, uncited claims, chronology, parent ages, ancestor cycles, 5-stage `research_status` rubric, living-person guard). A folder without notes, an unreadable folder or note, and a note of unknown type with person fields are errors.
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
+### `workspace.py`
+- `init_workspace(db_path: str | Path) -> dict[str, Any]`
+  - Creates a new schema v1 SQLite file and returns its UUID, revision, `privacy_notice` and, on Windows, `windows_acl_note`. The database stores living people unredacted.
+- `workspace_summary(db_path: str | Path) -> dict[str, Any]`
+  - Returns aggregate counts, workspace ID, schema version and current revision. No names, paths, record text or reviewer statements.
+- `workspace_entities(db_path: str | Path, *, kind: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]`
+  - Lists active canonical IDs with workspace URNs, kinds and record counts. One withheld record hides the person's name.
+- `verify_audit_chain(db_path: str | Path) -> dict[str, Any]`
+  - Checks all events through the stored head. Returns `ok` and either `event_count` and `head_sha256`, or `error` and `failed_seq`.
+- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0) -> dict[str, Any]`
+  - Verifies the whole chain before returning a page of event metadata. Both paged calls take a limit of 1–1000.
+- `undo_import_batch(db_path: str | Path, batch_id: str, *, reviewer: str) -> dict[str, Any]`
+  - Deactivates one batch and appends a compensating event. A conflict returns `ok=false`, `error="undo_conflict"` and all `blocking_event_ids` in sequence order, with no changes.
+
+### `ingest.py`
+- `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`
+  - Reads a GEDCOM export and commits one batch with its evidence and audit event. The result includes `batch_id`, `event_id`, revision, counts, `parser_warning_count` and `duplicate_candidates_truncated`. See [workspace and ingestion](WORKSPACE-AND-INGESTION.md) for linking rules.
+
 ### `cli.py` (command `open-genealogy`)
+- `workspace init|import|summary|entities|audit|undo-import` uses an explicit database path. A refused undo or failed chain check returns the error object on stderr with exit code 1.
 - Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
 - `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
   - `validate`: `ok` is false (an error, not a mere warning). `vault-validate` and `disambiguate-check`: `valid` is false. `epistemic-check`: `valid` is false, or with a verifier packet `accepted`.
@@ -185,6 +204,7 @@ Every tool is read-only (`readOnlyHint: true`):
 16. `research_coverage_summary` (offline; negative-search coverage & duplicate/gap check)
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
 18. `archives_query_public` (only registered/enabled when started with `--online`)
+19. `workspace_summary` (offline, stdio only with `--workspace DB`, no arguments, aggregate results only)
 
 ## 3. Packaging & Cross-Host Guarantees
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).
