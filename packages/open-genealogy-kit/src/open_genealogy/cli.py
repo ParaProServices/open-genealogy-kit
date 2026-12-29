@@ -49,6 +49,7 @@ from .gedcom import (
 )
 from .gps import evaluate_gps
 from .pii_guard import _is_link, scan_path_for_pii
+from .places_bundle import export_places_bundle
 from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
 
@@ -410,6 +411,16 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_atl.add_argument("--max-generations", type=int, default=6)
     p_atl.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after a birth until which a person counts as living (110 or more)")
 
+    # export-places-bundle
+    p_places = sub.add_parser(
+        "export-places-bundle", allow_abbrev=False,
+        help="Export grounded records, GeoJSON and an anonymous redaction report offline",
+    )
+    p_places.add_argument("ledger_json", help="Local JSON ledger with reference_year, individuals and records")
+    p_places.add_argument("--output", "-o", required=True, help="Dedicated bundle directory")
+    p_places.add_argument("--force", action="store_true", help="Replace an existing places bundle")
+    p_places.add_argument("--strict", action="store_true", help="Write nothing and exit 3 if any record is held back")
+
     # epistemic-check
     p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False)
     p_epi.add_argument("claim_json", help="Path to JSON file containing a claim (and optional verifier_packet)")
@@ -599,6 +610,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_generations=args.max_generations,
                 title=args.title,
             )
+        elif args.command == "export-places-bundle":
+            result = export_places_bundle(args.ledger_json, args.output, force=args.force, strict=args.strict)
         elif args.command == "epistemic-check":
             payload = json.loads(_read_text(args.claim_json))
             if isinstance(payload, dict) and "verifier_packet" in payload:
@@ -638,7 +651,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     # RuntimeError: encrypted archives, JSON nested too deeply.
     except (OSError, ValueError, TypeError, OverflowError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+        message = str(exc)
+        if args.command == "export-places-bundle" and isinstance(exc, OSError) and exc.filename:
+            # A local folder or file name can itself identify someone who was held back.
+            message = exc.strerror or "Could not read the ledger or publish the bundle"
+        print(json.dumps({"ok": False, "error": message}), file=sys.stderr)
         return 1
 
     if args.command in ("trace", "delta-apply", "doctor") and result.get("ok") is False:

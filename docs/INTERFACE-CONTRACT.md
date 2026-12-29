@@ -122,6 +122,10 @@ Section 1 prints every public function with its real signature; arguments after 
 - `build_ahnentafel_tracker(tree: GedcomTree, root_xref: str, *, max_generations: int = 6, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110) -> dict[str, Any]` — ancestor slots (1 = root, 2k = father, 2k+1 = mother), brick walls and pedigree collapse. `render_ahnentafel_markdown(tracker: dict[str, Any]) -> str` prints it.
 - `build_atlas_payload(tree: GedcomTree, *, root_xref: str | None = None, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, max_generations: int = 6, title: str = "Genealogy Research Atlas") -> dict[str, Any]` — data of the family atlas. `render_atlas_html(payload: dict[str, Any]) -> str` makes one HTML page of it. `export_atlas_html(tree, output_path, ...)` also writes the page to a file.
 
+### `places_bundle.py`
+- `build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]` returns `records` keyed by stable ID, `places` as a GeoJSON FeatureCollection and `redaction_report` with aggregate counts. The [places ledger and bundle contract](PLACES-BUNDLE.md) describes the private evidence, canonical records and official geometry.
+- `export_places_bundle(ledger: dict[str, Any] | str | Path, output_dir: str | Path, *, force: bool = False, strict: bool = False) -> dict[str, Any]` accepts a dictionary or a ledger path and writes `records.json`, `places.geojson` and `redaction_report.json` together. The result contains `ok`, `written`, `exported_count`, `held_back_count` and `reasons`. Strict mode leaves the destination untouched if any record is withheld.
+
 ### `archives.py`
 - `list_open_archives(region: str | None = None, category: str | None = None, api_only: bool = False) -> dict[str, Any]`
   - Offline registry of genealogy archives and directories: address, access mode, terms and licence, date last read, auth, rate limit. Five entries are paid sites (tier D, never queried).
@@ -160,7 +164,6 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
 ### `cli.py` (command `open-genealogy`)
-
 #### First run and installation checks
 
 Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a GEDCOM. The installer may need to download the package. Both commands below work offline.
@@ -181,7 +184,7 @@ Every command writes one UTF-8 JSON object to stdout by default. `--json` reques
 
 With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
 
-`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`.
+`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
 
 #### Selecting a GEDCOM
 
@@ -227,6 +230,7 @@ The following keys identify each result. See the module descriptions above for t
 | `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
 | `ahnentafel` | `root_xref`, `slots`, `generation_summary`, `brick_walls`, `pedigree_collapse` |
 | `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
+| `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
 | `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
 | `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
 | `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |

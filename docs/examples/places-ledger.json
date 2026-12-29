@@ -1,0 +1,74 @@
+{
+  "reference_year": 2025,
+  "individuals": {
+    "p01": {"name": "Liora Fablebrook", "birth_year": 1842, "death_year": 1908},
+    "p02": {"name": "Nyla Cedarfable", "birth_year": 1998, "living": true},
+    "p03": {"name": "Sol Nightweave"}
+  },
+  "records": [
+    {
+      "record_id": "survey-7",
+      "person_ids": ["p01"],
+      "plss": {
+        "meridian": "Imaginary Meridian",
+        "township": "4N",
+        "range": "2W",
+        "section": 7,
+        "aliquots": ["NE", "SW"],
+        "transcription": "NE¼ of SW¼",
+        "survey_notes": ["Synthetic training parcel"]
+      },
+      "place_type": "allotment",
+      "precision": "aliquot_parcel",
+      "raw_description": "NE¼ of SW¼, section 7, T4N R2W, Imaginary Meridian",
+      "date_text": "3 MAY 1891",
+      "source": {"title": "Invented allotment register", "locator": "Sheet 7, line 2"},
+      "review_state": "verified",
+      "geometry_origin": {
+        "authority": "Fictional Survey Office",
+        "locator": "Synthetic test layer, shape 7",
+        "official": true,
+        "verified": true
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-104, 35], [-103.997, 35], [-103.997, 35.003], [-104, 35.003], [-104, 35]]]
+      }
+    },
+    {
+      "record_id": "home-4",
+      "person_ids": ["p01"],
+      "record": {
+        "record_id": "home-4",
+        "name": "Liora Fablebrook",
+        "raw_description": "Lantern Vale, Fable County",
+        "precision": "county",
+        "transcription": {"page": 12, "line": 4, "uncertain": ["Vale"]}
+      },
+      "place_type": "residence",
+      "precision": "county",
+      "raw_description": "Lantern Vale, Fable County",
+      "date_text": "ABT 1880",
+      "source": {"title": "Invented census", "locator": "Page 12, line 4"},
+      "review_state": "unreviewed"
+    },
+    {
+      "record_id": "private-8",
+      "person_ids": ["p02"],
+      "record": {"name": "Nyla Cedarfable", "address": "8 Secret Lantern Way"},
+      "place_type": "residence",
+      "precision": "street_address",
+      "raw_description": "8 Secret Lantern Way",
+      "source": {"title": "Invented directory", "locator": "Private entry 8"}
+    },
+    {
+      "record_id": "private-9",
+      "person_ids": ["p03"],
+      "record": {"name": "Sol Nightweave", "employer": "Whisperloom Mill"},
+      "place_type": "workplace",
+      "precision": "building",
+      "raw_description": "Whisperloom Mill",
+      "source": {"title": "Invented payroll", "locator": "Private entry 9"}
+    }
+  ]
+}
