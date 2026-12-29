@@ -122,6 +122,19 @@ class LandEventTests(unittest.TestCase):
         self.assertNotIn("Family parcel", json.dumps(redact_tree(private)))
         self.assertNotIn("T2N", json.dumps(redact_tree(private)))
 
+    def test_recent_family_residence_marks_old_spouse_seen_alive(self):
+        tree = parse(
+            "0 @I1@ INDI", "1 NAME Example /Spouse/", "1 BIRT", "2 DATE 1900", "1 FAMS @F1@",
+            "0 @F1@ FAM", "1 HUSB @I1@", "1 RESI", "2 DATE 2015", "2 PLAC 12 Oak Street",
+        )
+        redacted = redact_tree(tree, reference_year=2026)
+        self.assertTrue(redacted["individuals"]["@I1@"]["redacted"])
+        self.assertEqual(redacted["individuals"]["@I1@"]["name"], "Living")
+        self.assertTrue(redacted["families"]["@F1@"]["redacted"])
+        self.assertNotIn("12 Oak Street", json.dumps(redacted))
+        self.assertNotIn("2015", json.dumps(redacted))
+        self.assertNotIn("12 Oak Street", json.dumps(validate_gedcom(tree, reference_year=2026)))
+
     def test_derived_coordinates_do_not_survive_a_scrubbed_description(self):
         def reports(parcel):
             tree = parse(

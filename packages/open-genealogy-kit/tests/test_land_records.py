@@ -224,7 +224,20 @@ class LandTests(unittest.TestCase):
             ("PLSS: NW 1/4, Sec 7, 20 acres, T10N R3E", {"system": "PLSS", "township": "10N", "range": "3E", "section": 7}),
             ("PLSS: T10N R3E Sec 36", {"system": "PLSS", "township": "10N", "range": "3E", "section": 36}),
             ("PLSS: T10N R3E Sec 07", {"system": "PLSS", "township": "10N", "range": "3E", "section": 7}),
+            ("PLSS: S 7 T10N R3E", {"system": "PLSS", "township": "10N", "range": "3E", "section": 7}),
+            ("PLSS: T10N R3E, S 7", {"system": "PLSS", "township": "10N", "range": "3E", "section": 7}),
+            ("PLSS: T10N R3E, S 7, SE 1/4", {"system": "PLSS", "township": "10N", "range": "3E", "section": 7}),
+            ("PLSS: T10N R3E, thence S 30 E 40 chains", {"system": "PLSS", "township": "10N", "range": "3E"}),
+            ("PLSS: T10N R3E, S 20.5 acres", {"system": "PLSS", "township": "10N", "range": "3E"}),
+            ("PLSS: T10N R3E, S 33' of Lot 4", {"system": "PLSS", "township": "10N", "range": "3E"}),
+            ("PLSS: T10N R3E, U.S. 30 frontage", {"system": "PLSS", "township": "10N", "range": "3E"}),
+            ("PLSS: T10N R3E, U.S. 30", {"system": "PLSS", "township": "10N", "range": "3E"}),
             ("PLSS: T10N R3E Sec 7, 8", {"system": "PLSS"}),
+            ("PLSS: T10N R3E Sections 7 thru 9", {"system": "PLSS"}),
+            ("PLSS: T10N R3E Sec 7 or 8", {"system": "PLSS"}),
+            ("PLSS: T10N R3E Sec 7 + 8", {"system": "PLSS"}),
+            ("PLSS: T10N R3E Secs 7 8", {"system": "PLSS"}),
+            ("PLSS: T10N R3E Sec 7 and the N 1/2 of 8", {"system": "PLSS"}),
         )
         for raw, expected in cases:
             with self.subTest(raw=raw):

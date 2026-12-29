@@ -1000,12 +1000,19 @@ class _FamilyLinks:
             for fxref, xrefs in members.items():
                 for xref in xrefs:
                     self.families_of[xref].add(fxref)
-        # Latest year in which a marriage, a divorce or the birth of a child shows somebody alive.
+        # Latest year in which a marriage, a divorce, a family residence or the birth of a child shows somebody alive.
         self.seen_alive: dict[str, int] = {}
         for fxref, spouses in self.spouses.items():
             fam = families.get(fxref) or {}
             births = [(individuals.get(xref) or {}).get("birth") for xref in self.children.get(fxref, ())]
-            married = max((year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"))) if year is not None), default=0)
+            resis = [
+                ev
+                for ev in (fam.get("events") or ())
+                if isinstance(ev, dict)
+                and str(ev.get("tag") or "").upper() == "RESI"
+                and str(ev.get("value") or "").strip().upper() not in _NEGATIVE_VALUES
+            ]
+            married = max((year for year in map(_earliest_year, (fam.get("marriage"), fam.get("divorce"), *resis)) if year is not None), default=0)
             born = max((year for year in map(_earliest_year, births) if year is not None), default=0)
             for xref in spouses if married or born else ():
                 # A child born after a recorded death is more likely a step-child or a wrong link than a sign of life.

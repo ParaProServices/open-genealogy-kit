@@ -24,11 +24,12 @@ _NOT_ALIQUOT_OR_UNIT = (
 _PLSS_PART = re.compile(
     rf"\b(?:T(?:ownship|wp)?\.?\s*(?P<township>[0-9]{{1,4}}\s*(?:N(?:orth)?|S(?:outh)?))"
     rf"|R(?:ange|ge)?\.?\s*(?P<range>[0-9]{{1,4}}\s*(?:E(?:ast)?|W(?:est)?))"
-    rf"|S(?:ec(?:tion)?s?)?\.?\s*(?P<section>{_VALID_SECTION})\b{_NOT_ALIQUOT_OR_UNIT})",
+    rf"|(?P<sec_label>Sec(?:tion)?s?\.?|(?<!\bU\.)(?<!\bU\.\s)S\.?)\s*(?P<section>{_VALID_SECTION})\b{_NOT_ALIQUOT_OR_UNIT})",
     re.IGNORECASE | re.ASCII,
 )
 _MORE_SECTIONS = re.compile(
-    rf"\s*(?:[-–—/&,;.]|and|to|through)\s*(?:and\s+)?{_VALID_SECTION}\b{_NOT_ALIQUOT_OR_UNIT}",
+    rf"(?:\s*(?:[-–—/+&,;.]\s*(?:and\s+)?|\s+(?:(?:and|or|to|thru|through)\s+)?){_VALID_SECTION}\b{_NOT_ALIQUOT_OR_UNIT}"
+    rf"|(?:\s*(?:,|&|\band\b|\bor\b)\s*(?:the\s+)?(?:[NSEW]{{1,2}}\s+1/[24]\s+)?|\s+)of\s+{_VALID_SECTION}\b{_NOT_ALIQUOT_OR_UNIT})",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -45,13 +46,23 @@ def _legal_land_description(value: str, notes: list[str]) -> dict[str, Any] | No
         ambiguous = False
         for match in _PLSS_PART.finditer(raw):
             key = match.lastgroup
-            if key in parts:
-                ambiguous = True
             if key == "section":
-                if _MORE_SECTIONS.match(raw, match.end()):
+                label = match["sec_label"].lower()
+                if not label.startswith("sec"):
+                    tail = raw[match.end():]
+                    before_t = re.match(r"\s+T(?:ownship|wp)?\.?\s*[0-9]{1,4}\s*[NS]\b", tail, re.IGNORECASE | re.ASCII)
+                    at_boundary = re.match(r"\s*(?:$|;)", tail)
+                    after_tr_comma = "township" in parts and "range" in parts and re.match(r"\s*,", tail)
+                    if not (before_t or at_boundary or after_tr_comma):
+                        continue
+                if key in parts:
+                    ambiguous = True
+                if label.startswith(("secs", "sections")) or _MORE_SECTIONS.match(raw, match.end()):
                     ambiguous = True
                 parts[key] = int(match[key])
             else:
+                if key in parts:
+                    ambiguous = True
                 number, direction = re.split(r"\s*(?=[A-Za-z])", match[key], maxsplit=1)
                 parts[key] = number + direction[0].upper()
         if labelled or len(parts) == 3:
