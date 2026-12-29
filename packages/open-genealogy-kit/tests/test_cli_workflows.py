@@ -125,7 +125,10 @@ class CliWorkflows(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 self.invoke(*args, status=2)
-        for args in (("parse", "missing.ged"), ("trace", TREE, "@I0@"), ("dna", "0"), ("gps", "missing.json")):
+        for args in (
+            ("parse", "missing.ged"), ("trace", TREE, "@I0@"), ("dna", "0"),
+            ("dna", "850", "--segments", "9" * 400), ("gps", "missing.json"),
+        ):
             with self.subTest(args=args):
                 self.invoke("--json", *args, status=1)
 
@@ -165,6 +168,37 @@ class CliWorkflows(unittest.TestCase):
         self.assertEqual(self.invoke("parse", "--gedcom-dir", "."), self.invoke("parse", OTHER))
         self.assertEqual(self.invoke("parse", TREE, "--gedcom-dir", "absent"), self.invoke("parse", TREE))
         self.invoke("parse", "--gedcom-dir", "absent", status=1)
+
+    def test_privacy_and_network_options_require_the_whole_word(self):
+        Path("tree.ged").write_bytes(Path(TREE).read_bytes())
+        self.invoke("parse", "--no", "--json", status=2)
+        self.invoke("archives", "query", "wikitree_api", "--on", "--json", status=2)
+        self.assertIn("Clara", self.invoke("parse", "--no-redact", "--json"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows network and device paths")
+    def test_discovery_refuses_windows_network_paths_before_access(self):
+        with (
+            patch.object(cli, "_is_link", side_effect=AssertionError("looked at a network path")),
+            patch.object(Path, "iterdir", side_effect=AssertionError("listed a network path")),
+        ):
+            for path in ("//files.invalid/share", r"\\?\UNC\files.invalid\share", r"\??\UNC\files.invalid\share"):
+                with self.subTest(path=path):
+                    os.environ["OPEN_GENEALOGY_GEDCOM_DIR"] = path
+                    self.assertIn("network", self.invoke("audit", "--json", status=1)["error"])
+            del os.environ["OPEN_GENEALOGY_GEDCOM_DIR"]
+            with patch.object(Path, "absolute", return_value=Path("//files.invalid/share")):
+                self.assertIn("network", self.invoke("parse", "--json", status=1)["error"])
+
+    def test_discovery_skips_linked_files_and_refuses_linked_directories(self):
+        Path("real").mkdir()
+        Path("real/only.ged").write_bytes(Path(TREE).read_bytes())
+        try:
+            Path("link.ged").symlink_to("real/only.ged")
+            Path("alias").symlink_to("real", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        self.assertEqual(self.invoke("audit", status=1)["candidates"], [])
+        self.assertIn("links", self.invoke("audit", "--gedcom-dir", "alias", status=1)["error"])
 
     def test_validate_filters_before_paging_and_strict_checks_the_whole_tree(self):
         path = str(FIXTURES / "broken_tree.ged")

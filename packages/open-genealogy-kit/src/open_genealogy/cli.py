@@ -48,7 +48,7 @@ from .gedcom import (
     validate_gedcom,
 )
 from .gps import evaluate_gps
-from .pii_guard import scan_path_for_pii
+from .pii_guard import _is_link, scan_path_for_pii
 from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
 
@@ -89,7 +89,14 @@ def _add_gedcom_input(parser: _ArgumentParser) -> None:
 
 
 def _gedcom_candidates(directory: Path) -> list[str]:
-    """Only direct, regular files. Never follow a link while discovering a tree."""
+    """Discover direct, regular files without following links to a different tree."""
+    # On Windows even listing a UNC directory can initiate a network connection.
+    if os.name == "nt" and (
+        os.path.normpath(directory).startswith(("\\\\", "\\??\\")) or str(directory.absolute()).startswith("\\\\")
+    ):
+        raise ValueError("Automatic GEDCOM selection refuses network or device paths")
+    if _is_link(directory):
+        raise ValueError("Automatic GEDCOM selection does not follow symbolic links or junctions")
     return sorted(
         str(path)
         for path in directory.iterdir()
@@ -630,7 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"Unknown command: {args.command}")
             return 2
     # RuntimeError: encrypted archives, JSON nested too deeply.
-    except (OSError, ValueError, TypeError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
+    except (OSError, ValueError, TypeError, OverflowError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
         return 1
 

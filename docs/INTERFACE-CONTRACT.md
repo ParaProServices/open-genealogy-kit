@@ -187,7 +187,9 @@ With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":fa
 
 For `parse`, `audit`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
 
-An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local. Automatic selection leaves the offline and living-person redaction defaults in place.
+An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Discovery refuses a linked directory, a Windows junction or a Windows network or device path. Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local.
+
+Automatic selection leaves the offline and living-person redaction defaults in place. Spell long options in full. In particular, `--no-redact` and `--online` require explicit opt-in.
 
 #### Audits and validation pages
 
