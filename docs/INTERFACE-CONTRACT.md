@@ -160,10 +160,55 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
 ### `cli.py` (command `open-genealogy`)
-- Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
-- `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
-  - `validate`: `ok` is false (an error, not a mere warning). `vault-validate` and `disambiguate-check`: `valid` is false. `epistemic-check`: `valid` is false, or with a verifier packet `accepted`.
-  - `pii-scan`: `clean` is false, or `complete` is false, because a file that was not read may hold anything.
+
+#### Output and status
+
+Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`. Help remains text. `--json --version` returns `{"version":"…"}`.
+
+| Exit | Meaning | Where to read |
+| --- | --- | --- |
+| 0 | Command completed. Check the result for findings. | stdout |
+| 1 | Command failed, for example an unreadable file or unknown individual. | stderr, empty stdout |
+| 2 | Invalid arguments. | stderr, empty stdout |
+| 3 | A completed `--strict` check found a problem. | Same stdout result as without `--strict` |
+
+With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
+
+`--strict` checks the entire result. `validate` fails it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`.
+
+#### Selecting a GEDCOM
+
+For `parse`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
+
+An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local. Automatic selection leaves the offline and living-person redaction defaults in place.
+
+#### JSON results
+
+The following keys identify each result. See the module descriptions above for the domain fields. GEDCOM commands that derive results from damaged trees may also return `parser_warning_count`. All archive operations are offline unless `archives query` receives `--online`.
+
+| Command | Result fields |
+| --- | --- |
+| `parse` | `version`, `individuals`, `families`, `sources`, `warnings`, `privacy` (when redacted) |
+| `validate` | `ok`, `summary`, `issues` |
+| `trace` | `ok`, `root`, `ancestors`, `descendants`, `brick_walls`, `truncated` |
+| `search` | `query`, `total_matches`, `matches`, `skipped_living_count` |
+| `diff` | `summary`, `matched`, `unique_to_a`, `unique_to_b`, `conflicts`, `truncated` |
+| `date` | `raw`, `valid`, `start_year`, `end_year`, `precision`, `calendar` |
+| `gps` | `subject`, `gps_ready`, `elements`, `conflicts`, `missing_requirements` |
+| `dna` | `shared_cm`, `candidate_count`, `candidates`, `probability_buckets`, `warnings` |
+| `xdna` | `possible`, `blocked_hop_count`, `blocked_hops`, `explanation` |
+| `cite` | `footnote`, `short_note`, `bibliography`, `missing_fields`, `unused_fields` |
+| `archives list` | `count`, `archives`, `filters` |
+| `archives urls` | `count`, `urls`, `query` |
+| `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
+| `ahnentafel` | `root_xref`, `slots`, `generation_summary`, `brick_walls`, `pedigree_collapse` |
+| `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
+| `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
+| `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
+| `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |
+| `vault-validate` | `valid`, `notes_checked`, `issue_count`, `issues`, `issues_truncated` |
+| `pii-scan` | `clean`, `complete`, `files_scanned`, `finding_count`, `findings` |
+| `delta-apply` | `ok`, `applied`, `base_revision`, `new_revision`, `issues`. Use `--dry-run` to leave the snapshot unchanged. |
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
 Every tool is read-only (`readOnlyHint: true`):

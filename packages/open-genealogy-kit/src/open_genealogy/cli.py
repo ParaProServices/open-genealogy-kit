@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 import tarfile
 import zipfile
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 from . import __version__
 from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
@@ -47,6 +49,46 @@ from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
 
 EXIT_PROBLEM_FOUND = 3  # with --strict; 1 is a command that failed, 2 a wrong option
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    intermixed = False
+
+    def parse_known_args(self, args=None, namespace=None):
+        # An optional file before a required XREF must also accept "FILE --json XREF".
+        # Only leaf parsers can use intermixed parsing. On 3.11 it calls back here
+        # and can reinterpret a literal "--no-redact" after the end of options.
+        if not self.intermixed or (args is not None and "--" in args):
+            return super().parse_known_args(args, namespace)
+        self.intermixed = False
+        try:
+            return self.parse_known_intermixed_args(args, namespace)
+        finally:
+            self.intermixed = True
+
+
+class _JsonArgumentParser(_ArgumentParser):
+    """Subparsers inherit this class, including when parsing fails before --json."""
+
+    def error(self, message: str) -> Never:
+        raise argparse.ArgumentError(None, message)
+
+
+def _add_gedcom_input(parser: _ArgumentParser) -> None:
+    parser.intermixed = True
+    parser.add_argument("file", nargs="?", help="Path to .ged file (default: the only .ged file in the directory)")
+    parser.add_argument("--gedcom-dir", type=Path, help="Directory to search (default: OPEN_GENEALOGY_GEDCOM_DIR or current directory)")
+    parser.add_argument("--no-redact", action="store_true", help="Disable living-person redaction (unsafe for sharing)")
+    parser.add_argument("--reference-year", type=int, help="Reference year for the 110-year living heuristic")
+
+
+def _gedcom_candidates(directory: Path) -> list[str]:
+    """Only direct, regular files. Never follow a link while discovering a tree."""
+    return sorted(
+        str(path)
+        for path in directory.iterdir()
+        if path.suffix.lower() == ".ged" and stat.S_ISREG(path.lstat().st_mode)
+    )
 
 
 def _read_text(path_str: str) -> str:
@@ -83,56 +125,87 @@ def _found_a_problem(command: str, result: dict[str, Any]) -> bool:
     return not next(result[key] for key in ("accepted", "valid", "ok") if key in result)
 
 
-def _print_output(data: Any) -> None:
-    print(json.dumps(data, indent=2, ensure_ascii=False))
+def _text_lines(value: Any, indent: str = "") -> Iterator[str]:
+    """Render the same redacted data as a labelled, indented list."""
+    if isinstance(value, dict) and value:
+        for key, item in value.items():
+            label = _text_value(key)
+            if label.islower() and label.isidentifier():
+                label = label.replace("_", " ").capitalize()
+            if isinstance(item, (list, dict)) and item:
+                yield f"{indent}{label}:"
+                yield from _text_lines(item, indent + "  ")
+            else:
+                yield f"{indent}{label}: {_text_value(item)}"
+    elif isinstance(value, list) and value:
+        for item in value:
+            lines = _text_lines(item, indent + "  ")
+            yield f"{indent}- {next(lines).lstrip()}"
+            yield from lines
+    else:
+        yield indent + _text_value(value)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _text_value(value: Any) -> str:
+    if value is None or (isinstance(value, (list, dict)) and not value):
+        return "(none)"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    text = str(value)
+    return text if text.isprintable() else json.dumps(text, ensure_ascii=False)
+
+
+def _print_output(data: dict[str, Any], args: argparse.Namespace) -> None:
+    if args.as_json:
+        print(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+    elif args.out_format == "text":
+        print("\n".join(_text_lines(data)))
+    elif args.out_format == "markdown":
+        print(render_ahnentafel_markdown(data), end="")
+        if count := data.get("parser_warning_count"):
+            print(f"\n> {count} parts of the GEDCOM file could not be read. Run `open-genealogy validate`.")
+    else:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
+    parser_class = _JsonArgumentParser if json_errors else _ArgumentParser
+    parser = parser_class(
         prog="open-genealogy",
         description="Zero-dependency genealogy toolkit: GEDCOM, GPS evidence, DNA cM, citations, and open archives.",
         allow_abbrev=False,
     )
-    parser.add_argument("--version", action="version", version=f"open-genealogy {__version__}")
-    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON output")
+    version = json.dumps({"version": __version__}) if json_errors else f"open-genealogy {__version__}"
+    parser.add_argument("--version", action="version", version=version)
+    parser.set_defaults(as_json=False, out_format="json")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     # parse
     p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file", allow_abbrev=False)
-    p_parse.add_argument("file", help="Path to .ged file")
-    p_parse.add_argument("--no-redact", action="store_true", help="Disable living-person redaction (unsafe for sharing)")
-    p_parse.add_argument("--reference-year", type=int, default=None, help="Reference year for 110-year living heuristic")
+    _add_gedcom_input(p_parse)
 
     # validate
     p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts", allow_abbrev=False)
-    p_val.add_argument("file", help="Path to .ged file")
-    p_val.add_argument("--no-redact", action="store_true", help="Include living-person dates in validation messages")
-    p_val.add_argument("--reference-year", type=int, default=None)
+    _add_gedcom_input(p_val)
 
     # trace
     p_trace = sub.add_parser("trace", help="Trace ancestors, descendants, or both from an individual XREF", allow_abbrev=False)
-    p_trace.add_argument("file", help="Path to .ged file")
+    _add_gedcom_input(p_trace)
     p_trace.add_argument("xref", help="Individual XREF, e.g. @I1@")
     p_trace.add_argument("--direction", choices=("ancestors", "descendants", "both"), default="ancestors")
     p_trace.add_argument("--max-generations", type=int, default=8)
-    p_trace.add_argument("--no-redact", action="store_true")
-    p_trace.add_argument("--reference-year", type=int, default=None)
 
     # search
     p_search = sub.add_parser("search", help="Search individuals in a GEDCOM file", allow_abbrev=False)
-    p_search.add_argument("file", help="Path to .ged file")
+    _add_gedcom_input(p_search)
     p_search.add_argument("query", help="Name, Soundex token, place, or year/range")
     p_search.add_argument("--limit", type=int, default=25)
-    p_search.add_argument("--no-redact", action="store_true")
-    p_search.add_argument("--reference-year", type=int, default=None)
 
     # diff
     p_diff = sub.add_parser("diff", help="Compare two GEDCOM files", allow_abbrev=False)
-    p_diff.add_argument("file_a", help="First .ged file")
+    _add_gedcom_input(p_diff)
     p_diff.add_argument("file_b", help="Second .ged file")
-    p_diff.add_argument("--no-redact", action="store_true")
-    p_diff.add_argument("--reference-year", type=int, default=None)
 
     # date
     p_date = sub.add_parser("date", help="Parse and normalize a genealogy date string", allow_abbrev=False)
@@ -184,23 +257,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     # ahnentafel
     p_ahn = sub.add_parser("ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker", allow_abbrev=False)
-    p_ahn.add_argument("file", help="Path to .ged file")
+    _add_gedcom_input(p_ahn)
     p_ahn.add_argument("xref", help="Root individual XREF, e.g. @I1@")
     p_ahn.add_argument("--max-generations", type=int, default=6)
-    p_ahn.add_argument("--format", choices=("json", "markdown"), default="json", dest="out_format")
-    p_ahn.add_argument("--no-redact", action="store_true")
-    p_ahn.add_argument("--reference-year", type=int, default=None)
 
     # export-atlas
     p_atl = sub.add_parser("export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas", allow_abbrev=False)
-    p_atl.add_argument("file", help="Path to .ged file")
+    _add_gedcom_input(p_atl)
     p_atl.add_argument("--output", "-o", required=True, help="Output .html file path")
     p_atl.add_argument("--root", default=None, help="Optional root individual XREF for pedigree tab")
     p_atl.add_argument("--title", default="Genealogy Research Atlas", help="HTML document title")
     p_atl.add_argument("--max-generations", type=int, default=6)
     p_atl.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after a birth until which a person counts as living (110 or more)")
-    p_atl.add_argument("--no-redact", action="store_true")
-    p_atl.add_argument("--reference-year", type=int, default=None)
 
     # epistemic-check
     p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False)
@@ -234,20 +302,40 @@ def build_parser() -> argparse.ArgumentParser:
 
     for command in (p_val, p_vault, p_pii, p_epi, p_dis):
         command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
-    for command in (*sub.choices.values(), *arch_sub.choices.values()):
-        command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    for command in (parser, *sub.choices.values(), *arch_sub.choices.values()):
+        formats = ("json", "text", "markdown") if command is p_ahn else ("json", "text")
+        command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format")
+        command.add_argument("--format", choices=formats, dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    json_errors = "--json" in options or "--format=json" in options or ("--format", "json") in zip(options, options[1:])
+    parser = build_parser(json_errors=json_errors)
+    try:
+        args = parser.parse_args(argv)
+    except argparse.ArgumentError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+        return 2
     if hasattr(sys.stdout, "reconfigure"):
         # Windows writes redirected output in the system code page, which lacks most letters outside Western Europe.
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 
     trees: list[GedcomTree] = []
     try:
+        if hasattr(args, "file") and args.file is None:
+            directory = args.gedcom_dir or Path(os.environ.get("OPEN_GENEALOGY_GEDCOM_DIR", "."))
+            candidates = _gedcom_candidates(directory)
+            if len(candidates) != 1:
+                message = f"Expected one .ged file in {directory}, found {len(candidates)}. Supply a file path."
+                print(json.dumps({"ok": False, "error": message, "candidates": candidates}), file=sys.stderr)
+                return 1
+            args.file = candidates[0]
+            if args.command == "diff" and Path(args.file).samefile(args.file_b):
+                raise ValueError("The only .ged file is the comparison file. Supply two different paths.")
+
         if args.command == "parse":
             tree = _load_tree(args.file)
             result = tree.to_dict() if args.no_redact else redact_tree(tree, reference_year=args.reference_year)
@@ -274,7 +362,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reference_year=args.reference_year,
             )
         elif args.command == "diff":
-            trees = [_load_people(args.file_a), _load_people(args.file_b)]
+            trees = [_load_people(args.file), _load_people(args.file_b)]
             result = diff_trees(
                 *trees,
                 redact_living=not args.no_redact,
@@ -340,19 +428,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         elif args.command == "ahnentafel":
             trees = [tree := _load_people(args.file)]
-            tracker = build_ahnentafel_tracker(
+            result = build_ahnentafel_tracker(
                 tree,
                 args.xref,
                 max_generations=args.max_generations,
                 redact_living=not args.no_redact,
                 reference_year=args.reference_year,
             )
-            if args.out_format == "markdown":
-                print(render_ahnentafel_markdown(tracker), end="")
-                if tree.warning_count:
-                    print(f"\n> {tree.warning_count} parts of the GEDCOM file could not be read. Run `open-genealogy validate`.")
-                return 0
-            result = tracker
         elif args.command == "export-atlas":
             if Path(args.output).exists() and Path(args.output).samefile(args.file):
                 raise ValueError("--output is the GEDCOM file itself; choose another path")
@@ -410,11 +492,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     if args.command in ("trace", "delta-apply") and result.get("ok") is False:
+        if args.command == "delta-apply":
+            result.setdefault("error", "Delta could not be applied")
         print(json.dumps(result), file=sys.stderr)
         return 1
     if any(tree.warning_count for tree in trees):  # the count, never len(warnings), which is capped
         result["parser_warning_count"] = sum(tree.warning_count for tree in trees)
-    _print_output(result)
+    _print_output(result, args)
     return EXIT_PROBLEM_FOUND if getattr(args, "strict", False) and _found_a_problem(args.command, result) else 0
 
 
