@@ -5,7 +5,7 @@ All packages are MIT-licensed and default to **strict offline mode** (local GEDC
 ## Release Prerequisites (Before Any Directory Submission)
 
 1. Operator approves creation of public repository `ParaProServices/open-genealogy-kit`.
-2. `python scripts/validate_plugin.py` passes (all host manifests, `server.json`, and 5 `SKILL.md` files).
+2. `python scripts/validate_plugin.py` passes (all host manifests, `server.json`, and 6 `SKILL.md` files).
 3. `pytest packages/open-genealogy-kit/tests packages/open-genealogy-mcp/tests` passes on Linux, Windows, and macOS CI runners.
 4. PyPI OIDC Trusted Publishers configured for the workflow `publish.yml`. A pending publisher does not reserve the name on PyPI: until the first upload anybody can register it. Recommended: make the first upload at the latest when the repository becomes public, and before any directory or announcement names `uvx open-genealogy-mcp`.
    - `open-genealogy-kit` (GitHub environment `pypi-kit`)

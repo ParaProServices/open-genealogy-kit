@@ -42,7 +42,7 @@ from .places_bundle import build_places_bundle, export_places_bundle
 from .privacy import is_likely_living, redact_person, redact_tree, scrub_living_names_in_notes
 from .vault_validator import validate_markdown_vault
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",

@@ -1,7 +1,7 @@
 # Interface Contract: `open_genealogy` Core <-> `open_genealogy_mcp` & Multi-Host Plugins
 
-Version: `0.1.1` (2026-12-28).
-The unreleased [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog and, with GEDCOM export, bring the server to 19 offline read-only tools.
+Version: `0.2.0` (2026-12-29).
+The [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog (67 sources total) and, with GEDCOM export, bring the server to 19 offline read-only tools.
 Every function of `open_genealogy` that builds a result returns JSON-serializable `dict[str, Any]` (or a dataclass providing `.to_dict()`) so both CLI (`--json`) and MCP tools share one deterministic contract with zero duplicate business logic. Small helpers return a plain value, as printed below.
 
 Section 1 prints every public function with its real signature; arguments after `*` must be named. `test_audit_core_contract.py` compares them with the code.
@@ -355,5 +355,5 @@ The following keys identify each result. See the module descriptions above for t
 - For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.
 - For both commands, choose `pipx install --include-deps open-genealogy-mcp`, `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`, or `python -m pip install open-genealogy-mcp` inside a virtual environment. The kit owns the `open-genealogy` console script and MCP owns `open-genealogy-mcp`. The MCP wheel also exposes the CLI through `pipx.run` for `pipx run --spec open-genealogy-mcp open-genealogy demo`. This keeps each executable in a single distribution's installation record.
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).
-- MCP `open-genealogy-mcp`: Python >= 3.11, pure-stdlib MCP JSON-RPC 2.0 (`stdio` + hardened stateless `--http`), depends only on `open-genealogy-kit>=0.1.1,<0.2.0`.
+- MCP `open-genealogy-mcp`: Python >= 3.11, pure-stdlib MCP JSON-RPC 2.0 (`stdio` + hardened stateless `--http`), depends only on `open-genealogy-kit>=0.2.0,<0.3.0`.
 - Single version source of truth checked by `scripts/validate_plugin.py` across all host manifests.

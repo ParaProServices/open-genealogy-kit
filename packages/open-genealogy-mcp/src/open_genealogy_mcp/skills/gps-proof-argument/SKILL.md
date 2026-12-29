@@ -4,7 +4,7 @@ description: "Check genealogical assertions against the five components of the G
 license: MIT
 metadata:
   author: "ParaProServices"
-  version: "0.1.1"
+  version: "0.2.0"
 ---
 
 # Genealogical Proof Standard (GPS) Proof Argument

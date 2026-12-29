@@ -4,7 +4,7 @@ description: "Interpret shared centiMorgans (cM) using Shared cM v4 empirical ra
 license: MIT
 metadata:
   author: "ParaProServices"
-  version: "0.1.1"
+  version: "0.2.0"
 ---
 
 # DNA Shared cM & X-DNA Analysis
