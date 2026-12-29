@@ -19,7 +19,7 @@ body:
     attributes:
       label: Environment
       description: Include the package version, operating system, Python version and client, as applicable. Omit usernames and local paths.
-      placeholder: Kit 0.1.1, Python 3.12, Windows, CLI
+      placeholder: Kit 0.2.0, Python 3.12, Windows, CLI
     validations:
       required: true
   - type: textarea

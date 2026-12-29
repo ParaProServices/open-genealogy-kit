@@ -379,11 +379,10 @@ class TestCatalogueFacts(unittest.TestCase):
         for key, url in additions.items():
             self.assertEqual(self.by_id[key]["homepage"], url)
             self.assertEqual(self.by_id[key]["automation_decision"], "manual-only")
-        released = self.by_id.keys() - additions.keys()
-        self.assertIn(f"({len(released)} Sources, {len(countries)} Countries)", text)
+        self.assertIn(f"({len(self.by_id)} Sources, {len(countries)} Countries)", text)
         counts = re.findall(r"(\d+) archives and directories", text)
         self.assertGreaterEqual(len(counts), 2)
-        self.assertEqual(set(counts), {str(len(released))})
+        self.assertEqual(set(counts), {str(len(self.by_id))})
         blocked = {
             entry["name"].split(" — ")[0].split(" (")[0].split(" / ")[0]
             for entry in self.by_id.values()

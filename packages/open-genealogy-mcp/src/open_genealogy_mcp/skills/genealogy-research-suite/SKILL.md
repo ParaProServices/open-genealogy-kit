@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Designed for Claude, ChatGPT, Codex, Cursor, Grok, Muse, Gemini, Hermes, OpenClaw and OpenBot."
 metadata:
   author: "ParaProServices"
-  version: "0.1.1"
+  version: "0.2.0"
 ---
 
 # Genealogy Research Suite
