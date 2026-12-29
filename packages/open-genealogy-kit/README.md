@@ -2,6 +2,10 @@
 
 Pure-Python (zero third-party runtime dependencies) genealogy research toolkit implementing GEDCOM 5.5.1 / 7.0 parsing, fail-closed living-person privacy redaction, evidence checks based on the BCG Genealogical Proof Standard (GPS), Shared cM Project v4.0 DNA relationship analysis, X-DNA inheritance verification, Evidence Explained-style citation formatting, and a curated global open-archive catalog.
 
+[![Three generations of the synthetic Alder family in the offline atlas, with the root person marked Living](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.png)](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.gif)
+
+Open the image for a tour of the pedigree, timeline, places and source coverage. [Try the synthetic tree](https://github.com/ParaProServices/open-genealogy-kit#quickstart).
+
 ## Privacy & Safety Defaults
 
 - **Offline by default**: No outbound network calls are made unless `allow_online=True` is explicitly passed to `query_open_archive()`.

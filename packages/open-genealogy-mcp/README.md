@@ -2,7 +2,11 @@
 
 <!-- mcp-name: io.github.ParaProServices/open-genealogy-mcp -->
 
-Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealogy-kit`](https://github.com/ParaProServices/open-genealogy-kit).
+Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealogy-kit`](https://github.com/ParaProServices/open-genealogy-kit) (listed on [Glama](https://glama.ai/mcp/servers/ParaProServices/open-genealogy-kit)).
+
+[![Three generations of the synthetic Alder family in the offline atlas, with the root person marked Living](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.png)](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.gif)
+
+`gedcom_export_atlas` returns the HTML in memory. Open the image for a tour of the four views or [try the synthetic tree](https://github.com/ParaProServices/open-genealogy-kit#quickstart).
 
 ## Quickstart
 
