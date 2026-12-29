@@ -8,6 +8,7 @@ Open the image for a tour of the pedigree, timeline, places and source coverage.
 
 ## Privacy & Safety Defaults
 
+- **Optional SQLite workspace**. `open-genealogy workspace init research.sqlite` creates a local research database. It stores living people **unredacted**. Keep it outside shared and synced folders. See the [import and undo guide](https://github.com/ParaProServices/open-genealogy-kit/blob/main/docs/WORKSPACE-AND-INGESTION.md).
 - **Offline by default**: No outbound network calls are made unless `allow_online=True` is explicitly passed to `query_open_archive()`.
 - **Fail-closed living-person redaction**: Anyone without a death/burial/cremation marker and born fewer than 110 years ago (or with an unknown birth date) is treated as living and redacted by default across parsing, lineage tracing, search, and tree diffing.
 - **ToS & SSRF guards**: Online lookups allow only HTTPS requests to allowlisted archive hosts, block private/loopback/link-local/CGNAT IPs across DNS resolution and redirects, enforce per-host rate limits and a 2 MiB response cap, and refuse archives whose Terms of Service prohibit automated queries.

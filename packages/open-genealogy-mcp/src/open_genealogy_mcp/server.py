@@ -3,6 +3,7 @@
 Pure Python 3.11+ stdlib implementation of MCP JSON-RPC 2.0. Protocol versions 2025-11-25, 2025-06-18,
 2025-03-26 and 2024-11-05 (with an `initialize` handshake) and 2026-07-28 (without one):
 - 18 offline read-only tools (zero network I/O, living-person redaction enabled by default).
+- A counts-only `workspace_summary` for one operator-selected database with `--workspace` over stdio.
 - 1 opt-in public-archive query tool (`archives_query_public`) registered ONLY when `--online`
   is explicitly passed at server startup.
 - Exposes bundled Agent Skills over MCP resources (`skill://<name>/SKILL.md`).
@@ -594,8 +595,8 @@ def _online_annotations() -> dict[str, Any]:
     }
 
 
-def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
-    """Return MCP tool definitions. Online archive tool is only registered if allow_online=True."""
+def build_tool_definitions(allow_online: bool = False, *, include_workspace: bool = False) -> list[dict[str, Any]]:
+    """Return default tools and just the optional capabilities enabled for this transport."""
     tools: list[dict[str, Any]] = [
         {
             "name": "gedcom_parse_summary",
@@ -940,6 +941,14 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
         },
     ]
 
+    if include_workspace:
+        tools.append({
+            "name": "workspace_summary",
+            "title": "Summarize the local research workspace",
+            "description": "Count active records, entities, evidence and pending duplicate reviews. No names or raw data.",
+            "inputSchema": _object({}),
+            "annotations": _offline_annotations(),
+        })
     if allow_online:
         tools.append(
             {
@@ -992,10 +1001,12 @@ class GenealogyMCPServer:
         *,
         allow_file_paths: bool = True,
         allowed_dirs: tuple[Path, ...] = (),
+        workspace_path: str | Path | None = None,
         core_loader: Callable[[], dict[str, Any]] = _load_core,
     ) -> None:
         self.allow_online = allow_online
         self.allow_file_paths = allow_file_paths
+        self.workspace_path = workspace_path
         self.allowed_dirs = tuple(Path(d).expanduser().resolve() for d in allowed_dirs)
         self._core_loader = core_loader
         self._core: dict[str, Any] | None = None
@@ -1012,6 +1023,19 @@ class GenealogyMCPServer:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
+
+        if name == "workspace_summary" and self.allow_file_paths and self.workspace_path is not None:
+            _check_allowed_keys(args, ())
+            import sqlite3
+
+            from open_genealogy.workspace import workspace_summary
+
+            # Only the operator chooses this path. Re-check it on every call, including --allowed-dir.
+            resolved_workspace = _resolve_client_path(str(self.workspace_path), "workspace", self.allowed_dirs)
+            try:
+                return workspace_summary(resolved_workspace)
+            except (sqlite3.Error, ValueError, OSError) as exc:
+                raise ValueError("Cannot read the configured workspace.") from exc
 
         if name == "gedcom_parse_summary":
             _check_allowed_keys(args, {"gedcom_text", "gedcom_path", "redact_living", "reference_year"})
@@ -1482,7 +1506,10 @@ class GenealogyMCPServer:
         if method in ("tools/list", "resources/list", "resources/templates/list") and params.get("cursor") is not None:
             raise _RpcError(-32602, "Invalid cursor")  # every list fits on one page, so no cursor was ever given out
         if method == "tools/list":
-            return {"tools": build_tool_definitions(allow_online=self.allow_online)}
+            return {"tools": build_tool_definitions(
+                allow_online=self.allow_online,
+                include_workspace=self.allow_file_paths and self.workspace_path is not None,
+            )}
         if method == "tools/call":
             return self._call_tool(params, version)
         if method == "resources/list":
@@ -1887,11 +1914,12 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
     )
     parser.add_argument("--online", action="store_true", help="Enable allowlisted HTTPS public archive queries.")
+    parser.add_argument("--workspace", metavar="DB", help="Enable counts-only workspace_summary for this local database (stdio only).")
     parser.add_argument(
         "--allowed-dir",
         action="append",
         default=[],
-        help="Restrict local gedcom_path and vault_path reads (stdio mode) to this directory (repeatable).",
+        help="Restrict local GEDCOM, vault and workspace reads (stdio mode) to this directory (repeatable).",
     )
     parser.add_argument("--http", action="store_true", help="Run stateless Streamable HTTP transport instead of stdio.")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host for --http mode (default 127.0.0.1).")
@@ -1916,6 +1944,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parsed = parser.parse_args(argv)
 
+    if parsed.workspace is not None and (parsed.http or not parsed.workspace.strip()):
+        parser.error("--workspace requires a local database path and is available only over stdio.")
     if parsed.http and parsed.host.lower() not in LOOPBACK_HOSTS and not parsed.allow_non_loopback:
         parser.error("Refusing to bind --http to non-loopback host without --allow-non-loopback.")
 
@@ -1925,6 +1955,7 @@ def main(argv: list[str] | None = None) -> int:
         srv = GenealogyMCPServer(
             allow_online=parsed.online,
             allow_file_paths=not parsed.http,
+            workspace_path=parsed.workspace,
             allowed_dirs=tuple(Path(d) for d in parsed.allowed_dir),
         )
     except (OSError, RuntimeError, ValueError) as exc:

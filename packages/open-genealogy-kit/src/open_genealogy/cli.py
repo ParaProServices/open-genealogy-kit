@@ -9,6 +9,7 @@ import argparse
 import heapq
 import json
 import os
+import sqlite3
 import stat
 import sys
 import tarfile
@@ -48,11 +49,13 @@ from .gedcom import (
     validate_gedcom,
 )
 from .gps import evaluate_gps
+from .ingest import PLATFORMS, import_gedcom
 from .land_records import build_land_search_links
 from .pii_guard import _is_link, scan_path_for_pii
 from .places_bundle import export_places_bundle
 from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
+from .workspace import init_workspace, undo_import_batch, workspace_audit, workspace_entities, workspace_summary
 
 EXIT_PROBLEM_FOUND = 3  # with --strict; 1 is a command that failed, 2 a wrong option
 AUDIT_LIMIT = 5
@@ -278,6 +281,23 @@ def _text_lines(value: Any, indent: str = "") -> Iterator[str]:
         yield indent + _text_value(value)
 
 
+def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:
+    cmd = args.workspace_cmd
+    if cmd == "init":
+        return init_workspace(args.db)
+    if cmd == "import":
+        return import_gedcom(args.db, args.file, platform=args.platform, reviewer=args.reviewer)
+    if cmd == "summary":
+        return workspace_summary(args.db)
+    if cmd == "entities":
+        return workspace_entities(args.db, kind=args.kind, limit=args.limit, offset=args.offset)
+    if cmd == "audit":
+        return workspace_audit(args.db, limit=args.limit, offset=args.offset)
+    if cmd == "undo-import":
+        return undo_import_batch(args.db, args.batch_id, reviewer=args.reviewer)
+    raise ValueError("Unknown workspace command")
+
+
 def _text_value(value: Any) -> str:
     if value is None or (isinstance(value, (list, dict)) and not value):
         return "(none)"
@@ -469,9 +489,29 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_del.add_argument("--expected-revision", default=None)
     p_del.add_argument("--dry-run", action="store_true")
 
+    p_ws = sub.add_parser("workspace", allow_abbrev=False, help="Manage a private local SQLite research workspace")
+    ws_sub = p_ws.add_subparsers(dest="workspace_cmd", required=True)
+    ws_sub.add_parser("init", allow_abbrev=False, help="Create a database that stores living people unredacted")
+    p_import = ws_sub.add_parser("import", allow_abbrev=False, help="Read one GEDCOM export as an evidence batch")
+    ws_sub.add_parser("summary", allow_abbrev=False, help="Count active data and pending duplicate reviews")
+    p_entities = ws_sub.add_parser("entities", allow_abbrev=False, help="List canonical IDs and redact living people")
+    p_ws_audit = ws_sub.add_parser("audit", allow_abbrev=False, help="Verify the full audit chain and list events")
+    p_undo = ws_sub.add_parser("undo-import", allow_abbrev=False, help="Reverse one whole import batch")
+    for command in ws_sub.choices.values():
+        command.add_argument("db", help="Local SQLite workspace path")
+    p_import.add_argument("file", help="GEDCOM export to read")
+    p_import.add_argument("--platform", choices=PLATFORMS, default="auto")
+    p_import.add_argument("--reviewer", default="local", help="Self-reported reviewer (default: local)")
+    p_undo.add_argument("batch_id", help="Import batch ID, e.g. B000001")
+    p_undo.add_argument("--reviewer", required=True, help="Self-reported reviewer recorded in the audit log")
+    p_entities.add_argument("--kind", type=str.upper, choices=("INDI", "FAM", "SOUR", "REPO", "NOTE", "OBJE"))
+    for command in (p_entities, p_ws_audit):
+        command.add_argument("--limit", type=int, default=100)
+        command.add_argument("--offset", type=int, default=0)
+
     for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
         command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
-    for command in (parser, *sub.choices.values(), *arch_sub.choices.values()):
+    for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
         formats = ("json", "text", "markdown") if command is p_ahn else ("json", "text")
         command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format")
         command.add_argument("--format", choices=formats, dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
@@ -663,6 +703,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif args.command == "pii-scan":
             result = scan_path_for_pii(args.target, denylist=args.denylist, max_file_bytes=MAX_GEDCOM_BYTES)
+        elif args.command == "workspace":
+            result = _workspace_command(args)
         elif args.command == "delta-apply":
             delta = json.loads(_read_text(args.delta_json))
             if args.dry_run:
@@ -674,7 +716,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"Unknown command: {args.command}")
             return 2
     # RuntimeError: encrypted archives, JSON nested too deeply.
-    except (OSError, ValueError, TypeError, OverflowError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
+    except (OSError, ValueError, TypeError, OverflowError, EOFError, RuntimeError, sqlite3.Error, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
         message = str(exc)
         if args.command == "export-places-bundle" and isinstance(exc, OSError) and exc.filename:
             # A local folder or file name can itself identify someone who was held back.
@@ -682,7 +724,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"ok": False, "error": message}), file=sys.stderr)
         return 1
 
-    if args.command in ("trace", "delta-apply", "doctor") and result.get("ok") is False:
+    if args.command in ("trace", "delta-apply", "doctor", "workspace") and result.get("ok") is False:
         if args.command == "delta-apply":
             result.setdefault("error", "Delta could not be applied")
         print(json.dumps(result), file=sys.stderr)

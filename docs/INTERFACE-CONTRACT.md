@@ -173,6 +173,24 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
 - `validate_markdown_vault(vault_dir: str | Path, *, reference_year: int | None = None, living_cutoff_years: int = 111, max_file_bytes: int = 524288, max_total_bytes: int = 20971520, max_files: int = 5000, max_issues: int = 1000) -> dict[str, Any]` — deterministic post-edit Markdown genealogy vault checks (frontmatter, unique IDs, broken wikilinks/refs, uncited claims, chronology, parent ages, ancestor cycles, 5-stage `research_status` rubric, living-person guard). A folder without notes, an unreadable folder or note, and a note of unknown type with person fields are errors.
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
+### `workspace.py`
+- `init_workspace(db_path: str | Path) -> dict[str, Any]`
+  - Creates a new schema v1 SQLite file and returns its UUID, revision, `privacy_notice` and, on Windows, `windows_acl_note`. The database stores living people unredacted.
+- `workspace_summary(db_path: str | Path) -> dict[str, Any]`
+  - Returns aggregate counts, workspace ID, schema version and current revision. No names, paths, record text or reviewer statements.
+- `workspace_entities(db_path: str | Path, *, kind: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]`
+  - Lists active canonical IDs with workspace URNs, kinds and record counts. One withheld record hides the person's name.
+- `verify_audit_chain(db_path: str | Path) -> dict[str, Any]`
+  - Checks all events through the stored head. Returns `ok` and either `event_count` and `head_sha256`, or `error` and `failed_seq`.
+- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0) -> dict[str, Any]`
+  - Verifies the whole chain before returning a page of event metadata. Both paged calls take a limit of 1–1000.
+- `undo_import_batch(db_path: str | Path, batch_id: str, *, reviewer: str) -> dict[str, Any]`
+  - Deactivates one batch and appends a compensating event. A conflict returns `ok=false`, `error="undo_conflict"` and all `blocking_event_ids` in sequence order, with no changes.
+
+### `ingest.py`
+- `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`
+  - Reads a GEDCOM export and commits one batch with its evidence and audit event. The result includes `batch_id`, `event_id`, revision, counts, `parser_warning_count` and `duplicate_candidates_truncated`. See [workspace and ingestion](WORKSPACE-AND-INGESTION.md) for linking rules.
+
 ### `cli.py` (command `open-genealogy`)
 #### First run and installation checks
 
@@ -183,18 +201,20 @@ Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a 
 
 #### Output and status
 
-Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`. Help remains text. `--json --version` returns `{"version":"…"}`.
+Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` or `workspace` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`. Help remains text. `--json --version` returns `{"version":"…"}`.
 
 | Exit | Meaning | Where to read |
 | --- | --- | --- |
 | 0 | Command completed. Check the result for findings. | stdout |
-| 1 | Command failed, for example an unreadable file or unknown individual. | stderr, empty stdout |
+| 1 | Command failed, for example an unreadable file, unknown individual, refused workspace undo or failed audit chain check. | stderr, empty stdout |
 | 2 | Invalid arguments. | stderr, empty stdout |
 | 3 | A completed `--strict` check found a problem. | Same stdout result as without `--strict` |
 
-With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
+With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates`, `blocking_event_ids` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
 
 `--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
+
+`workspace init|import|summary|entities|audit|undo-import` uses an explicit database path. A refused undo or failed chain check returns the error object on stderr with exit code 1.
 
 #### Selecting a GEDCOM
 
@@ -248,6 +268,12 @@ The following keys identify each result. See the module descriptions above for t
 | `vault-validate` | `valid`, `notes_checked`, `issue_count`, `issues`, `issues_truncated` |
 | `pii-scan` | `clean`, `complete`, `files_scanned`, `finding_count`, `findings` |
 | `delta-apply` | `ok`, `applied`, `base_revision`, `new_revision`, `issues`. Use `--dry-run` to leave the snapshot unchanged. |
+| `workspace init` | `ok`, `workspace_id`, `schema_version`, `current_revision`, `privacy_notice` (and `windows_acl_note` on Windows) |
+| `workspace import` | `ok`, `batch_id`, `platform`, `counts`, `event_id`, `current_revision`, `event_sha256`, `parser_warning_count`, `duplicate_candidates_truncated` |
+| `workspace summary` | `ok`, `workspace_id`, `schema_version`, `current_revision`, `redact_living`, `counts` |
+| `workspace entities` | `ok`, `workspace_id`, `entities` |
+| `workspace audit` | `ok`, `event_count`, `head_sha256`, `events` (or `error`, `failed_seq` on stderr with exit 1) |
+| `workspace undo-import` | `ok`, `batch_id`, `undo_of_event_id`, `deactivated_entities`, `event_id`, `current_revision`, `event_sha256` (or `error`, `blocking_event_ids` on stderr with exit 1) |
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
 Every tool is read-only (`readOnlyHint: true`):
@@ -270,6 +296,7 @@ Every tool is read-only (`readOnlyHint: true`):
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
 18. `land_search_links` (offline, new since 0.1.1)
 19. `archives_query_public` (only registered/enabled when started with `--online`)
+20. `workspace_summary` (only registered/enabled over stdio with `--workspace DB`; offline, no arguments, aggregate results only)
 
 ## 3. Packaging & Cross-Host Guarantees
 - For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.
