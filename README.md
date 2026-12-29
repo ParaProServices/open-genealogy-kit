@@ -158,7 +158,7 @@ python scripts/install_client.py cursor --dry-run
 | `vault_validate_markdown` | Yes | Run deterministic post-edit validation checks on a local Markdown genealogy vault (`stdio` only) |
 | `archives_query_public` | `--online` only | Opt-in allowlisted HTTPS queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata) |
 
-All 5 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
+All 6 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`, `export-places-bundle`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
 
 ## Archive catalogue
 
