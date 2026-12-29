@@ -94,7 +94,7 @@ def _life_year(entry: dict[str, Any]) -> int:
     if parsed["valid"]:
         if parsed["qualifier"] in ("before", "to"):
             return 0
-        return parsed["gregorian_start_year"] or 0
+        return max(parsed["gregorian_start_year"] or 0, parsed["gregorian_end_year"] or 0)
     try:
         return date.fromisoformat(text).year
     except ValueError:

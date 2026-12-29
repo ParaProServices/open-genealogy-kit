@@ -229,11 +229,16 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(build_places_bundle(data)["redaction_report"]["held_back_count"], 5)
 
     def test_evidence_of_life_in_another_row_applies_in_both_orders(self):
-        for kind, when in (("residence", "4 MAY 2021"), ("workplace", "2021-05-04")):
+        for kind, when in (
+            ("residence", "4 MAY 2021"),
+            ("workplace", "2021-05-04"),
+            ("residence", "FROM 1900 TO 2020"),
+            ("residence", "BET 1900 AND 2020"),
+        ):
             data = ledger(entry(), entry("newer", place_type=kind, date_text=when))
             for proof in ({"death_year": 1908}, {"birth_year": 1890}):
                 data["individuals"]["subject"] = proof
-                with self.subTest(kind=kind, proof=proof):
+                with self.subTest(kind=kind, when=when, proof=proof):
                     self.assertEqual(build_places_bundle(data)["records"], {})
                     data["records"].reverse()
                     self.assertEqual(build_places_bundle(data)["records"], {})
