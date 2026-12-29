@@ -41,9 +41,15 @@ def codes(tree: GedcomTree) -> list[str]:
 
 
 TIMELINE = {
-    "birth_after_death", "implausible_lifespan", "death_before_marriage", "implausible_marriage_age", "parent_too_young",
-    "parent_too_old", "child_born_after_father_death", "child_born_after_mother_death",
-}  # fmt: skip
+    "birth_after_death",
+    "implausible_lifespan",
+    "death_before_marriage",
+    "implausible_marriage_age",
+    "parent_too_young",
+    "parent_too_old",
+    "child_born_after_father_death",
+    "child_born_after_mother_death",
+}
 
 
 class ValidationTests(unittest.TestCase):
@@ -70,10 +76,17 @@ class ValidationTests(unittest.TestCase):
                 *person("@I1@", "Edgar /Quill/", "1800", "AFT 1845"), *person("@I2@", "Ada /Quill/", "1850", "1920"), *couple
             ),
             "baptised as an adult": parse(
-                "0 @I1@ INDI", "1 NAME Edgar /Quill/", "1 BAPM", "2 DATE 1845", "1 DEAT Y",
-                "0 @F1@ FAM", "1 HUSB @I1@", "1 MARR", "2 DATE 1850",
+                "0 @I1@ INDI",
+                "1 NAME Edgar /Quill/",
+                "1 BAPM",
+                "2 DATE 1845",
+                "1 DEAT Y",
+                "0 @F1@ FAM",
+                "1 HUSB @I1@",
+                "1 MARR",
+                "2 DATE 1850",
             ),
-        }.items():  # fmt: skip
+        }.items():
             with self.subTest(label):
                 self.assertEqual(TIMELINE.intersection(codes(tree)), set())
 
@@ -99,7 +112,11 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(found, ["@I1@", "@F1@"])
 
     def test_a_source_cited_below_the_name_or_a_note_counts(self) -> None:
-        for lines in (("1 NAME Edgar /Quill/", "2 SOUR @S1@"), ("1 NOTE Farmer", "2 SOUR @S1@"), ("1 EDUC Oxford", "2 SOUR @S1@")):
+        for lines in (
+            ("1 NAME Edgar /Quill/", "2 SOUR @S1@"),
+            ("1 NOTE Farmer", "2 SOUR @S1@"),
+            ("1 EDUC Oxford", "2 SOUR @S1@"),
+        ):
             with self.subTest(lines=lines):
                 tree = parse("0 @I1@ INDI", "1 DEAT Y", *lines, "0 @S1@ SOUR", "1 TITL Register")
                 self.assertNotIn("unsourced_individual", codes(tree))
@@ -109,15 +126,20 @@ class ValidationTests(unittest.TestCase):
         wife = person("@I2@", "Tamsin /Harrow/", "1988", "", "1 FAMS @F1@")
         for label, tree in {
             "marriage of a living wife": parse(
-                *person("@I1@", "Edgar /Quill/", "1930", "2001"), *wife,
-                "0 @F1@ FAM", "1 HUSB @I1@", "1 WIFE @I2@", "1 MARR", "2 DATE 2015",
+                *person("@I1@", "Edgar /Quill/", "1930", "2001"),
+                *wife,
+                "0 @F1@ FAM",
+                "1 HUSB @I1@",
+                "1 WIFE @I2@",
+                "1 MARR",
+                "2 DATE 2015",
             ),
             "marriage of a wife linked only by FAMS": parse(
                 *person("@I1@", "Edgar /Quill/", "1930", "2001"), *wife, "0 @F1@ FAM", "1 HUSB @I1@", "1 MARR", "2 DATE 2015"
             ),
             "private record": parse(*person("@I1@", "Edgar /Quill/", "1850", "1995", "1 RESN privacy")),
             "private birth": parse("0 @I1@ INDI", "1 BIRT", "2 RESN privacy", "2 DATE 1850", "1 DEAT", "2 DATE 1995"),
-        }.items():  # fmt: skip
+        }.items():
             with self.subTest(label):
                 report = validate_gedcom(tree, reference_year=REFERENCE_YEAR)
                 self.assertEqual(report["summary"]["errors"], 1)
@@ -183,7 +205,9 @@ class ParentTests(unittest.TestCase):
         self.assertEqual(len(build_ahnentafel_tracker(tree, "@C@")["slots"]), 1)
 
     def test_descendants_follow_famc_links_and_report_cycles(self) -> None:
-        tree = parse("0 @A@ INDI", "1 FAMC @F2@", "0 @B@ INDI", "1 FAMC @F1@", "0 @F1@ FAM", "1 HUSB @A@", "0 @F2@ FAM", "1 HUSB @B@")
+        tree = parse(
+            "0 @A@ INDI", "1 FAMC @F2@", "0 @B@ INDI", "1 FAMC @F1@", "0 @F1@ FAM", "1 HUSB @A@", "0 @F2@ FAM", "1 HUSB @B@"
+        )
         result = trace_lineage(tree, "@A@", direction="descendants")
         self.assertEqual([d["xref"] for d in result["descendants"]], ["@A@", "@B@"])
         self.assertTrue(result["cycle_detected"])
@@ -202,12 +226,24 @@ class SearchAndDiffTests(unittest.TestCase):
                 self.assertEqual(search_people(tree, query, reference_year=REFERENCE_YEAR)["total_matches"], 0)
 
     def test_private_names_and_dates_show_in_no_report(self) -> None:
-        namesake = ("0 @I2@ INDI", "1 NAME Edgar /Quill/", "2 RESN privacy", "1 BIRT", "2 DATE 1850", "1 DEAT", "2 DATE 1995", "3 RESN privacy")
+        namesake = (
+            "0 @I2@ INDI",
+            "1 NAME Edgar /Quill/",
+            "2 RESN privacy",
+            "1 BIRT",
+            "2 DATE 1850",
+            "1 DEAT",
+            "2 DATE 1995",
+            "3 RESN privacy",
+        )
         tree = parse(*person("@I1@", "Edgar /Quill/", "1850", "1901"), *namesake)
         issues = validate_gedcom(tree, reference_year=REFERENCE_YEAR)["issues"]
         self.assertEqual([issue["code"] for issue in issues], ["unsourced_individual"] * 2)
         self.assertEqual(search_people(tree, "Quill", reference_year=REFERENCE_YEAR)["total_matches"], 1)
-        for result in (trace_lineage(tree, "@I2@", reference_year=REFERENCE_YEAR), diff_trees(tree, parse(*namesake), reference_year=REFERENCE_YEAR)["unique_to_b"]):
+        for result in (
+            trace_lineage(tree, "@I2@", reference_year=REFERENCE_YEAR),
+            diff_trees(tree, parse(*namesake), reference_year=REFERENCE_YEAR)["unique_to_b"],
+        ):
             self.assertIn("Private", json.dumps(result))
             self.assertNotRegex(json.dumps(result), "Quill|1995")
 
@@ -250,7 +286,11 @@ class RenderingTests(unittest.TestCase):
 
     def test_the_atlas_counts_marriages_in_gregorian_years(self) -> None:
         tree = parse(
-            *person("@I1@", "Edgar /Quill/", "1860", "1920"), "0 @F1@ FAM", "1 HUSB @I1@", "1 MARR", "2 DATE @#DHEBREW@ 15 TSH 5650"
+            *person("@I1@", "Edgar /Quill/", "1860", "1920"),
+            "0 @F1@ FAM",
+            "1 HUSB @I1@",
+            "1 MARR",
+            "2 DATE @#DHEBREW@ 15 TSH 5650",
         )
         years = {event["event"]: event["year"] for event in build_atlas_payload(tree)["timeline"]}
         self.assertEqual(years["Marriage"], 1889)

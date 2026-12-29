@@ -14,10 +14,10 @@ cd open-genealogy-kit
 python -m venv .venv
 ```
 
-Activate the environment with `. .venv/bin/activate` on Linux or macOS, or `.\.venv\Scripts\Activate.ps1` in PowerShell. From the repository root, install the same tools as [CI](.github/workflows/ci.yml), then both packages in editable mode. Installing the kit first lets the server use this checkout with `--no-deps`.
+Activate the environment with `. .venv/bin/activate` on Linux or macOS, or `.\.venv\Scripts\Activate.ps1` in PowerShell. From the repository root, install the pinned tools for the checks below, then both packages in editable mode. Installing the kit first lets the server use this checkout with `--no-deps`.
 
 ```bash
-python -m pip install build==1.6.1 pytest==9.2.0 ruff==0.17.8
+python -m pip install build==1.6.1 pytest==9.2.0 ruff==0.17.8 mypy==2.1.0
 python -m pip install -e packages/open-genealogy-kit
 python -m pip install --no-deps -e packages/open-genealogy-mcp
 ```
@@ -27,9 +27,13 @@ python -m pip install --no-deps -e packages/open-genealogy-mcp
 ```bash
 python scripts/validate_plugin.py
 ruff check packages/ scripts/
+ruff format --check packages/ scripts/
+mypy
 pytest packages/open-genealogy-kit/tests -v
 pytest packages/open-genealogy-mcp/tests -v
 ```
+
+The [CI workflow](.github/workflows/ci.yml) also checks that each package reaches 90% statement and branch coverage. See [Python CI](docs/CI.md) for the baseline and commands to run coverage locally.
 
 The validator checks manifests and skill copies. If you edit a file under [skills](skills/), make the same edit under [the MCP package](packages/open-genealogy-mcp/src/open_genealogy_mcp/skills/). For screenshots, follow [the synthetic atlas instructions](docs/atlas-demo.md).
 

@@ -123,15 +123,23 @@ class CliWorkflows(unittest.TestCase):
 
     def test_json_errors_before_and_after_the_bad_argument(self):
         for args in (
-            ("--json",), ("unknown", "--json"), ("--json", "trace"),
-            ("archives", "--json", "unknown"), ("archives", "query", "--json"),
-            ("dna", "invalid", "--json"), ("--format=json", "cite"), ("--format", "json", "search"),
+            ("--json",),
+            ("unknown", "--json"),
+            ("--json", "trace"),
+            ("archives", "--json", "unknown"),
+            ("archives", "query", "--json"),
+            ("dna", "invalid", "--json"),
+            ("--format=json", "cite"),
+            ("--format", "json", "search"),
         ):
             with self.subTest(args=args):
                 self.invoke(*args, status=2)
         for args in (
-            ("parse", "missing.ged"), ("trace", TREE, "@I0@"), ("dna", "0"),
-            ("dna", "850", "--segments", "9" * 400), ("gps", "missing.json"),
+            ("parse", "missing.ged"),
+            ("trace", TREE, "@I0@"),
+            ("dna", "0"),
+            ("dna", "850", "--segments", "9" * 400),
+            ("gps", "missing.json"),
         ):
             with self.subTest(args=args):
                 self.invoke("--json", *args, status=1)
@@ -141,8 +149,14 @@ class CliWorkflows(unittest.TestCase):
         Path("directory.ged").mkdir()
         Path("directory.ged/nested.ged").write_bytes(Path(OTHER).read_bytes())
         for command, values in (
-            ("parse", []), ("validate", []), ("audit", []), ("trace", ["@I1@"]), ("search", ["Alder"]),
-            ("diff", [OTHER]), ("ahnentafel", ["@I1@"]), ("export-atlas", ["-o", "atlas.html"]),
+            ("parse", []),
+            ("validate", []),
+            ("audit", []),
+            ("trace", ["@I1@"]),
+            ("search", ["Alder"]),
+            ("diff", [OTHER]),
+            ("ahnentafel", ["@I1@"]),
+            ("export-atlas", ["-o", "atlas.html"]),
         ):
             with self.subTest(command=command):
                 answer = self.invoke(command, *values, "--json")
@@ -217,13 +231,20 @@ class CliWorkflows(unittest.TestCase):
                 self.assertEqual(page, json.loads(self.invoke(*args)))
                 self.assertFalse(page["ok"])
                 self.assertEqual(page["summary"], whole["summary"])
-                self.assertEqual(page["issues"], warnings[offset:offset + 2])
-                self.assertEqual(page["pagination"], {
-                    "severity": "warning", "offset": offset, "limit": 2,
-                    "total": len(whole["issues"]), "matched": len(warnings),
-                    "returned": len(page["issues"]), "omitted": len(warnings) - len(page["issues"]),
-                    "next_offset": offset + 2 if offset + 2 < len(warnings) else None,
-                })
+                self.assertEqual(page["issues"], warnings[offset : offset + 2])
+                self.assertEqual(
+                    page["pagination"],
+                    {
+                        "severity": "warning",
+                        "offset": offset,
+                        "limit": 2,
+                        "total": len(whole["issues"]),
+                        "matched": len(warnings),
+                        "returned": len(page["issues"]),
+                        "omitted": len(warnings) - len(page["issues"]),
+                        "next_offset": offset + 2 if offset + 2 < len(warnings) else None,
+                    },
+                )
         empty = json.loads(self.invoke("validate", TREE, "--severity", "error", "--strict"))
         self.assertEqual(empty["issues"], [])
         self.assertGreater(empty["summary"]["warnings"], 0)
@@ -242,9 +263,17 @@ class CliWorkflows(unittest.TestCase):
         for private in ("Hidden", "2016", "@F0@"):
             self.assertNotIn(private, output)
         report = json.loads(output)
-        self.assertEqual(report["summary"], {
-            "individuals": 2001, "families": 0, "sources": 0, "errors": 1, "warnings": 2002, "brick_walls": 2001,
-        })
+        self.assertEqual(
+            report["summary"],
+            {
+                "individuals": 2001,
+                "families": 0,
+                "sources": 0,
+                "errors": 1,
+                "warnings": 2002,
+                "brick_walls": 2001,
+            },
+        )
         self.assertEqual(report["issues"][0]["code"], "broken_famc_xref")  # error after 2,000 warnings
         duplicate = report["issues"][1]
         self.assertEqual(duplicate["code"], "duplicate_candidate")
@@ -359,8 +388,10 @@ class CliWorkflows(unittest.TestCase):
             self.assertEqual(kwargs["timeout"], 10)
             self.assertEqual(json.loads(kwargs["input"])["method"], "initialize")
         for failure in (
-            subprocess.TimeoutExpired("probe", 10), subprocess.CalledProcessError(1, "probe"),
-            subprocess.CompletedProcess([], 0, "invalid"), subprocess.CompletedProcess([], 0, json.dumps(reply | {"id": 2})),
+            subprocess.TimeoutExpired("probe", 10),
+            subprocess.CalledProcessError(1, "probe"),
+            subprocess.CompletedProcess([], 0, "invalid"),
+            subprocess.CompletedProcess([], 0, json.dumps(reply | {"id": 2})),
         ):
             with self.subTest(failure=failure), patch.object(subprocess, "run", side_effect=[failure]):
                 self.assertEqual(self.invoke("doctor", "--json", status=1)["mcp_startup"], "failed")

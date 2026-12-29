@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import unittest
+from unittest.mock import patch
 
+from open_genealogy import gps as gps_module
 from open_genealogy.citations import SUPPORTED_SOURCE_TYPES, UNFILLED_PLACEHOLDERS, format_citation
 from open_genealogy.dna import MAX_REPORTED_BLOCKED_HOPS, analyze_shared_cm, check_xdna_inheritance
-from open_genealogy import gps as gps_module
 from open_genealogy.gps import evaluate_gps
 
 
@@ -174,9 +175,7 @@ class TestGpsVerdicts(unittest.TestCase):
         settled = {"resolved": True, "resolution_rationale": "I prefer the first one."}
         unsettled = {"resolved": "false", "resolution_rationale": "not decided yet"}
         index = {"source_type": "derivative", "information_type": "secondary", "evidence_type": "indirect"}
-        filler = [
-            self.entry("father", "John Alder", f"f{c}", c * 10, analysis=c * 15) for c in "xy"
-        ]
+        filler = [self.entry("father", "John Alder", f"f{c}", c * 10, analysis=c * 15) for c in "xy"]
         drafts = [
             self.entry("father", "John Alder", stype, format_citation(stype, fields)["footnote"])
             for stype, fields in (
@@ -293,7 +292,9 @@ class TestGpsVerdicts(unittest.TestCase):
 
     def test_points_and_verdicts_never_contradict_each_other(self) -> None:
         """One gap in a long ledger must not round up to full points."""
-        many = [{**self.register, "source_id": f"b{n}", "citation": f"Example County, Birth Register {n}, p. 9."} for n in range(60)]
+        many = [
+            {**self.register, "source_id": f"b{n}", "citation": f"Example County, Birth Register {n}, p. 9."} for n in range(60)
+        ]
         ledgers = {gap: [{**many[0], gap: ""}, *many[1:]] for gap in ("citation", "source_type", "analysis")}
         ledgers |= {"value": [{**x, "value": ""} for x in many], "none": many}
         for gap, assertions in ledgers.items():
@@ -566,12 +567,27 @@ class TestCitations(unittest.TestCase):
     def test_a_detail_is_used_or_named_as_unused(self) -> None:
         """A misspelt field, or a field of another type, must not get lost in silence."""
         samples = self.samples()
-        self.assertEqual(format_citation("census", {**samples["census"], "dwelling": "71", "line": ""})["unused_fields"], ["dwelling"])
+        self.assertEqual(
+            format_citation("census", {**samples["census"], "dwelling": "71", "line": ""})["unused_fields"], ["dwelling"]
+        )
         both = {**samples["census"], "provider": "Example State Archives"}
         self.assertEqual(format_citation("census", both)["unused_fields"], ["provider"])
         names = {name for fields in samples.values() for name in fields} | {
-            "provider", "nara_publication", "schedule", "township", "enumeration_district", "dwelling_family", "certificate_number",
-            "grantee", "file_number", "record_group", "marker_dates", "memorial_id", "register_title", "page_or_entry", "original_source",
+            "provider",
+            "nara_publication",
+            "schedule",
+            "township",
+            "enumeration_district",
+            "dwelling_family",
+            "certificate_number",
+            "grantee",
+            "file_number",
+            "record_group",
+            "marker_dates",
+            "memorial_id",
+            "register_title",
+            "page_or_entry",
+            "original_source",
         }
         for stype, fields in samples.items():
             self.assertEqual(format_citation(stype, fields)["unused_fields"], [])
@@ -663,7 +679,11 @@ class TestCitations(unittest.TestCase):
                 self.assertNotIn("roll no.", res["footnote"])
                 self.assertTrue(res["footnote"].endswith(f"; NARA microfilm publication {film}, roll 1."))
         # An archival series takes the place of the film's title; the two are never printed together.
-        archival = {"record_type": "enrollment card", "series": "Enrollment Cards, 1898-1914", "repository": "National Archives"}
+        archival = {
+            "record_type": "enrollment card",
+            "series": "Enrollment Cards, 1898-1914",
+            "repository": "National Archives",
+        }
         res = format_citation("dawes_roll", {**fields, **archival})
         self.assertEqual((res["missing_fields"], res["footnote"].count("Enrollment Cards")), ([], 1), res["footnote"])
         with self.assertRaises(ValueError):
@@ -798,11 +818,8 @@ class TestALedgerIsReadOnceNotOncePerValue(unittest.TestCase):
             return real(item)
 
         n = 200
-        gps_module._claim_value = counting  # type: ignore[assignment]
-        try:
+        with patch.object(gps_module, "_claim_value", counting):
             evaluate_gps("Subject", self._distinct(n))
-        finally:
-            gps_module._claim_value = real  # type: ignore[assignment]
         # A count, not a clock: this is the same number on every machine. One pass reads each entry a
         # small fixed number of times; re-reading the ledger per value reads it about n times over.
         self.assertLessEqual(calls, 6 * n, f"{calls} reads for {n} entries is more than a fixed number each")
@@ -823,7 +840,14 @@ class TestALedgerIsReadOnceNotOncePerValue(unittest.TestCase):
         # The count of independent sources is the number of groups that a shared source_id, a shared
         # citation text or a derived_from link join together. Three entries, one source.
         items = [
-            {"claim_type": "birth", "value": "1871", "source_id": "census_1880", "citation": "A", "source_type": "original", "information_type": "primary"},
+            {
+                "claim_type": "birth",
+                "value": "1871",
+                "source_id": "census_1880",
+                "citation": "A",
+                "source_type": "original",
+                "information_type": "primary",
+            },
             {"claim_type": "birth", "value": "1871", "source_id": "index_1880", "derived_from": "census_1880", "citation": "B"},
             {"claim_type": "birth", "value": "1871", "source_id": "other", "citation": "A"},
         ]

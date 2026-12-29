@@ -83,9 +83,7 @@ class TestWave3CoreHardening(unittest.TestCase):
         # BET 1910 AND 1980 uses upper bound 1980 (age 46) -> likely living
         self.assertTrue(is_likely_living({"birth_date": "BET 1910 AND 1980"}, reference_year=2026))
         # Bare 1 DEAT stub (death_recorded=True, empty date/place) does NOT prove deceased
-        self.assertTrue(
-            is_likely_living({"birth_year": 1980, "death_recorded": True, "death_date": ""}, reference_year=2026)
-        )
+        self.assertTrue(is_likely_living({"birth_year": 1980, "death_recorded": True, "death_date": ""}, reference_year=2026))
         # Confirmed death year proves deceased
         self.assertFalse(
             is_likely_living({"birth_year": 1980, "death_date": "12 MAR 2020", "death_year": 2020}, reference_year=2026)
@@ -149,7 +147,7 @@ class TestWave3CoreHardening(unittest.TestCase):
         bad_nan = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=math.nan)
         self.assertFalse(bad_nan["ok"])
         self.assertEqual(bad_nan["error"]["code"], "invalid_timeout")
-        bad_bool = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=True)  # type: ignore[arg-type]
+        bad_bool = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=True)
         self.assertFalse(bad_bool["ok"])
         self.assertEqual(bad_bool["error"]["code"], "invalid_timeout")
 
@@ -322,12 +320,24 @@ class TestWave3CoreHardening(unittest.TestCase):
     # --- M6: GPS strict checks ---
     def test_m6_gps_hardening(self) -> None:
         with self.assertRaises(TypeError):
-            evaluate_gps("Subject", ["not-a-dict"], [])  # type: ignore[list-item]
+            evaluate_gps("Subject", ["not-a-dict"], [])  # type: ignore[list-item]  # Exercise malformed assertions.
         res = evaluate_gps(
             "Subject",
             [
-                {"fact_type": "birth", "value": "1850", "evidence_class": "direct", "source_type": "original", "information_type": "primary"},
-                {"fact_type": "birth", "value": "1850", "evidence_class": "direct", "source_type": "original", "information_type": "primary"},
+                {
+                    "fact_type": "birth",
+                    "value": "1850",
+                    "evidence_class": "direct",
+                    "source_type": "original",
+                    "information_type": "primary",
+                },
+                {
+                    "fact_type": "birth",
+                    "value": "1850",
+                    "evidence_class": "direct",
+                    "source_type": "original",
+                    "information_type": "primary",
+                },
             ],
             [{"repository": "Repo A", "collection": "Census", "result": "positive"}],
         )

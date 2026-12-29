@@ -28,7 +28,9 @@ class ClaimTests(unittest.TestCase):
         for citation in ({}, [], False, "n/a", "None", "-", {"source": "", "page": None}):
             with self.subTest(repr(citation)):
                 result = ep.grade_epistemic_claim({"status": "verified", "basis": "primary_record", "citations": [citation]})
-                self.assertEqual((result["valid"], result["effective_status"], result["citation_count"]), (False, "candidate", 0))
+                self.assertEqual(
+                    (result["valid"], result["effective_status"], result["citation_count"]), (False, "candidate", 0)
+                )
         named = {"status": "verified", "basis": "primary_record", "citations": [{"source": "1880 census"}, 42, "S1", None]}
         self.assertEqual(ep.grade_epistemic_claim(named)["citation_count"], 3)
 
@@ -37,7 +39,14 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(ep.grade_epistemic_claim(claim)["effective_status"], "strongly_supported")
         packet = {"verifier_id": "b", "blind": True, "verdict": "confirm", "checked_citations": ["match list"]}
         self.assertEqual(ep.evaluate_blind_verification(claim, packet)["effective_status"], "strongly_supported")
-        link = {"op": "link_parent", "child_id": "P1", "parent_id": "P2", "status": "verified", "basis": "dna_only", "citations": ["match list"]}
+        link = {
+            "op": "link_parent",
+            "child_id": "P1",
+            "parent_id": "P2",
+            "status": "verified",
+            "basis": "dna_only",
+            "citations": ["match list"],
+        }
         result = ep.apply_atomic_delta({"people": {"P1": {}, "P2": {}}}, {"operations": [link]})
         self.assertEqual(codes(result), ["dna_only_requires_documentary_corroboration"])
         self.assertEqual(result["snapshot"]["people"]["P1"]["parents"][0]["effective_status"], "strongly_supported")
@@ -55,12 +64,20 @@ class ClaimTests(unittest.TestCase):
             ("Kirchenbuch M\u00fcnchen", "kirchenbuch munchen, 1712"),
         ):
             with self.subTest(checked):
-                accepted = ep.evaluate_blind_verification(claim | {"citations": [cited, "S9"]}, packet | {"checked_citations": [checked]})
+                accepted = ep.evaluate_blind_verification(
+                    claim | {"citations": [cited, "S9"]}, packet | {"checked_citations": [checked]}
+                )
                 self.assertTrue(accepted["accepted"])
 
     def test_confirming_with_a_lower_status_is_a_contradiction(self):
         claim = {"author_id": "a", "status": "verified", "basis": "primary_record", "citations": ["S1"]}
-        packet = {"verifier_id": "b", "blind": True, "verdict": "confirm", "checked_citations": ["S1"], "recommended_status": "likely"}
+        packet = {
+            "verifier_id": "b",
+            "blind": True,
+            "verdict": "confirm",
+            "checked_citations": ["S1"],
+            "recommended_status": "likely",
+        }
         result = ep.evaluate_blind_verification(claim, packet)
         self.assertEqual((result["accepted"], result["effective_status"]), (False, "likely"))
         self.assertEqual(codes(result), ["confirm_with_lower_status"])
@@ -171,11 +188,29 @@ class FieldNameTests(unittest.TestCase):
         for name, call in (
             ("disagreements", lambda: ep.evaluate_blind_verification(CLAIM, PACKET | {"disagreements": ["another father"]})),
             ("parent_type", lambda: ep.grade_epistemic_claim(CLAIM | {"parent_type": "adoptive"})),
-            ("born", lambda: ep.evaluate_disambiguation({"candidate_a": {"born": 1850}, "candidate_b": {"birth_year": 1900}} | same_person)),
-            ("conflicts", lambda: ep.evaluate_disambiguation({"candidate_a": {}, "candidate_b": {}, "conflicts": ["two wives"]} | same_person)),
+            (
+                "born",
+                lambda: ep.evaluate_disambiguation(
+                    {"candidate_a": {"born": 1850}, "candidate_b": {"birth_year": 1900}} | same_person
+                ),
+            ),
+            (
+                "conflicts",
+                lambda: ep.evaluate_disambiguation(
+                    {"candidate_a": {}, "candidate_b": {}, "conflicts": ["two wives"]} | same_person
+                ),
+            ),
             ("results", lambda: ep.summarize_negative_coverage([{"status": "exhausted", "results": 3}])),
-            ("cooldown_until", lambda: ep.evaluate_subscription_headroom([{"name": "x", "used_pct": 5, "cooldown_until": 9e9}], now_epoch=1)),
-            ("expected_revision", lambda: ep.apply_atomic_delta({}, {"expected_revision": "0" * 16, "operations": [{"op": "add_person", "name": "Ann"}]})),
+            (
+                "cooldown_until",
+                lambda: ep.evaluate_subscription_headroom([{"name": "x", "used_pct": 5, "cooldown_until": 9e9}], now_epoch=1),
+            ),
+            (
+                "expected_revision",
+                lambda: ep.apply_atomic_delta(
+                    {}, {"expected_revision": "0" * 16, "operations": [{"op": "add_person", "name": "Ann"}]}
+                ),
+            ),
         ):
             with self.subTest(name), self.assertRaisesRegex(ValueError, rf"has unknown fields \['{name}'\]; expected only"):
                 call()
@@ -193,11 +228,15 @@ class FieldNameTests(unittest.TestCase):
                 self.assertEqual((result["applied"], codes(result)), (False, ["unknown_field"]))
 
     def test_people_from_a_file_claims_from_a_ledger_and_remarks_are_accepted(self):
-        tree = parse_gedcom("0 @I1@ INDI\n1 NAME Ann /Ode/\n1 BIRT\n2 DATE 1850\n1 NOTE x\n2 RESN privacy\n0 @I2@ INDI\n1 NAME Ann /Ode/\n1 BIRT\n2 DATE 1900")
+        tree = parse_gedcom(
+            "0 @I1@ INDI\n1 NAME Ann /Ode/\n1 BIRT\n2 DATE 1850\n1 NOTE x\n2 RESN privacy\n0 @I2@ INDI\n1 NAME Ann /Ode/\n1 BIRT\n2 DATE 1900"
+        )
         for one, other in (tree.individuals.values(), search_people(tree, "Ode", redact_living=False)["matches"]):
             result = ep.evaluate_disambiguation({"candidate_a": one, "candidate_b": other, "notes": "two graves"})
             self.assertIn("birth_year_gap:50y", result["conflicting_facts"][0])
-        ledger = ep.apply_atomic_delta({}, {"operations": [{"op": "add_claim", "notes": "Ann was born here.", **CLAIM}]})["snapshot"]
+        ledger = ep.apply_atomic_delta({}, {"operations": [{"op": "add_claim", "notes": "Ann was born here.", **CLAIM}]})[
+            "snapshot"
+        ]
         self.assertTrue(ep.evaluate_blind_verification(ledger["claims"]["C0001"], PACKET)["accepted"])
 
 

@@ -8,23 +8,28 @@ from dataclasses import replace
 from typing import Any
 
 from .gedcom import (
-    GedcomTree,
-    _extract_text_with_cont,
     _LIVING_FLAG_TAGS,
     _NEGATIVE_MARKERS,
-    _Node,
     _OTHER_EVENT_TAGS,
+    _POINTER_RE,
+    _VITAL_TAGS,
+    GedcomTree,
+    _extract_text_with_cont,
+    _Node,
     _parse_event,
     _parse_name,
-    _POINTER_RE,
     _read_records,
-    _VITAL_TAGS,
 )
 
 _TABLES = {"INDI": "individuals", "FAM": "families", "SOUR": "sources", "NOTE": "notes", "SNOTE": "notes", "OBJE": "media"}
 _EVENTS = {
-    "birth": ("BIRT",), "christening": ("CHR", "BAPM"), "death": ("DEAT",),
-    "burial": ("BURI",), "cremation": ("CREM",), "marriage": ("MARR",), "divorce": ("DIV",),
+    "birth": ("BIRT",),
+    "christening": ("CHR", "BAPM"),
+    "death": ("DEAT",),
+    "burial": ("BURI",),
+    "cremation": ("CREM",),
+    "marriage": ("MARR",),
+    "divorce": ("DIV",),
 }
 
 
@@ -162,9 +167,9 @@ def _event_slots(node: _Node, old: dict[str, Any]) -> dict[int, dict[str, Any]]:
         if child.tag in _LIVING_FLAG_TAGS:
             if child.value.strip().upper() in _NEGATIVE_MARKERS:
                 continue
-        elif child.tag not in _VITAL_TAGS and child.tag not in _OTHER_EVENT_TAGS:
-            continue
-        elif child.tag in ("BURI", "CREM") and _extract_text_with_cont(child).upper() in _NEGATIVE_MARKERS:
+        elif (child.tag not in _VITAL_TAGS and child.tag not in _OTHER_EVENT_TAGS) or (
+            child.tag in ("BURI", "CREM") and _extract_text_with_cont(child).upper() in _NEGATIVE_MARKERS
+        ):
             continue
         slots[i] = next(events)
     return slots
@@ -191,6 +196,7 @@ def _events(node: _Node, old: dict[str, Any], current: dict[str, Any]) -> None:
 
     if events == previous:
         return
+
     # Reserve unchanged occurrences before pairing edits by tag. Removing a census
     # must not attach its vendor fields or citations to the next birth or census.
     def key_for(event: dict[str, Any]) -> tuple[str, ...]:
@@ -206,7 +212,7 @@ def _events(node: _Node, old: dict[str, Any], current: dict[str, Any]) -> None:
         if i not in used:
             by_tag[event["tag"]].append(i)
     wanted: deque[_Node] = deque()
-    for event, match in zip(events, matches):
+    for event, match in zip(events, matches, strict=True):
         tag = event["tag"]
         if match is None and by_tag[tag]:
             match = by_tag[tag].popleft()
@@ -247,7 +253,8 @@ def _alternate_names(node: _Node, old: dict[str, Any], current: dict[str, Any]) 
     if removed:
         primary = next((c for c in node.children if c.tag == "NAME"), None)
         node.children = [
-            c for c in node.children
+            c
+            for c in node.children
             if c.tag != "NAME" or c is primary or _parse_name(_extract_text_with_cont(c), c)[0] not in removed
         ]
     node.children.extend(_field("NAME", name) for name in names if name not in previous)
@@ -278,7 +285,9 @@ def _media(node: _Node, values: list[str]) -> None:
     for value in values:
         if pending[value]:
             pending[value] -= 1
-            children.append(_field("OBJE", value) if _POINTER_RE.fullmatch(value) else _field("OBJE", "", _field("FILE", value)))
+            children.append(
+                _field("OBJE", value) if _POINTER_RE.fullmatch(value) else _field("OBJE", "", _field("FILE", value))
+            )
     node.children = children
 
 
@@ -301,7 +310,7 @@ def _pedigrees(node: _Node, old: dict[str, Any], current: dict[str, Any]) -> Non
         node.children[i] = link
 
 
-def _merge(raw: _Node, old: Any, current: Any) -> _Node:
+def _merge(raw: _Node, old: Any, current: Any) -> _Node:  # noqa: C901 - Merge edits per GEDCOM record tag.
     if raw.tag in ("NOTE", "SNOTE"):
         return _set_value(raw, current)
     record = replace(raw, children=raw.children.copy())
@@ -363,7 +372,7 @@ def _names(person: dict[str, Any]) -> set[str]:
     return {person.get("name") or "", *(person.get("alt_names") or [])} - {""}
 
 
-def _records(tree: GedcomTree, withheld_names: dict[str, set[str]] | None = None) -> Iterator[_Node]:
+def _records(tree: GedcomTree, withheld_names: dict[str, set[str]] | None = None) -> Iterator[_Node]:  # noqa: C901 - Project raw records with edit reconciliation.
     """Read one original projection at a time so edits require no second permanent copy of the tree."""
     known: set[str] = set()
     for name in set(_TABLES.values()):

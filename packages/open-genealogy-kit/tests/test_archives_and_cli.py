@@ -17,17 +17,18 @@ from urllib.parse import urlsplit
 
 from open_genealogy.archives import (
     MAX_RESPONSE_BYTES,
-    _SafeRedirectHandler,
     _enforce_rate_limit,
     _is_forbidden_ip,
     _load_archive_catalog,
     _reset_rate_limits,
+    _SafeRedirectHandler,
     _validate_target_url,
     build_archive_search_urls,
     list_open_archives,
     query_open_archive,
 )
-from open_genealogy.cli import build_parser, main as cli_main
+from open_genealogy.cli import build_parser
+from open_genealogy.cli import main as cli_main
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -56,7 +57,9 @@ class TestArchivesOfflineAndSsrf(unittest.TestCase):
         self.assertIn("familysearch_catalog", uk_ids)  # GLOBAL included
 
     def test_build_archive_search_urls_offline(self) -> None:
-        res = build_archive_search_urls(surname="Alder", given_name="Samuel", birth_year=1871, location="Example State", region="US")
+        res = build_archive_search_urls(
+            surname="Alder", given_name="Samuel", birth_year=1871, location="Example State", region="US"
+        )
         self.assertGreaterEqual(res["count"], 6)
         parameterized = [item for item in res["urls"] if "Alder" in item["url"]]
         self.assertGreaterEqual(len(parameterized), 6)
@@ -105,7 +108,16 @@ class TestArchivesOfflineAndSsrf(unittest.TestCase):
         self.assertEqual(res_rev["error"]["code"], "manual_tos_review_required")
 
     def test_ssrf_url_and_ip_defenses(self) -> None:
-        for ip in ("127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "::ffff:127.0.0.1"):
+        for ip in (
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+        ):
             self.assertTrue(_is_forbidden_ip(ip), f"Expected {ip} to be forbidden")
         self.assertFalse(_is_forbidden_ip("93.184.216.34"))
 
@@ -153,11 +165,65 @@ class TestArchivesOfflineAndSsrf(unittest.TestCase):
 
     def test_mocked_online_queries_for_all_five_api_archives(self) -> None:
         payloads = {
-            "loc_chronicling_america": {"results": [{"title": "Willow Creek Gazette", "date": "1899", "url": "https://www.loc.gov/item/1", "location": ["example"]}]},
-            "open_archives_nl": {"response": {"docs": [{"identifier": "oa-1", "personname": "Jan Bakker", "eventtype": "Geboorte", "eventplace": "Utrecht", "eventdate": "1871", "archive": "Het Utrechts Archief", "url": "https://www.openarchieven.nl/hua:oa-1"}]}},
-            "nara_catalog": {"body": {"hits": {"hits": [{"_source": {"record": {"naId": "1001", "title": "Synthetic Census Roll", "levelOfDescription": "fileUnit"}}}]}}},
-            "wikitree_api": [{"matches": [{"Name": "Alder-1", "LongName": "Samuel Alder", "BirthDate": "1871-02-11", "DeathDate": "1945-01-01"}]}],
-            "wikidata_entities": {"search": [{"id": "Q999999", "label": "Willow Creek", "description": "synthetic place", "concepturi": "https://www.wikidata.org/entity/Q999999"}]},
+            "loc_chronicling_america": {
+                "results": [
+                    {
+                        "title": "Willow Creek Gazette",
+                        "date": "1899",
+                        "url": "https://www.loc.gov/item/1",
+                        "location": ["example"],
+                    }
+                ]
+            },
+            "open_archives_nl": {
+                "response": {
+                    "docs": [
+                        {
+                            "identifier": "oa-1",
+                            "personname": "Jan Bakker",
+                            "eventtype": "Geboorte",
+                            "eventplace": "Utrecht",
+                            "eventdate": "1871",
+                            "archive": "Het Utrechts Archief",
+                            "url": "https://www.openarchieven.nl/hua:oa-1",
+                        }
+                    ]
+                }
+            },
+            "nara_catalog": {
+                "body": {
+                    "hits": {
+                        "hits": [
+                            {
+                                "_source": {
+                                    "record": {
+                                        "naId": "1001",
+                                        "title": "Synthetic Census Roll",
+                                        "levelOfDescription": "fileUnit",
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            },
+            "wikitree_api": [
+                {
+                    "matches": [
+                        {"Name": "Alder-1", "LongName": "Samuel Alder", "BirthDate": "1871-02-11", "DeathDate": "1945-01-01"}
+                    ]
+                }
+            ],
+            "wikidata_entities": {
+                "search": [
+                    {
+                        "id": "Q999999",
+                        "label": "Willow Creek",
+                        "description": "synthetic place",
+                        "concepturi": "https://www.wikidata.org/entity/Q999999",
+                    }
+                ]
+            },
         }
         for aid, body in payloads.items():
             raw = json.dumps(body).encode("utf-8")
@@ -230,7 +296,9 @@ class TestCatalogueFacts(unittest.TestCase):
             self.assertNotIn("1871", url, archive_id)
             self.assertNotIn("Springfield", url, archive_id)
         # The contract names the links that do take the year (three years each way) and the place.
-        self.assertEqual({item["archive_id"] for item in urls if "1868" in item["url"] and "1874" in item["url"]}, {"familysearch_catalog"})
+        self.assertEqual(
+            {item["archive_id"] for item in urls if "1868" in item["url"] and "1874" in item["url"]}, {"familysearch_catalog"}
+        )
         with_place = {item["archive_id"] for item in urls if "Springfield" in item["url"]}
         self.assertEqual(with_place, {"familysearch_catalog", "geonames_gazetteer", "whos_on_first", "osm_nominatim"})
 
@@ -254,10 +322,14 @@ class TestCatalogueFacts(unittest.TestCase):
         self.assertEqual({tuple(item["uses"]) for item in surname_only}, {(), ("surname",)})
 
     def test_five_tribes_links_search_the_series_that_holds_names(self) -> None:
-        urls = {item["archive_id"]: item["url"] for item in build_archive_search_urls(surname="Alder", given_name="Samuel")["urls"]}
+        urls = {
+            item["archive_id"]: item["url"] for item in build_archive_search_urls(surname="Alder", given_name="Samuel")["urls"]
+        }
         # 608958 (Final Rolls) holds 5 catalog records, 251747 (enrollment cards) 71,556, 301643 (Guion Miller) 45,961.
         self.assertEqual(urls["nara_dawes_five_tribes"], "https://catalog.archives.gov/search?q=Samuel%20Alder%20251747")
-        self.assertEqual(urls["nara_guion_miller_eastern_cherokee"], "https://catalog.archives.gov/search?q=Samuel%20Alder%20301643")
+        self.assertEqual(
+            urls["nara_guion_miller_eastern_cherokee"], "https://catalog.archives.gov/search?q=Samuel%20Alder%20301643"
+        )
         for archive_id in ("nara_dawes_five_tribes", "nara_guion_miller_eastern_cherokee"):
             self.assertIn("see the terms in the entry nara_catalog", self.by_id[archive_id]["license_tos"])
 
@@ -312,7 +384,11 @@ class TestCatalogueFacts(unittest.TestCase):
         counts = re.findall(r"(\d+) archives and directories", text)
         self.assertGreaterEqual(len(counts), 2)
         self.assertEqual(set(counts), {str(len(released))})
-        blocked = {entry["name"].split(" — ")[0].split(" (")[0].split(" / ")[0] for entry in self.by_id.values() if entry["automation_prohibited"]}
+        blocked = {
+            entry["name"].split(" — ")[0].split(" (")[0].split(" / ")[0]
+            for entry in self.by_id.values()
+            if entry["automation_prohibited"]
+        }
         line = next(line for line in text.splitlines() if "Strict ToS Compliance" in line)
         self.assertEqual(set(re.findall(r"`([^`:]+)`", line)), blocked)
 
@@ -328,9 +404,9 @@ class TestArchiveCsv(unittest.TestCase):
         expected = list_open_archives(region="US", category="newspapers")["archives"]
         self.assertTrue(expected)
         self.assertEqual([row[0] for row in rows], [entry["id"] for entry in expected])
-        self.assertEqual(rows[0][3:], [
-            "; ".join(expected[0]["categories"]), expected[0]["automation_decision"], expected[0]["homepage"]
-        ])
+        self.assertEqual(
+            rows[0][3:], ["; ".join(expected[0]["categories"]), expected[0]["automation_decision"], expected[0]["homepage"]]
+        )
 
     def test_json_wins_over_csv_and_other_commands_refuse_csv(self):
         output = io.StringIO()
@@ -403,7 +479,9 @@ class TestCliEndToEnd(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["total_matches"], 1)
 
-        rc, out, _ = self._run_cli(["--json", "diff", ged, str(FIXTURES / "synthetic_family_70.ged"), "--reference-year", "2026"])
+        rc, out, _ = self._run_cli(
+            ["--json", "diff", ged, str(FIXTURES / "synthetic_family_70.ged"), "--reference-year", "2026"]
+        )
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["summary"]["matched_count"], 2)
 
@@ -487,9 +565,8 @@ class TestCliEndToEnd(unittest.TestCase):
             for argv in abbreviated_invocations:
                 with self.subTest(argv=argv):
                     err = io.StringIO()
-                    with redirect_stderr(err):
-                        with self.assertRaises(SystemExit) as stop:
-                            parser.parse_args(argv)
+                    with redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                        parser.parse_args(argv)
                     self.assertEqual(stop.exception.code, 2, f"{argv} exited with {stop.exception.code}")
                     self.assertIn("unrecognized arguments", err.getvalue())
 

@@ -9,13 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
+
 from open_genealogy import citations
 from open_genealogy_mcp import server
 
-GED = (
-    "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Écho /Fiction/\n"
-    "1 BIRT\n2 DATE 1840\n1 DEAT\n2 DATE 1900\n0 TRLR\n"
-)
+GED = "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n0 @I1@ INDI\n1 NAME Écho /Fiction/\n1 BIRT\n2 DATE 1840\n1 DEAT\n2 DATE 1900\n0 TRLR\n"
 STRUCTURED = "2025-06-18"  # the first version with structuredContent
 DATE_CALL = {"name": "genealogy_parse_date", "arguments": {"raw_date": "1840"}}
 INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -82,6 +80,19 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
             assert data[key] == expected, name
 
 
+def test_injected_modules_are_loaded_once_and_only_for_valid_calls():
+    tree = {"version": "7.0", "individuals": {"@I1@": {"name": "Fixture /One/"}}}
+    loader = Mock(return_value={"gedcom": Mock(parse_gedcom=Mock(return_value=tree))})
+    srv = server.GenealogyMCPServer(core_loader=loader)
+    srv.handle_request(rpc("tools/list"))
+    loader.assert_not_called()
+    for _ in range(2):
+        result = srv.dispatch_tool("gedcom_parse_summary", {"gedcom_text": GED, "redact_living": False})
+        assert result["counts"]["individuals"] == 1
+        assert result["sample_overview"][0]["name"] == "Fixture /One/"
+    loader.assert_called_once_with()
+
+
 @pytest.mark.parametrize("online", [False, True])
 def test_land_search_links_use_the_offline_core_and_feed_citation_format(online, monkeypatch):
     from open_genealogy import build_land_search_links
@@ -94,11 +105,20 @@ def test_land_search_links_use_the_offline_core_and_feed_citation_format(online,
     tool = next(item for item in tools if item["name"] == "land_search_links")
     assert tool["annotations"]["readOnlyHint"] and not tool["annotations"]["openWorldHint"]
     assert tool["inputSchema"]["additionalProperties"] is False
-    args = dict(
-        surname="Fiction", given_name="Test", state="OK", county="Pottawatomie",
-        township="10N", range="3E", section=7, meridian="17", date_from="1890",
-        date_to="1907-12-31", nation="Choctaw", dawes_roll="00000",
-    )
+    args = {
+        "surname": "Fiction",
+        "given_name": "Test",
+        "state": "OK",
+        "county": "Pottawatomie",
+        "township": "10N",
+        "range": "3E",
+        "section": 7,
+        "meridian": "17",
+        "date_from": "1890",
+        "date_to": "1907-12-31",
+        "nation": "Choctaw",
+        "dawes_roll": "00000",
+    }
     assert set(args) == tool["inputSchema"]["properties"].keys()
     response = srv.handle_request(rpc("tools/call", {"name": tool["name"], "arguments": dict(args, section=7.0)}))
     result = response["result"]["structuredContent"]
@@ -106,9 +126,15 @@ def test_land_search_links_use_the_offline_core_and_feed_citation_format(online,
     assert result["county_deeds"][0]["archive_id"] == "us_ok_pottawatomie_deeds"
     stub = result["citation_stub"]
     stub["fields"].update(
-        grantor_or_patentee="Test Fiction", document_type="Patent", county_state="Example County, OK",
-        accession_number="TEST-17", issue_date="1901", repository="Example Archive",
-        legal_land_description="T10N R3E Sec 7", authority="Test Act", land_office="Example",
+        grantor_or_patentee="Test Fiction",
+        document_type="Patent",
+        county_state="Example County, OK",
+        accession_number="TEST-17",
+        issue_date="1901",
+        repository="Example Archive",
+        legal_land_description="T10N R3E Sec 7",
+        authority="Test Act",
+        land_office="Example",
     )
     cited = srv.handle_request(rpc("tools/call", {"name": "citation_format", "arguments": stub}))
     citation = cited["result"]["structuredContent"]
@@ -118,13 +144,16 @@ def test_land_search_links_use_the_offline_core_and_feed_citation_format(online,
 
 def test_land_audit_uses_redaction_and_pagination():
     srv = server.GenealogyMCPServer()
-    text = GED.replace("0 TRLR", (
-        "1 PROP PLSS: Sec 7 T10N R3E\n1 RESI\n2 NOTE Metes and bounds: along the brook\n"
-        "0 @I2@ INDI\n1 NAME Living /Example/\n1 PROP PLSS: Secret parcel\n0 TRLR"
-    ))
+    text = GED.replace(
+        "0 TRLR",
+        (
+            "1 PROP PLSS: Sec 7 T10N R3E\n1 RESI\n2 NOTE Metes and bounds: along the brook\n"
+            "0 @I2@ INDI\n1 NAME Living /Example/\n1 PROP PLSS: Secret parcel\n0 TRLR"
+        ),
+    )
     for offset, system in enumerate(("PLSS", "metes_and_bounds")):
         reply = srv.dispatch_tool("gedcom_validate", {"gedcom_text": text, "offset": offset, "limit": 1})
-        event, = reply["land_events"]
+        (event,) = reply["land_events"]
         assert event["legal_land_description"]["system"] == system
         assert reply["land_events_not_shown"] == 1
         assert "Secret parcel" not in json.dumps(reply)
@@ -291,16 +320,11 @@ def test_http_protocol_per_request():
 
         try:
             for version in server.SUPPORTED_PROTOCOL_VERSIONS:
-                assert (
-                    post(rpc("initialize", {"protocolVersion": version}))["result"]["protocolVersion"]
-                    == version
-                )
+                assert post(rpc("initialize", {"protocolVersion": version}))["result"]["protocolVersion"] == version
                 assert post(INITIALIZED, version) is None
             versions = [*server.SUPPORTED_PROTOCOL_VERSIONS, None]
             with ThreadPoolExecutor(max_workers=4) as pool:
-                futures = [
-                    pool.submit(post, rpc("tools/call", DATE_CALL, i), v) for i, v in enumerate(versions)
-                ]
+                futures = [pool.submit(post, rpc("tools/call", DATE_CALL, i), v) for i, v in enumerate(versions)]
                 for i, future in enumerate(futures):
                     response = future.result()
                     assert response["id"] == i

@@ -4,6 +4,7 @@ import json
 from unittest.mock import Mock, patch
 
 import pytest
+
 from open_genealogy import export_gedcom_text, parse_gedcom
 from open_genealogy_mcp import server
 
@@ -32,10 +33,14 @@ SYNTHETIC = """0 HEAD
 
 
 def call(srv, **args):
-    return srv.handle_request({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": TOOL, "arguments": args},
-    })["result"]
+    return srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": TOOL, "arguments": args},
+        }
+    )["result"]
 
 
 def test_export_is_offline_read_only_and_redacted_by_default(tmp_path, monkeypatch):
@@ -77,17 +82,30 @@ def test_explicit_opt_out_and_branch_parameters(tmp_path):
     path = tmp_path / "synthetic.ged"
     path.write_bytes(SYNTHETIC.encode())
     srv = server.GenealogyMCPServer(allowed_dirs=(tmp_path,))
-    data = srv.dispatch_tool(TOOL, {
-        "gedcom_path": str(path), "gedcom_version": "5.5.1", "redact_living": False,
-        "root_xref": "@P@", "direction": "descendants", "max_generations": 1,
-    })
+    data = srv.dispatch_tool(
+        TOOL,
+        {
+            "gedcom_path": str(path),
+            "gedcom_version": "5.5.1",
+            "redact_living": False,
+            "root_xref": "@P@",
+            "direction": "descendants",
+            "max_generations": 1,
+        },
+    )
     assert "2 VERS 5.5.1" in data["gedcom"]
     assert "1 _ADDRESS Private" in data["gedcom"] and "0 @LivingAliceSmith@ INDI" in data["gedcom"]
     assert data["redacted_individuals"] == 0
-    branch = srv.dispatch_tool(TOOL, {
-        "gedcom_path": str(path), "root_xref": "@P@", "direction": "ancestors",
-        "reference_year": 2026, "max_lifespan": 150,
-    })
+    branch = srv.dispatch_tool(
+        TOOL,
+        {
+            "gedcom_path": str(path),
+            "root_xref": "@P@",
+            "direction": "ancestors",
+            "reference_year": 2026,
+            "max_lifespan": 150,
+        },
+    )
     assert branch["redacted_individuals"] == branch["counts"]["individuals"] == 1
     assert branch["counts"]["families"] == 0 and "Vera" not in branch["gedcom"]
     assert list(tmp_path.iterdir()) == [path] and path.read_bytes() == SYNTHETIC.encode()
@@ -97,13 +115,26 @@ def test_explicit_opt_out_and_branch_parameters(tmp_path):
     assert http.dispatch_tool(TOOL, {"gedcom_text": SYNTHETIC})["redact_living"]
 
 
-@pytest.mark.parametrize("field,value", [
-    ("output_path", "stolen.ged"), ("overwrite", True), ("gedcom_version", "7"),
-    ("max_generations", -1), ("max_generations", True), ("max_generations", 21),
-    ("direction", "all"), ("root_xref", " "), ("redact_living", "false"), ("redact_living", 0),
-    ("reference_year", 5000), ("max_lifespan", 80), ("offset", -2), ("offset", False),
-    ("gedcom_path", "and-a-second-input.ged"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("output_path", "stolen.ged"),
+        ("overwrite", True),
+        ("gedcom_version", "7"),
+        ("max_generations", -1),
+        ("max_generations", True),
+        ("max_generations", 21),
+        ("direction", "all"),
+        ("root_xref", " "),
+        ("redact_living", "false"),
+        ("redact_living", 0),
+        ("reference_year", 5000),
+        ("max_lifespan", 80),
+        ("offset", -2),
+        ("offset", False),
+        ("gedcom_path", "and-a-second-input.ged"),
+    ],
+)
 def test_bad_parameters_rejected_before_loading_core(field, value):
     loader = Mock(side_effect=AssertionError)
     with pytest.raises(server.InvalidToolParamsError, match=field):
@@ -175,9 +206,11 @@ def test_pages_bound_escaped_unicode_and_reassemble_exactly(unit):
 
 
 def test_large_warning_counts_remain_exact_and_bounded():
-    text = "0 HEAD\n" + "".join(
-        f"0 @Name{i}@ INDI\n1 DEAT Y\n1 _UNLISTED secret\n1 UNLISTED secret\n" for i in range(1500)
-    ) + "0 TRLR\n"
+    text = (
+        "0 HEAD\n"
+        + "".join(f"0 @Name{i}@ INDI\n1 DEAT Y\n1 _UNLISTED secret\n1 UNLISTED secret\n" for i in range(1500))
+        + "0 TRLR\n"
+    )
     result = server.GenealogyMCPServer().dispatch_tool(TOOL, {"gedcom_text": text})
     stripped = [w for w in result["warnings"] if w["code"] == "stripped_tags"]
     assert sum(w["count"] for w in stripped) == 3000

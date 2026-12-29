@@ -6,6 +6,7 @@ import json
 import threading
 
 import pytest
+
 from open_genealogy_mcp import __version__, server
 
 NEW = "2026-07-28"

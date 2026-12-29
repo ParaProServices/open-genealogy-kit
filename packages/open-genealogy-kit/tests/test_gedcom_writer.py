@@ -24,10 +24,12 @@ def unredacted(text: str, version: str = "7.0", **options) -> str:
 
 class RetentionTests(unittest.TestCase):
     def test_raw_nodes_are_shared_ordered_and_private(self):
-        tree = parse_gedcom(document(
-            "1 NOTE HeaderSentinel\n0 @I 1@ INDI\n1 _X VendorSentinel@@home\n2 _Y Nest\n"
-            "1 NAME Iris /Fable/\n0 @F 2@ FAM\n1 CHIL @I 1@\n0 @A@ REPO\n1 NAME RepoSentinel"
-        ))
+        tree = parse_gedcom(
+            document(
+                "1 NOTE HeaderSentinel\n0 @I 1@ INDI\n1 _X VendorSentinel@@home\n2 _Y Nest\n"
+                "1 NAME Iris /Fable/\n0 @F 2@ FAM\n1 CHIL @I 1@\n0 @A@ REPO\n1 NAME RepoSentinel"
+            )
+        )
         self.assertEqual([n.tag for n in tree.raw_nodes], ["HEAD", "INDI", "FAM", "REPO", "TRLR"])
         self.assertIs(tree.raw_header, tree.raw_nodes[0])
         person = tree.raw_by_xref[resolve_xref(tree, "@I 1@")]
@@ -117,7 +119,7 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual([w["count"] for w in restored["warnings"] if w["code"] == "schema"], [3])
         self.assertIn("1 SOUR Synthetic\n2 VERS 4", text)
         self.assertIn("1 LANG en", text)
-        self.assertEqual(text[text.index("0 @U@"):], original[original.index("0 @U@"):])
+        self.assertEqual(text[text.index("0 @U@") :], original[original.index("0 @U@") :])
 
     def test_synthesized_ids_cannot_steal_a_valid_pointer_or_an_escaped_literal(self):
         text = document(
@@ -150,8 +152,7 @@ class RetentionTests(unittest.TestCase):
             "0 @U@ SUBM\n1 NAME Submitter\n0 @I@ INDI\n1 NAME Example\n0 TRLR\n"
         )
         modern = document(
-            "1 SOUR Example\n1 SCHMA\n2 TAG _QUAL https://example.test/qual\n"
-            "1 LANG en\n0 @I@ INDI\n1 _QUAL yes", "7.0"
+            "1 SOUR Example\n1 SCHMA\n2 TAG _QUAL https://example.test/qual\n1 LANG en\n0 @I@ INDI\n1 _QUAL yes", "7.0"
         )
         for text, version in ((legacy, "5.5.1"), (modern, "7.0")):
             with self.subTest(version=version):
@@ -169,9 +170,12 @@ class RetentionTests(unittest.TestCase):
         self.assertIn("2 TAG _SCHMA https://github.com/ParaProServices/open-genealogy-kit#gedcom7-ext-_SCHMA", text)
 
     def test_generated_submitter_cannot_capture_an_existing_record_or_a_dangling_link(self):
-        tree = parse_gedcom(document(
-            "0 @SUBM1@ INDI\n1 SUBM @SUBM2@\n2 NOTE Bad link\n0 @SECOND@ INDI", "7.0",
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @SUBM1@ INDI\n1 SUBM @SUBM2@\n2 NOTE Bad link\n0 @SECOND@ INDI",
+                "7.0",
+            )
+        )
         output = export_gedcom_text(tree, gedcom_version="5.5.1", redact_living=False)
         self.assertIn("1 SUBM @SUBM3@", output["gedcom"])
         self.assertIn("0 @SUBM3@ SUBM\n1 NAME Unknown", output["gedcom"])
@@ -179,10 +183,12 @@ class RetentionTests(unittest.TestCase):
         self.assertNotIn("@SUBM2@", output["gedcom"])
 
     def test_malformed_child_and_unsupported_calendar_warnings_are_generic(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 BIRT\n2 DATE @#DROMAN@ 1700\n1 NOTE Start\n2 CONT End\n"
-            "3 _MISPLACED DetailSentinel\n1 ? DamagedSentinel\n2 NOTE LostSentinel"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 BIRT\n2 DATE @#DROMAN@ 1700\n1 NOTE Start\n2 CONT End\n"
+                "3 _MISPLACED DetailSentinel\n1 ? DamagedSentinel\n2 NOTE LostSentinel"
+            )
+        )
         result = export_gedcom_text(tree, redact_living=False)
         warnings = {w["code"]: w["count"] for w in result["warnings"]}
         self.assertEqual(warnings["calendar"], 1)
@@ -230,7 +236,7 @@ class CalendarAndPayloadTests(unittest.TestCase):
             "1 NOTE @@mail@@home @#DJULIAN@ @#DFRENCH R@ @#DHEBREW@ @#DGREGORIAN@ @#DROMAN@ @#DUNKNOWN@"
         )
         legacy = unredacted(text, "5.5.1")
-        self.assertIn(text[text.index("0 @I@"):text.index("0 TRLR")], legacy)
+        self.assertIn(text[text.index("0 @I@") : text.index("0 TRLR")], legacy)
         new = unredacted(text)
         self.assertIn("DATE BET JULIAN 1700 AND GREGORIAN 1750", new)
         self.assertIn("NOTE @@mail@home @#DJULIAN@", new)
@@ -239,7 +245,8 @@ class CalendarAndPayloadTests(unittest.TestCase):
     def test_calendar_keywords_in_phrases_are_text(self):
         text = document(
             "0 @P@ INDI\n1 BIRT\n2 DATE INT JULIAN 1700 (according to Julian Fable)\n"
-            "1 RESI\n2 DATE FROM HEBREW 5650 TO GREGORIAN 1910\n1 NOTE Julian and Hebrew", "7.0"
+            "1 RESI\n2 DATE FROM HEBREW 5650 TO GREGORIAN 1910\n1 NOTE Julian and Hebrew",
+            "7.0",
         )
         legacy = unredacted(text, "5.5.1")
         self.assertIn("2 DATE INT @#DJULIAN@ 1700 (according to Julian Fable)", legacy)
@@ -310,7 +317,7 @@ class CalendarAndPayloadTests(unittest.TestCase):
             conc_indices = [i for i, line in enumerate(lines) if line.startswith("2 CONC ")]
             self.assertGreater(len(conc_indices), 1)
             for idx in conc_indices:
-                self.assertFalse(lines[idx][len("2 CONC "):].startswith(" "), lines[idx])
+                self.assertFalse(lines[idx][len("2 CONC ") :].startswith(" "), lines[idx])
                 self.assertFalse(lines[idx - 1].endswith(" "), lines[idx - 1])
             self.assertEqual(parse_gedcom(wrapped).individuals["@I@"]["notes"], [prose])
         # Fallback when a run has no non-space boundary (all spaces): still respects byte limit.
@@ -325,9 +332,8 @@ class CalendarAndPayloadTests(unittest.TestCase):
             "1 _" + "X" * 248,
             "".join(f"{level} _X\n" for level in range(1, 99)) + "99 NOTE " + "é" * 300,
         ):
-            with self.subTest(length=len(detail)):
-                with self.assertRaisesRegex(ValueError, "limit"):
-                    unredacted(document("0 @P@ INDI\n" + detail, "7.0"), "5.5.1")
+            with self.subTest(length=len(detail)), self.assertRaisesRegex(ValueError, "limit"):
+                unredacted(document("0 @P@ INDI\n" + detail, "7.0"), "5.5.1")
 
     def test_multibyte_wrapping_doubled_ats_blank_lines_and_spaces(self):
         first = "é🦉漢" * 100 + "@home@@odd  "
@@ -363,7 +369,9 @@ class CalendarAndPayloadTests(unittest.TestCase):
                 self.assertIn(f"1 NOTE {value}\n2 CONT @@plain@@", unredacted(text, "5.5.1"))
 
     def test_leading_at_literal_matching_a_pointer_and_multiple_continuations(self):
-        original = document("0 @I@ INDI\n1 NOTE @@N@@\n1 NOTE @N@\n1 NOTE first  \n2 CONC second\n2 CONT @@abc@@\n0 @N@ NOTE Text")
+        original = document(
+            "0 @I@ INDI\n1 NOTE @@N@@\n1 NOTE @N@\n1 NOTE first  \n2 CONC second\n2 CONT @@abc@@\n0 @N@ NOTE Text"
+        )
         new = unredacted(original)
         self.assertIn("1 NOTE @@N@\n1 SNOTE @N@\n1 NOTE first  second\n2 CONT @@abc@\n", new)
         restored = unredacted(new, "5.5.1")
@@ -519,8 +527,19 @@ class RedactionTests(unittest.TestCase):
                 for rendered in (text, json.dumps(result["warnings"])):
                     self.assertEqual(rendered.count("@LivingAliceSmith@"), 0)
                     for forbidden in (
-                        "Alice", "Smith", "Zippy", "Bert", "Bramble", "Sentinel", "example.test",
-                        "1998", "2016", "@OldAda@", "@Nobody@", "Missing", "_SECRET",
+                        "Alice",
+                        "Smith",
+                        "Zippy",
+                        "Bert",
+                        "Bramble",
+                        "Sentinel",
+                        "example.test",
+                        "1998",
+                        "2016",
+                        "@OldAda@",
+                        "@Nobody@",
+                        "Missing",
+                        "_SECRET",
                     ):
                         self.assertNotIn(forbidden.casefold(), rendered.casefold(), rendered)
                 warnings = result["warnings"]
@@ -579,10 +598,13 @@ class RedactionTests(unittest.TestCase):
             self.assertNotIn(item, text)
 
     def test_redacted_downgrade_cannot_reintroduce_vendor_fields(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 DEAT Y\n1 BURI N  \n2 RESN privacy\n2 PLAC Secret\n"
-            "1 EXID registry-77\n2 TYPE https://example.test/id\n1 _EXID PrivateSentinel", "7.0"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 DEAT Y\n1 BURI N  \n2 RESN privacy\n2 PLAC Secret\n"
+                "1 EXID registry-77\n2 TYPE https://example.test/id\n1 _EXID PrivateSentinel",
+                "7.0",
+            )
+        )
         result = export_gedcom_text(tree, gedcom_version="5.5.1")
         self.assertIn("1 BURI N\n1 REFN registry-77\n2 TYPE https://example.test/id", result["gedcom"])
         self.assertNotRegex(result["gedcom"], r"(?m)^\d+ _")
@@ -622,8 +644,11 @@ class RedactionTests(unittest.TestCase):
         for marker, spouse in (("1 RESN confidential\n", "1 DEAT Y\n"), ("", "")):
             with self.subTest(marker=marker):
                 raw = document(
-                    "0 @A@ INDI\n1 DEAT Y\n0 @B@ INDI\n" + spouse + "0 @F@ FAM\n" + marker +
-                    "1 HUSB @A@\n2 NOTE Secret\n1 WIFE @B@\n2 RELA Secret\n1 DIV\n2 DATE 1901\n1 NOTE Secret"
+                    "0 @A@ INDI\n1 DEAT Y\n0 @B@ INDI\n"
+                    + spouse
+                    + "0 @F@ FAM\n"
+                    + marker
+                    + "1 HUSB @A@\n2 NOTE Secret\n1 WIFE @B@\n2 RELA Secret\n1 DIV\n2 DATE 1901\n1 NOTE Secret"
                 )
                 result = export_gedcom_text(parse_gedcom(raw))
                 self.assertIn("0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n0 ", result["gedcom"])
@@ -631,10 +656,11 @@ class RedactionTests(unittest.TestCase):
                 self.assertNotIn("1901", result["gedcom"])
 
     def test_missing_and_mistyped_pointers_drop_their_qualifiers_even_unredacted(self):
-        tags = "HUSB WIFE CHIL FAMC FAMS ASSO ALIA SOUR NOTE SNOTE OBJE REPO SUBM".split()
+        tags = ["HUSB", "WIFE", "CHIL", "FAMC", "FAMS", "ASSO", "ALIA", "SOUR", "NOTE", "SNOTE", "OBJE", "REPO", "SUBM"]
         text = document(
-            "0 @A@ INDI\n1 DEAT Y\n" + "".join(f"1 {tag} @ABSENT@\n2 NOTE PrivateDetails\n" for tag in tags) +
-            "1 SOUR @A@\n2 PAGE PrivateDetails\n1 FAMC @S@\n0 @S@ SOUR\n1 TITL Example"
+            "0 @A@ INDI\n1 DEAT Y\n"
+            + "".join(f"1 {tag} @ABSENT@\n2 NOTE PrivateDetails\n" for tag in tags)
+            + "1 SOUR @A@\n2 PAGE PrivateDetails\n1 FAMC @S@\n0 @S@ SOUR\n1 TITL Example"
         )
         for redact in (False, True):
             result = export_gedcom_text(parse_gedcom(text), redact_living=redact)
@@ -651,34 +677,41 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual([w["count"] for w in result["warnings"] if w["code"] == "parse_warnings"], [1])
 
     def test_every_spouse_in_the_raw_family_counts(self):
-        tree = parse_gedcom(document(
-            "0 @A@ INDI\n1 DEAT Y\n0 @B@ INDI\n1 DEAT Y\n0 @L@ INDI\n1 NAME Laurie /Fable/\n"
-            "0 @F@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 WIFE @L@\n2 NOTE Secret\n1 MARR\n2 DATE 2008\n1 NOTE PrivateMeeting"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @A@ INDI\n1 DEAT Y\n0 @B@ INDI\n1 DEAT Y\n0 @L@ INDI\n1 NAME Laurie /Fable/\n"
+                "0 @F@ FAM\n1 HUSB @A@\n1 WIFE @B@\n1 WIFE @L@\n2 NOTE Secret\n1 MARR\n2 DATE 2008\n1 NOTE PrivateMeeting"
+            )
+        )
         result = export_gedcom_text(tree)
         self.assertIn("0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 WIFE @I3@\n0 ", result["gedcom"])
         for item in ("Secret", "2008", "PrivateMeeting", "Laurie"):
             self.assertNotIn(item, json.dumps(result))
 
     def test_living_child_family_retains_only_public_event_details_and_bare_source_links(self):
-        tree = parse_gedcom(document(
-            "0 @A@ INDI\n1 DEAT Y\n0 @L@ INDI\n1 NAME Laurie /Fable/\n"
-            "0 @F@ FAM\n1 HUSB @A@\n2 DATE SecretDetail\n1 CHIL @L@\n1 MARR SecretValue\n"
-            "2 DATE 1899\n2 PLAC SecretPlace\n3 RESN privacy\n2 SOUR @S@\n3 PAGE SecretPage\n"
-            "1 DIV\n2 RESN privacy\n2 DATE SecretYear\n0 @S@ SOUR\n1 TITL Register"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @A@ INDI\n1 DEAT Y\n0 @L@ INDI\n1 NAME Laurie /Fable/\n"
+                "0 @F@ FAM\n1 HUSB @A@\n2 DATE SecretDetail\n1 CHIL @L@\n1 MARR SecretValue\n"
+                "2 DATE 1899\n2 PLAC SecretPlace\n3 RESN privacy\n2 SOUR @S@\n3 PAGE SecretPage\n"
+                "1 DIV\n2 RESN privacy\n2 DATE SecretYear\n0 @S@ SOUR\n1 TITL Register"
+            )
+        )
         result = export_gedcom_text(tree)
         self.assertIn("1 MARR\n2 DATE 1899\n2 SOUR @S1@\n0 @S1@ SOUR", result["gedcom"])
         self.assertNotIn("Secret", json.dumps(result))
 
     def test_mixed_case_text_bad_links_and_legacy_email_in_a_modern_file(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 RESN locked\n1 FAMS @F@\n"
-            "1 NOTE The book of Alice\n1 ASSO private text\n2 NOTE private text\n"
-            "1 ALIA @@LivingAlias@\n2 RELA private text\n1 FACT @L@\n2 TYPE private text\n"
-            "1 NOTE Address ordinary@@example.test\n1 NOTE Public\n2 CONT private text\n3 RESN privacy\n"
-            "0 @L@ INDI\n1 NAME Alice /Smith/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@", "7.0",
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 RESN locked\n1 FAMS @F@\n"
+                "1 NOTE The book of Alice\n1 ASSO private text\n2 NOTE private text\n"
+                "1 ALIA @@LivingAlias@\n2 RELA private text\n1 FACT @L@\n2 TYPE private text\n"
+                "1 NOTE Address ordinary@@example.test\n1 NOTE Public\n2 CONT private text\n3 RESN privacy\n"
+                "0 @L@ INDI\n1 NAME Alice /Smith/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@",
+                "7.0",
+            )
+        )
         result = export_gedcom_text(tree)
         text = result["gedcom"]
         for item in ("alice", "private text", "LivingAlias", "example.test", "1 FACT"):
@@ -687,13 +720,16 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("1 NOTE Public", text)
 
     def test_free_text_in_dates_and_paths_is_scrubbed_but_a_calendar_is_not_a_name(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Clara /Fable/\n1 DEAT Y\n1 FAMS @F@\n1 BIRT\n2 DATE JULIAN 5 MAY 1700\n"
-            "1 RESI\n2 DATE INT 1880 (from Alice)\n1 NOTE Asked %41lice\n1 NOTE Asked mail%40example.test\n"
-            "1 EXID https://example.test/FamilyOfAlice\n1 OBJE @O@\n0 @O@ OBJE\n1 FILE Photos/ALBUMAlice.jpg\n"
-            "0 @L@ INDI\n1 NAME Alice /Flint/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@\n"
-            "0 @J@ INDI\n1 NAME Julian /May/", "7.0"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 NAME Clara /Fable/\n1 DEAT Y\n1 FAMS @F@\n1 BIRT\n2 DATE JULIAN 5 MAY 1700\n"
+                "1 RESI\n2 DATE INT 1880 (from Alice)\n1 NOTE Asked %41lice\n1 NOTE Asked mail%40example.test\n"
+                "1 EXID https://example.test/FamilyOfAlice\n1 OBJE @O@\n0 @O@ OBJE\n1 FILE Photos/ALBUMAlice.jpg\n"
+                "0 @L@ INDI\n1 NAME Alice /Flint/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@\n"
+                "0 @J@ INDI\n1 NAME Julian /May/",
+                "7.0",
+            )
+        )
         for version, calendar in (("7.0", "JULIAN"), ("5.5.1", "@#DJULIAN@")):
             with self.subTest(version=version):
                 result = export_gedcom_text(tree, gedcom_version=version)
@@ -787,11 +823,13 @@ class RedactionTests(unittest.TestCase):
                 self.assertIn("1 NAME Alice /Marsh/", text)
 
     def test_one_word_surname_correction_does_not_wipe_places_or_notes(self):
-        tree = parse_gedcom(document(
-            "0 @I1@ INDI\n1 NAME /Smith/\n1 DEAT Y\n"
-            "0 @I2@ INDI\n1 NAME Mary /Smith/\n1 BIRT\n2 DATE 1880\n2 PLAC Fort Smith, Arkansas\n1 DEAT Y\n"
-            "1 NOTE Mary Smith kept the Smith farm."
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @I1@ INDI\n1 NAME /Smith/\n1 DEAT Y\n"
+                "0 @I2@ INDI\n1 NAME Mary /Smith/\n1 BIRT\n2 DATE 1880\n2 PLAC Fort Smith, Arkansas\n1 DEAT Y\n"
+                "1 NOTE Mary Smith kept the Smith farm."
+            )
+        )
         tree.individuals["@I1@"]["name"] = "John /Smith/"
         text = export_gedcom_text(tree)["gedcom"]
         self.assertIn("2 PLAC Fort Smith, Arkansas\n", text)
@@ -812,13 +850,15 @@ class RedactionTests(unittest.TestCase):
                 self.assertNotIn("Smith", text)
 
         # B: Living son Thomas renamed to Tomasz /Quill/ with dead John /Thomas/ elsewhere still redacts after kin word.
-        tree_b = parse_gedcom(document(
-            "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
-            "1 NOTE His son Thomas lives at 12 Elm Street, Tulsa.\n"
-            "0 @I2@ INDI\n1 NAME Thomas /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
-            "0 @I3@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1870\n1 DEAT Y\n"
-            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@"
-        ))
+        tree_b = parse_gedcom(
+            document(
+                "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+                "1 NOTE His son Thomas lives at 12 Elm Street, Tulsa.\n"
+                "0 @I2@ INDI\n1 NAME Thomas /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+                "0 @I3@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1870\n1 DEAT Y\n"
+                "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@"
+            )
+        )
         tree_b.individuals["@I2@"]["name"] = "Tomasz /Quill/"
         for version in ("5.5.1", "7.0"):
             with self.subTest(case="B", version=version):
@@ -878,12 +918,14 @@ class RedactionTests(unittest.TestCase):
         self.assert_linked(text)
 
     def test_old_names_and_private_aliases_are_scrubbed_from_other_records_after_edits(self):
-        tree = parse_gedcom(document(
-            "0 @D@ INDI\n1 NAME Public /Fable/\n1 NAME Willow /Fable/\n2 RESN confidential\n1 DEAT Y\n"
-            "1 NOTE Alias Willow Fable\n1 NOTE Artist Alice Smith\n1 NOTE From Revised Example\n"
-            "1 SOUR @S@\n2 DATA\n3 TEXT Typed by Nora Branch\n0 @S@ SOUR\n1 TITL Notes by Willow\n"
-            "0 @L@ INDI\n1 NAME Alice /Smith/\n0 @N@ INDI\n1 NAME Nora /Branch/"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @D@ INDI\n1 NAME Public /Fable/\n1 NAME Willow /Fable/\n2 RESN confidential\n1 DEAT Y\n"
+                "1 NOTE Alias Willow Fable\n1 NOTE Artist Alice Smith\n1 NOTE From Revised Example\n"
+                "1 SOUR @S@\n2 DATA\n3 TEXT Typed by Nora Branch\n0 @S@ SOUR\n1 TITL Notes by Willow\n"
+                "0 @L@ INDI\n1 NAME Alice /Smith/\n0 @N@ INDI\n1 NAME Nora /Branch/"
+            )
+        )
         tree.individuals["@L@"]["name"] = "Revised Example"
         del tree.individuals["@N@"]
         for version in ("7.0", "5.5.1"):
@@ -914,7 +956,9 @@ class BranchAndEditTests(unittest.TestCase):
         ]
         for root, way, generations, people, families in cases:
             with self.subTest(root=root, way=way, generations=generations):
-                report = export_gedcom_text(tree, root_xref=root, direction=way, max_generations=generations, redact_living=False)
+                report = export_gedcom_text(
+                    tree, root_xref=root, direction=way, max_generations=generations, redact_living=False
+                )
                 text = report["gedcom"]
                 part = parse_gedcom(text)
                 self.assertEqual(set(part.individuals), {f"@I{i}@" for i in people})
@@ -923,10 +967,12 @@ class BranchAndEditTests(unittest.TestCase):
                 self.assertFalse(set(re.findall(r"^1 [A-Z]+ (@[^@\n]+@)$", text, re.M)) - part.raw_by_xref.keys())
 
     def test_one_sided_links_disproven_links_cycles_and_renamed_root(self):
-        tree = parse_gedcom(document(
-            "0 @Odd Root@ INDI\n1 FAMS @F@\n1 FAMC @G@\n0 @B@ INDI\n1 FAMC @F@\n1 FAMS @G@\n"
-            "0 @C@ INDI\n1 FAMC @F@\n2 STAT disproven\n0 @F@ FAM\n1 CHIL @C@\n0 @G@ FAM"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @Odd Root@ INDI\n1 FAMS @F@\n1 FAMC @G@\n0 @B@ INDI\n1 FAMC @F@\n1 FAMS @G@\n"
+                "0 @C@ INDI\n1 FAMC @F@\n2 STAT disproven\n0 @F@ FAM\n1 CHIL @C@\n0 @G@ FAM"
+            )
+        )
         for direction in ("ancestors", "descendants", "both"):
             exported = export_gedcom_text(tree, root_xref="@Odd Root@", direction=direction, redact_living=False)
             self.assertEqual(exported["counts"]["individuals"], 2)
@@ -948,10 +994,17 @@ class BranchAndEditTests(unittest.TestCase):
     def test_invalid_options_and_ambiguous_records_fail_closed(self):
         tree = parse_gedcom(MIXED)
         for keywords in (
-            {"direction": "sideways"}, {"gedcom_version": "5.5"}, {"max_lifespan": 109},
-            {"redact_living": 0}, {"redact_living": None}, {"redact_living": "false"},
-            {"max_generations": -1}, {"max_generations": True}, {"max_generations": 21},
-            {"root_xref": ""}, {"root_xref": "@PrivateUnknown@"},
+            {"direction": "sideways"},
+            {"gedcom_version": "5.5"},
+            {"max_lifespan": 109},
+            {"redact_living": 0},
+            {"redact_living": None},
+            {"redact_living": "false"},
+            {"max_generations": -1},
+            {"max_generations": True},
+            {"max_generations": 21},
+            {"root_xref": ""},
+            {"root_xref": "@PrivateUnknown@"},
         ):
             with self.subTest(keywords=keywords):
                 with self.assertRaises((TypeError, ValueError)) as error:
@@ -963,14 +1016,16 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertNotIn("Sensitive", str(error.exception))
 
     def test_edits_preserve_unknown_fields_and_the_preferred_event_qualifiers(self):
-        tree = parse_gedcom(document(
-            "0 @I@ INDI\n1 NAME Ori /Example/\n2 GIVN Ori\n2 SURN Example\n2 _META tag\n1 NAME Alt /Name/\n"
-            "1 BIRT\n2 NOTE first stub\n1 BIRT\n2 DATE 1870\n2 PLAC Field\n2 _VENDOR untouched\n"
-            "2 SOUR @S@\n3 PAGE Sheet\n3 DATA\n4 TEXT detail\n3 QUAY 2\n1 DEAT Y\n1 _ORIGINAL yes\n"
-            "1 FAMS @F@\n1 NOTE @N@\n1 _EXID old-id\n1 SOUR @S@\n2 PAGE 1\n"
-            "0 @F@ FAM\n1 HUSB @I@\n1 MARR\n2 DATE 1890\n0 @S@ SOUR\n1 TITL Old\n1 _EXTRA more\n"
-            "0 @N@ NOTE Old note\n1 CONT continuation\n0 @O@ OBJE\n1 FILE photo.jpg\n2 FORM jpg"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @I@ INDI\n1 NAME Ori /Example/\n2 GIVN Ori\n2 SURN Example\n2 _META tag\n1 NAME Alt /Name/\n"
+                "1 BIRT\n2 NOTE first stub\n1 BIRT\n2 DATE 1870\n2 PLAC Field\n2 _VENDOR untouched\n"
+                "2 SOUR @S@\n3 PAGE Sheet\n3 DATA\n4 TEXT detail\n3 QUAY 2\n1 DEAT Y\n1 _ORIGINAL yes\n"
+                "1 FAMS @F@\n1 NOTE @N@\n1 _EXID old-id\n1 SOUR @S@\n2 PAGE 1\n"
+                "0 @F@ FAM\n1 HUSB @I@\n1 MARR\n2 DATE 1890\n0 @S@ SOUR\n1 TITL Old\n1 _EXTRA more\n"
+                "0 @N@ NOTE Old note\n1 CONT continuation\n0 @O@ OBJE\n1 FILE photo.jpg\n2 FORM jpg"
+            )
+        )
         before = copy.deepcopy(tree.raw_nodes)
         person = tree.individuals["@I@"]
         person["name"] = "Edited Sample"
@@ -1012,13 +1067,23 @@ class BranchAndEditTests(unittest.TestCase):
 
     def test_new_normalized_tree_with_event_citation_and_external_id(self):
         tree = GedcomTree(
-            individuals={"@P@": {
-                "given_name": "Vera", "surname": "Fiction", "sex": "F",
-                "birth": {"date": "1850", "place": "Sample", "sources": [
-                    {"xref": "@S@", "page": "folio 8", "data": {"text": "Line one\nLine two"}, "quay": 0},
-                ]},
-                "death_year": 1900, "external_ids": ["https://example.test/ABC"], "notes": ["@N@"],
-            }},
+            individuals={
+                "@P@": {
+                    "given_name": "Vera",
+                    "surname": "Fiction",
+                    "sex": "F",
+                    "birth": {
+                        "date": "1850",
+                        "place": "Sample",
+                        "sources": [
+                            {"xref": "@S@", "page": "folio 8", "data": {"text": "Line one\nLine two"}, "quay": 0},
+                        ],
+                    },
+                    "death_year": 1900,
+                    "external_ids": ["https://example.test/ABC"],
+                    "notes": ["@N@"],
+                }
+            },
             sources={"@S@": {"title": "Civil register", "author": "Archivist", "publication": "Example press"}},
             notes={"@N@": "A line\nAnother"},
         )
@@ -1042,11 +1107,13 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertNotIn("2020", result["gedcom"])
 
     def test_removing_an_event_does_not_transfer_its_qualifiers(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 BIRT\n2 DATE 1800\n1 BURI N\n1 CENS\n2 DATE 1840\n2 _FORM discarded\n"
-            "1 CENS\n2 DATE 1850\n2 _FORM kept\n2 SOUR @S@\n3 PAGE 5\n1 _LIVING Y\n"
-            "1 DEAT\n2 DATE 1899\n2 _VERIFY checked\n0 @S@ SOUR\n1 TITL Return"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 BIRT\n2 DATE 1800\n1 BURI N\n1 CENS\n2 DATE 1840\n2 _FORM discarded\n"
+                "1 CENS\n2 DATE 1850\n2 _FORM kept\n2 SOUR @S@\n3 PAGE 5\n1 _LIVING Y\n"
+                "1 DEAT\n2 DATE 1899\n2 _VERIFY checked\n0 @S@ SOUR\n1 TITL Return"
+            )
+        )
         person = tree.individuals["@P@"]
         person["events"].pop(1)
         person["death"]["date"] = "1898"
@@ -1057,9 +1124,7 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertEqual(text.count("1 CENS\n"), 1)
 
     def test_family_edits_use_the_preferred_occurrence_even_when_adding_an_event(self):
-        tree = parse_gedcom(document(
-            "0 @F@ FAM\n1 DIV N\n1 DIV\n2 _DRAFT yes\n1 DIV\n2 DATE 1812\n2 _PROOF yes"
-        ))
+        tree = parse_gedcom(document("0 @F@ FAM\n1 DIV N\n1 DIV\n2 _DRAFT yes\n1 DIV\n2 DATE 1812\n2 _PROOF yes"))
         family = tree.families["@F@"]
         family["marriage"] = {"date": "1800"}
         family["divorce"]["date"] = "1813"
@@ -1067,11 +1132,14 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertIn("1 DIV N\n1 DIV\n2 _DRAFT yes\n1 DIV\n2 DATE 1813\n2 _PROOF yes\n1 MARR\n2 DATE 1800", text)
 
     def test_edited_qualifiers_and_deleted_names_do_not_retain_stale_values(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Before /Edit/\n2 GIVN Before\n1 FAMC @F@\n2 PEDI birth\n2 _META parent\n"
-            "1 EXID old\n2 TYPE https://example.test/code\n0 @F@ FAM\n1 CHIL @P@\n"
-            "0 @O@ OBJE\n1 FILE old.jpg\n2 TITL Former\n2 FORM jpg", "7.0"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 NAME Before /Edit/\n2 GIVN Before\n1 FAMC @F@\n2 PEDI birth\n2 _META parent\n"
+                "1 EXID old\n2 TYPE https://example.test/code\n0 @F@ FAM\n1 CHIL @P@\n"
+                "0 @O@ OBJE\n1 FILE old.jpg\n2 TITL Former\n2 FORM jpg",
+                "7.0",
+            )
+        )
         person = tree.individuals["@P@"]
         person["name"] = ""
         person["external_ids"] = ["corrected"]
@@ -1096,11 +1164,13 @@ class BranchAndEditTests(unittest.TestCase):
                     export_gedcom_text(tree)
 
     def test_additions_and_removals_preserve_inline_file_groups_and_other_name_variants(self):
-        tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Casey /Fable/\n2 NICK Kit\n1 NAME Cora /Fable/\n2 TYPE aka\n"
-            "1 OBJE\n2 FILE first.jpg\n3 FORM jpg\n2 FILE second.jpg\n3 _DETAIL original\n2 NOTE Album\n"
-            "1 OBJE @O@\n2 _COMMENT other\n0 @O@ OBJE\n1 FILE linked.jpg"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @P@ INDI\n1 NAME Casey /Fable/\n2 NICK Kit\n1 NAME Cora /Fable/\n2 TYPE aka\n"
+                "1 OBJE\n2 FILE first.jpg\n3 FORM jpg\n2 FILE second.jpg\n3 _DETAIL original\n2 NOTE Album\n"
+                "1 OBJE @O@\n2 _COMMENT other\n0 @O@ OBJE\n1 FILE linked.jpg"
+            )
+        )
         before = copy.deepcopy(tree.raw_nodes)
         person = tree.individuals["@P@"]
         person["alt_names"].append("Cass Fable")
@@ -1123,13 +1193,15 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertEqual(before, tree.raw_nodes)
 
     def test_repeated_single_value_tags_edit_last_and_remove_all_duplicates(self):
-        tree = parse_gedcom(document(
-            "0 @A@ INDI\n1 NAME Partner /A/\n0 @B@ INDI\n1 NAME Partner /B/\n0 @C@ INDI\n1 NAME Partner /C/\n"
-            "0 @F1@ FAM\n1 HUSB @A@\n1 HUSB @B@\n"
-            "0 @R1@ REPO\n1 NAME Repo One\n0 @R2@ REPO\n1 NAME Repo Two\n0 @R3@ REPO\n1 NAME Repo Three\n"
-            "0 @S1@ SOUR\n1 TITL A\n1 TITL B\n1 AUTH First\n1 AUTH Second\n1 REPO @R1@\n1 REPO @R2@\n"
-            "0 @O1@ OBJE\n1 FILE front.jpg\n2 TITL PicA\n1 FILE back.jpg\n2 TITL PicB"
-        ))
+        tree = parse_gedcom(
+            document(
+                "0 @A@ INDI\n1 NAME Partner /A/\n0 @B@ INDI\n1 NAME Partner /B/\n0 @C@ INDI\n1 NAME Partner /C/\n"
+                "0 @F1@ FAM\n1 HUSB @A@\n1 HUSB @B@\n"
+                "0 @R1@ REPO\n1 NAME Repo One\n0 @R2@ REPO\n1 NAME Repo Two\n0 @R3@ REPO\n1 NAME Repo Three\n"
+                "0 @S1@ SOUR\n1 TITL A\n1 TITL B\n1 AUTH First\n1 AUTH Second\n1 REPO @R1@\n1 REPO @R2@\n"
+                "0 @O1@ OBJE\n1 FILE front.jpg\n2 TITL PicA\n1 FILE back.jpg\n2 TITL PicB"
+            )
+        )
         tree.families["@F1@"]["husband"] = "@C@"
         tree.sources["@S1@"]["title"] = "C"
         tree.sources["@S1@"]["author"] = ""

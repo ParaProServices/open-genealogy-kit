@@ -1,0 +1,36 @@
+0 HEAD
+1 GEDC
+2 VERS 7.0
+1 SOUR FamilySearch
+0 @P1@ INDI
+1 NAME Álpha /Testleaf/
+1 EXID SYNTHETIC-001
+2 TYPE https://example.invalid/fixture-ids
+1 BIRT
+2 DATE 1 JAN 1800
+2 PLAC Example Vale
+1 DEAT
+2 DATE 1870
+1 FAMS @F7@
+1 SOUR @S7@
+0 @P2@ INDI
+1 NAME Béta /Testleaf/
+1 EXID SYNTHETIC-002
+2 TYPE https://example.invalid/fixture-ids
+1 BIRT
+2 DATE 1830
+1 DEAT
+2 DATE 1890
+1 FAMC @F7@
+2 PEDI BIRTH
+1 SOUR @S7@
+1 SNOTE @N7@
+0 @F7@ FAM
+1 HUSB @P1@
+1 CHIL @P2@
+1 CHIL @VOID@
+0 @S7@ SOUR
+1 TITL Synthetic register
+0 @N7@ SNOTE @@Example @@ label
+1 CONT Second line
+0 TRLR

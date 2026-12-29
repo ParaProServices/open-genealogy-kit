@@ -36,7 +36,13 @@ def _fake_core() -> dict[str, Any]:
                 "version": "5.5.1",
                 "individuals": {
                     "@I1@": {"name": "Jane Doe", "surname": "Doe", "birth_year": 1880, "death_year": 1950, "redacted": False},
-                    "@I2@": {"name": "Living Person", "surname": "Living", "birth_year": 1995, "death_year": None, "redacted": True},
+                    "@I2@": {
+                        "name": "Living Person",
+                        "surname": "Living",
+                        "birth_year": 1995,
+                        "death_year": None,
+                        "redacted": True,
+                    },
                 },
                 "families": {"@F1@": {}},
                 "sources": {"@S1@": {}},
@@ -85,13 +91,30 @@ def _fake_core() -> dict[str, Any]:
             render_atlas_html=lambda payload: "<!DOCTYPE html><html><body>Atlas</body></html>",
         ),
         "epistemic": SimpleNamespace(
-            grade_epistemic_claim=lambda claim: {"claim_id": claim.get("claim_id", "c1"), "valid": True, "effective_status": "documented"},
-            evaluate_blind_verification=lambda claim, vp: {"claim_id": claim.get("claim_id", "c1"), "accepted": True, "effective_status": "verified"},
+            grade_epistemic_claim=lambda claim: {
+                "claim_id": claim.get("claim_id", "c1"),
+                "valid": True,
+                "effective_status": "documented",
+            },
+            evaluate_blind_verification=lambda claim, vp: {
+                "claim_id": claim.get("claim_id", "c1"),
+                "accepted": True,
+                "effective_status": "verified",
+            },
             evaluate_disambiguation=lambda entry: {"valid": True, "recommended_ruling": entry.get("ruling", "distinct")},
-            summarize_negative_coverage=lambda entries: {"total_entries": len(entries), "negative_search_count": 1, "exhausted_pct": 100.0},
+            summarize_negative_coverage=lambda entries: {
+                "total_entries": len(entries),
+                "negative_search_count": 1,
+                "exhausted_pct": 100.0,
+            },
         ),
         "vault_validator": SimpleNamespace(
-            validate_markdown_vault=lambda vpath, **kw: {"valid": True, "vault_dir": str(vpath), "notes_checked": 1, "error_count": 0},
+            validate_markdown_vault=lambda vpath, **kw: {
+                "valid": True,
+                "vault_dir": str(vpath),
+                "notes_checked": 1,
+                "error_count": 0,
+            },
         ),
     }
 
@@ -117,7 +140,12 @@ def test_initialize_protocol_negotiation_and_resources() -> None:
     assert init_326 is not None
     assert init_326["result"]["protocolVersion"] == "2025-03-26"
     call_326 = srv.handle_request(
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "genealogy_parse_date", "arguments": {"raw_date": "1850"}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "genealogy_parse_date", "arguments": {"raw_date": "1850"}},
+        }
     )
     assert "structuredContent" not in call_326["result"]
 
@@ -127,7 +155,12 @@ def test_initialize_protocol_negotiation_and_resources() -> None:
     )
     assert init_618["result"]["protocolVersion"] == "2025-06-18"
     call_618 = srv.handle_request(
-        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "genealogy_parse_date", "arguments": {"raw_date": "1850"}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "genealogy_parse_date", "arguments": {"raw_date": "1850"}},
+        }
     )
     assert call_618["result"]["structuredContent"]["year"] == 1850
 
@@ -152,7 +185,9 @@ def test_initialize_protocol_negotiation_and_resources() -> None:
     places = "skill://export-places-bundle/SKILL.md"
     assert places in uris
     resource = srv.handle_request({"jsonrpc": "2.0", "id": 51, "method": "resources/read", "params": {"uri": places}})
-    assert resource["result"]["contents"][0]["text"] == (REPO_ROOT / "skills/export-places-bundle/SKILL.md").read_text(encoding="utf-8")
+    assert resource["result"]["contents"][0]["text"] == (REPO_ROOT / "skills/export-places-bundle/SKILL.md").read_text(
+        encoding="utf-8"
+    )
 
     res_read = srv.handle_request(
         {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "skill://genealogy-research-suite/SKILL.md"}}
@@ -176,23 +211,63 @@ def test_validation_and_error_codes() -> None:
     assert r2["error"]["code"] == -32602
 
     # Unknown tool -> -32602
-    r3 = srv.handle_request({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nonexistent_tool", "arguments": {}}})
+    r3 = srv.handle_request(
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nonexistent_tool", "arguments": {}}}
+    )
     assert r3["error"]["code"] == -32602
 
     # Missing required tool arg -> -32602 (NOT -32601)
-    r4 = srv.handle_request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "gedcom_trace_lineage", "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n"}}})
+    r4 = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "gedcom_trace_lineage", "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n"}},
+        }
+    )
     assert r4["error"]["code"] == -32602
 
     # Out-of-range / non-finite / wrong-type args -> -32602
-    r5 = srv.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "dna_shared_cm_relationships", "arguments": {"shared_cm": float("nan")}}})
+    r5 = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "dna_shared_cm_relationships", "arguments": {"shared_cm": float("nan")}},
+        }
+    )
     assert r5["error"]["code"] == -32602
-    r6 = srv.handle_request({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n", "redact_living": "false"}}})
+    r6 = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "gedcom_parse_summary",
+                "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n", "redact_living": "false"},
+            },
+        }
+    )
     assert r6["error"]["code"] == -32602
-    r7 = srv.handle_request({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n", "unknown_arg": 1}}})
+    r7 = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_text": "0 HEAD\n0 TRLR\n", "unknown_arg": 1}},
+        }
+    )
     assert r7["error"]["code"] == -32602
 
     # Online tool blocked when offline
-    r8 = srv.handle_request({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "archives_query_public", "arguments": {"archive_id": "nara", "query": {"q": "smith"}}}})
+    r8 = srv.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {"name": "archives_query_public", "arguments": {"archive_id": "nara", "query": {"q": "smith"}}},
+        }
+    )
     assert r8["result"]["isError"] is True
     assert "disabled" in r8["result"]["content"][0]["text"]
 
@@ -213,7 +288,12 @@ def test_gedcom_path_security_guards(tmp_path: Path) -> None:
     # Valid .ged inside allowed_dir succeeds
     srv_ok = GenealogyMCPServer(allow_online=False, allowed_dirs=(tmp_path,), core_loader=_fake_core)
     res_ok = srv_ok.handle_request(
-        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}},
+        }
     )
     assert res_ok["result"]["isError"] is False
     parsed = json.loads(res_ok["result"]["content"][0]["text"])
@@ -222,27 +302,47 @@ def test_gedcom_path_security_guards(tmp_path: Path) -> None:
 
     # Non-.ged extension rejected
     res_ext = srv_ok.handle_request(
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(bad_ext)}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(bad_ext)}},
+        }
     )
     assert res_ext["result"]["isError"] is True
 
     # .ged without 0 HEAD header rejected
     res_hdr = srv_ok.handle_request(
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(fake_ged)}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(fake_ged)}},
+        }
     )
     assert res_hdr["result"]["isError"] is True
 
     # Outside --allowed-dir rejected
     srv_restricted = GenealogyMCPServer(allow_online=False, allowed_dirs=(outside_dir,), core_loader=_fake_core)
     res_out = srv_restricted.handle_request(
-        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}},
+        }
     )
     assert res_out["result"]["isError"] is True
 
     # HTTP mode unconditionally disables gedcom_path
     srv_http = GenealogyMCPServer(allow_online=False, allow_file_paths=False, core_loader=_fake_core)
     res_http = srv_http.handle_request(
-        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "gedcom_parse_summary", "arguments": {"gedcom_path": str(good_ged)}},
+        }
     )
     assert res_http["error"]["code"] == -32602
 
@@ -264,7 +364,10 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
         ("gedcom_export_atlas", {"gedcom_text": "0 HEAD\n0 TRLR\n", "include_html": False}),
         ("gedcom_export_gedcom", {"gedcom_text": "0 HEAD\n0 TRLR\n"}),
         ("gedcom_search_people", {"gedcom_text": "0 HEAD\n0 TRLR\n", "query": "Doe", "reference_year": 2026}),
-        ("gedcom_diff_trees", {"gedcom_text_a": "0 HEAD\n0 TRLR\n", "gedcom_text_b": "0 HEAD\n0 TRLR\n", "reference_year": 2026}),
+        (
+            "gedcom_diff_trees",
+            {"gedcom_text_a": "0 HEAD\n0 TRLR\n", "gedcom_text_b": "0 HEAD\n0 TRLR\n", "reference_year": 2026},
+        ),
         ("genealogy_parse_date", {"raw_date": "1850"}),
         ("gps_evaluate_evidence", {"subject": "John Doe", "assertions": []}),
         ("dna_shared_cm_relationships", {"shared_cm": 850}),
@@ -273,24 +376,52 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
         ("land_search_links", {"surname": "Doe", "state": "OK"}),
         ("archives_list_open", {"region": "US"}),
         ("archives_build_search_urls", {"surname": "Doe"}),
-        ("epistemic_audit_claim", {"mode": "claim", "payload": {"claim_id": "c1", "status": "documented", "basis": "primary_record", "citations": ["1900 census"]}}),
+        (
+            "epistemic_audit_claim",
+            {
+                "mode": "claim",
+                "payload": {"claim_id": "c1", "status": "documented", "basis": "primary_record", "citations": ["1900 census"]},
+            },
+        ),
         (
             "epistemic_audit_claim",
             {
                 "mode": "blind_verify",
                 "payload": {
-                    "claim": {"claim_id": "c1", "author_id": "agent_a", "status": "verified", "basis": "primary_record", "citations": ["1900 census"]},
-                    "verifier_packet": {"verifier_id": "agent_b", "blind": True, "verdict": "confirm", "checked_citations": ["1900 census"]},
+                    "claim": {
+                        "claim_id": "c1",
+                        "author_id": "agent_a",
+                        "status": "verified",
+                        "basis": "primary_record",
+                        "citations": ["1900 census"],
+                    },
+                    "verifier_packet": {
+                        "verifier_id": "agent_b",
+                        "blind": True,
+                        "verdict": "confirm",
+                        "checked_citations": ["1900 census"],
+                    },
                 },
             },
         ),
-        ("epistemic_audit_claim", {"mode": "disambiguate", "payload": {"candidate_a": {"birth_year": 1850}, "candidate_b": {"birth_year": 1870}, "ruling": "distinct"}}),
-        ("research_coverage_summary", {"entries": [{"archive_id": "nara", "collection": "1900", "query": "Doe", "status": "exhausted", "hits": 0}]}),
+        (
+            "epistemic_audit_claim",
+            {
+                "mode": "disambiguate",
+                "payload": {"candidate_a": {"birth_year": 1850}, "candidate_b": {"birth_year": 1870}, "ruling": "distinct"},
+            },
+        ),
+        (
+            "research_coverage_summary",
+            {"entries": [{"archive_id": "nara", "collection": "1900", "query": "Doe", "status": "exhausted", "hits": 0}]},
+        ),
         ("vault_validate_markdown", {"vault_path": str(vault)}),
         ("archives_query_public", {"archive_id": "nara", "query": {"q": "Doe"}, "timeout_s": 5}),
     ]
     for name, args in cases:
-        resp = srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        resp = srv.handle_request(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        )
         assert resp is not None and resp["result"]["isError"] is False, f"{name} failed: {resp}"
 
     # Verify HTTP mode rejects gedcom_path & vault_path on local-path tools
@@ -301,12 +432,19 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
         ("gedcom_export_gedcom", {"gedcom_path": str(ged)}),
         ("vault_validate_markdown", {"vault_path": str(vault)}),
     ):
-        r = srv_http.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": payload}})
+        r = srv_http.handle_request(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": payload}}
+        )
         assert r is not None and r["error"]["code"] == -32602
 
     # Non-existent vault_path returns clean tool error (isError=True) rather than unhandled FileNotFoundError
     missing_resp = srv.handle_request(
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "vault_validate_markdown", "arguments": {"vault_path": str(tmp_path / "does_not_exist")}}}
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "vault_validate_markdown", "arguments": {"vault_path": str(tmp_path / "does_not_exist")}},
+        }
     )
     assert missing_resp is not None and missing_resp["result"]["isError"] is True
 
@@ -326,7 +464,10 @@ def test_real_core_ahnentafel_and_export_atlas_in_memory() -> None:
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": "gedcom_ahnentafel", "arguments": {"gedcom_text": ged_text, "xref": "@I1@", "reference_year": 2026}},
+            "params": {
+                "name": "gedcom_ahnentafel",
+                "arguments": {"gedcom_text": ged_text, "xref": "@I1@", "reference_year": 2026},
+            },
         }
     )
     assert r_ahn is not None and r_ahn["result"]["isError"] is False
@@ -341,7 +482,10 @@ def test_real_core_ahnentafel_and_export_atlas_in_memory() -> None:
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": {"name": "gedcom_export_atlas", "arguments": {"gedcom_text": ged_text, "root_xref": "@I1@", "reference_year": 2026}},
+            "params": {
+                "name": "gedcom_export_atlas",
+                "arguments": {"gedcom_text": ged_text, "root_xref": "@I1@", "reference_year": 2026},
+            },
         }
     )
     assert r_atlas is not None and r_atlas["result"]["isError"] is False

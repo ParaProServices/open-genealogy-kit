@@ -241,6 +241,7 @@ class TestV020PolishAndCrossReviewFixes(unittest.TestCase):
     def test_diff_trees_linear_on_same_surname_soundex(self) -> None:
         """All these people have the same Soundex codes. Twice as many may need twice the comparisons, not four times."""
         from unittest import mock
+
         from open_genealogy import gedcom
 
         def comparisons(people: int) -> int:
@@ -264,6 +265,7 @@ class TestV020PolishAndCrossReviewFixes(unittest.TestCase):
         import socket
         import urllib.request
         from unittest import mock
+
         from open_genealogy.archives import _make_pinned_https_handler
 
         fake_sock = mock.MagicMock()

@@ -72,7 +72,11 @@ def _doctor() -> dict[str, Any]:
         failures.append("Installed open-genealogy-kit metadata is missing or differs from the loaded version")
 
     data: dict[str, int | None] = {}
-    for name, field in (("sample.ged", "individuals"), ("open_archives.json", "archives"), ("shared_cm_v4.json", "relationships")):
+    for name, field in (
+        ("sample.ged", "individuals"),
+        ("open_archives.json", "archives"),
+        ("shared_cm_v4.json", "relationships"),
+    ):
         try:
             if name == "sample.ged":
                 _, sample = _read_sample()

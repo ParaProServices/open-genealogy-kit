@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .citations import format_citation
@@ -29,7 +29,7 @@ from .privacy import _fold_text
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _json(value: Any) -> str:
@@ -43,11 +43,11 @@ def required(value: Any, label: str) -> str:
 
 
 def entity(db: sqlite3.Connection, entity_id: str, kind: str = "INDI") -> sqlite3.Row:
-    row = db.execute(
+    row: sqlite3.Row | None = db.execute(
         "SELECT * FROM entities WHERE entity_id=? AND kind=? AND active=1",
         (required(entity_id, "entity_id"), kind),
     ).fetchone()
-    if not row:
+    if row is None:
         raise ValueError("Expected an active workspace entity of the requested kind.")
     return row
 
@@ -76,7 +76,10 @@ def decision(db: sqlite3.Connection, reasoning: str, evidence_refs: list[str]) -
 
 
 def citation_values(
-    source_citation: str | dict[str, Any], source_type: str, *, preserve_unknown: bool = False,
+    source_citation: str | dict[str, Any] | None,
+    source_type: str,
+    *,
+    preserve_unknown: bool = False,
 ) -> dict[str, Any]:
     """Keep the submitted citation intact, including fields unused by the formatter."""
     if not isinstance(source_type, str) or (
@@ -102,22 +105,45 @@ def citation_values(
 
 
 def grade(claim_id: str, status: str, basis: str, citations: list[str], parent_kind: str = "unknown") -> dict[str, Any]:
-    audit = grade_epistemic_claim({
-        "claim_id": claim_id, "status": status, "basis": basis, "parent_kind": parent_kind, "citations": citations,
-    })
+    audit = grade_epistemic_claim(
+        {
+            "claim_id": claim_id,
+            "status": status,
+            "basis": basis,
+            "parent_kind": parent_kind,
+            "citations": citations,
+        }
+    )
     if not audit["valid"]:
         raise ValueError(" ".join(issue["message"] for issue in audit["issues"]))
     return audit
 
 
 def store_assertion(
-    db: sqlite3.Connection, entity_id: str, assertion_id: str, citation_id: str, event_id: str,
-    *, claim_type: str, value: str, source_citation: str | dict[str, Any], source_type: str,
-    information_type: str, evidence_type: str, source_id: str | None, derived_from: str | None,
-    analysis: str, status: str, basis: str, resolved: bool, resolution_rationale: str | None,
+    db: sqlite3.Connection,
+    entity_id: str,
+    assertion_id: str,
+    citation_id: str,
+    event_id: str,
+    *,
+    claim_type: str,
+    value: str,
+    source_citation: str | dict[str, Any],
+    source_type: str,
+    information_type: str,
+    evidence_type: str,
+    source_id: str | None,
+    derived_from: str | None,
+    analysis: str,
+    status: str,
+    basis: str,
+    resolved: bool,
+    resolution_rationale: str | None,
 ) -> dict[str, Any]:
-    if (required(information_type, "information_type") not in VALID_INFO_TYPES
-            or required(evidence_type, "evidence_type") not in VALID_EVIDENCE_TYPES):
+    if (
+        required(information_type, "information_type") not in VALID_INFO_TYPES
+        or required(evidence_type, "evidence_type") not in VALID_EVIDENCE_TYPES
+    ):
         raise ValueError("Invalid GPS information_type or evidence_type.")
     if type(resolved) is not bool:
         raise ValueError("resolved must be a boolean.")
@@ -140,10 +166,24 @@ def store_assertion(
         """INSERT INTO assertions (assertion_id, entity_id, origin_entity_id, claim_type, value_json,
            status, basis, source_id, citation_id, information_type, evidence_type, derived_from, analysis,
            resolved, resolution_rationale, origin_event_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (assertion_id, entity_id, entity_id, required(claim_type, "claim_type").lower(),
-         _json({"value": required(value, "value")}), audit["effective_status"], audit["basis"],
-         source_id, citation_id, information_type, evidence_type, derived_from, required(analysis, "analysis"),
-         resolved, resolution_rationale, event_id),
+        (
+            assertion_id,
+            entity_id,
+            entity_id,
+            required(claim_type, "claim_type").lower(),
+            _json({"value": required(value, "value")}),
+            audit["effective_status"],
+            audit["basis"],
+            source_id,
+            citation_id,
+            information_type,
+            evidence_type,
+            derived_from,
+            required(analysis, "analysis"),
+            resolved,
+            resolution_rationale,
+            event_id,
+        ),
     )
     db.execute("INSERT INTO assertion_citations VALUES (?,?)", (assertion_id, citation_id))
     return audit
@@ -154,7 +194,7 @@ def coverage(db: sqlite3.Connection, entity_id: str) -> tuple[list[str], list[di
     rows = db.execute("SELECT * FROM search_coverage WHERE subject_entity_id=? ORDER BY search_id", (entity_id,))
     ids, entries = [], []
     for row in rows:
-        if "active" in row.keys() and not row["active"]:
+        if "active" in row.keys() and not row["active"]:  # noqa: SIM118 - sqlite3.Row membership checks values, not column names.
             continue
         ids.append(row["search_id"])
         entries.append({k: row[k] for k in ("archive_id", "collection", "query", "date_range", "status", "hits", "notes")})
@@ -187,17 +227,26 @@ def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, 
         else:
             value = facts["value"]
         entry = {
-            "claim_type": claim, "value": value, "citation": row["formatted_footnote"],
-            **{k: row[k] for k in ("source_type", "source_id", "information_type", "evidence_type",
-                                    "analysis", "derived_from", "resolved", "resolution_rationale")},
+            "claim_type": claim,
+            "value": value,
+            "citation": row["formatted_footnote"],
+            **{
+                k: row[k]
+                for k in (
+                    "source_type",
+                    "source_id",
+                    "information_type",
+                    "evidence_type",
+                    "analysis",
+                    "derived_from",
+                    "resolved",
+                    "resolution_rationale",
+                )
+            },
         }
         claim_key = _norm(claim) or "(no claim_type)"
         prior = seen_by_claim.setdefault(claim_key, [])
-        if (
-            row["origin_record_id"] is None
-            and _is_yes(entry["resolved"])
-            and _is_text(entry["resolution_rationale"], 10)
-        ):
+        if row["origin_record_id"] is None and _is_yes(entry["resolved"]) and _is_text(entry["resolution_rationale"], 10):
             for previous in prior:
                 if not (_is_yes(previous["resolved"]) and _is_text(previous["resolution_rationale"], 10)):
                     previous["resolved"] = True
@@ -205,9 +254,15 @@ def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, 
         prior.append(entry)
         assertions.append(entry)
     log = [
-        {"repository": entry["archive_id"], "collection": entry["collection"], "query": entry["query"],
-         "date_range": entry["date_range"], "result": "positive" if entry["hits"] else "negative"}
-        for entry in searches if entry["status"] in {"partial", "exhausted"}
+        {
+            "repository": entry["archive_id"],
+            "collection": entry["collection"],
+            "query": entry["query"],
+            "date_range": entry["date_range"],
+            "result": "positive" if entry["hits"] else "negative",
+        }
+        for entry in searches
+        if entry["status"] in {"partial", "exhausted"}
     ]
     return evaluate_gps(entity_id, assertions, log)
 
@@ -229,19 +284,45 @@ def log_search(db: sqlite3.Connection, entity_id: str, search_id: str, entry: di
 
 # Only known non-name facts count. Spelling variants of the same fact are one observation.
 _FACT_KINDS = {
-    "birth": "birth_date", "birth_year": "birth_date", "dob": "birth_date", "birth_date": "birth_date",
-    "death": "death_date", "death_year": "death_date", "dod": "death_date", "death_date": "death_date",
-    "birth_place": "birth_place", "birthplace": "birth_place", "death_place": "death_place",
-    "marriage": "marriage_date", "marriage_date": "marriage_date", "marriage_place": "marriage_place",
-    "baptism": "baptism", "burial": "burial", "occupation": "occupation",
-    "residence": "residence", "address": "residence", "location": "residence",
-    "spouse": "spouse", "parent": "parents", "parents": "parents", "mother": "mother", "father": "father",
-    "child": "children", "children": "children", "sibling": "sibling", "military_service": "military_service",
-    "dna": "dna", "external_id": "external_id", "immigration": "immigration",
+    "birth": "birth_date",
+    "birth_year": "birth_date",
+    "dob": "birth_date",
+    "birth_date": "birth_date",
+    "death": "death_date",
+    "death_year": "death_date",
+    "dod": "death_date",
+    "death_date": "death_date",
+    "birth_place": "birth_place",
+    "birthplace": "birth_place",
+    "death_place": "death_place",
+    "marriage": "marriage_date",
+    "marriage_date": "marriage_date",
+    "marriage_place": "marriage_place",
+    "baptism": "baptism",
+    "burial": "burial",
+    "occupation": "occupation",
+    "residence": "residence",
+    "address": "residence",
+    "location": "residence",
+    "spouse": "spouse",
+    "parent": "parents",
+    "parents": "parents",
+    "mother": "mother",
+    "father": "father",
+    "child": "children",
+    "children": "children",
+    "sibling": "sibling",
+    "military_service": "military_service",
+    "dna": "dna",
+    "external_id": "external_id",
+    "immigration": "immigration",
 }
 
 
 def _fact(fact: Any) -> tuple[str, str, str] | None:
+    kind: Any
+    value: Any
+    source: Any
     if isinstance(fact, str):
         match = re.fullmatch(r"([a-zA-Z_]+)(?:\s*[:=]\s*|\s+)(.+)", fact.strip())
         if not match:
@@ -266,7 +347,11 @@ def _fact(fact: Any) -> tuple[str, str, str] | None:
 
 
 def disambiguate(
-    db: sqlite3.Connection, row: sqlite3.Row, ruling: str, facts: list[Any], conflict_explanation: str,
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    ruling: str,
+    facts: list[Any],
+    conflict_explanation: str,
 ) -> dict[str, Any]:
     if not isinstance(facts, list) or not isinstance(conflict_explanation, str):
         raise ValueError("Provide a list of corroborating_facts and a text explanation.")
@@ -277,16 +362,19 @@ def disambiguate(
     names = {" ".join(re.findall(r"\w+", _fold_text(c["name"]))) for c in candidates}
     matching = [item for fact in facts if (item := _fact(fact)) and item[1] not in names]
     if ruling == "same_person" and not any(
-        a != b and x != y and (not s and not t or s and t and s != t)
-        for a, x, s in matching for b, y, t in matching
+        a != b and x != y and (not s and not t or s and t and s != t) for a, x, s in matching for b, y, t in matching
     ):
         raise ValueError("same_person requires at least 2 independent corroborating facts beyond name.")
-    audit = evaluate_disambiguation({
-        "candidate_a": candidates[0], "candidate_b": candidates[1], "ruling": ruling,
-        "matching_facts": [f"{key} {value}" for key, value, _ in matching],
-        "conflicting_facts": json.loads(row["conflicting_facts_json"] or "[]"),
-        "conflict_explanation": conflict_explanation,
-    })
+    audit = evaluate_disambiguation(
+        {
+            "candidate_a": candidates[0],
+            "candidate_b": candidates[1],
+            "ruling": ruling,
+            "matching_facts": [f"{key} {value}" for key, value, _ in matching],
+            "conflicting_facts": json.loads(row["conflicting_facts_json"] or "[]"),
+            "conflict_explanation": conflict_explanation,
+        }
+    )
     if not audit["valid"] or audit["recommended_ruling"] != ruling:
         raise ValueError("Resolve unexplained conflicts before ruling same_person.")
     return audit

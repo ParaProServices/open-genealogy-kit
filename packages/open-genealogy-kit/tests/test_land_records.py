@@ -23,7 +23,7 @@ from open_genealogy.cli import main
 
 
 def filters(url):
-    route, = parse_qs(urlsplit(url).query)["searchTerm"]
+    (route,) = parse_qs(urlsplit(url).query)["searchTerm"]
     return parse_qs(urlsplit(route).query)
 
 
@@ -41,10 +41,18 @@ class LandTests(unittest.TestCase):
         specific, broad = plan["urls"]
         self.assertEqual(specific["uses"], ["surname", "state", "county"])
         self.assertEqual(broad["uses"], ["surname"])
-        self.assertEqual(filters(specific["url"]), {
-            "q": ["*"], "s-name": ["Smith"], "documenttype": ["Patent"],
-            "geostatecodes": ["OK"], "counties": ["Pottawatomie"], "page": ["1"], "pageSize": ["25"],
-        })
+        self.assertEqual(
+            filters(specific["url"]),
+            {
+                "q": ["*"],
+                "s-name": ["Smith"],
+                "documenttype": ["Patent"],
+                "geostatecodes": ["OK"],
+                "counties": ["Pottawatomie"],
+                "page": ["1"],
+                "pageSize": ["25"],
+            },
+        )
         self.assertEqual([broad], build_land_search_links("Smith")["urls"])
         self.assertNotIn("counties", filters(broad["url"]))
         self.assertNotIn("geostatecodes", filters(broad["url"]))
@@ -64,11 +72,35 @@ class LandTests(unittest.TestCase):
         )
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(main([
-                "--json", "land", "--surname", "Smith", "--given-name", "Example",
-                "--state", "OK", "--county", "Pottawatomie", "--township", "T 10 N", "--range", "r3e",
-                "--section", "7", "--meridian", "17", "--date-from", "1890", "--date-to", "1907",
-            ]), 0)
+            self.assertEqual(
+                main(
+                    [
+                        "--json",
+                        "land",
+                        "--surname",
+                        "Smith",
+                        "--given-name",
+                        "Example",
+                        "--state",
+                        "OK",
+                        "--county",
+                        "Pottawatomie",
+                        "--township",
+                        "T 10 N",
+                        "--range",
+                        "r3e",
+                        "--section",
+                        "7",
+                        "--meridian",
+                        "17",
+                        "--date-from",
+                        "1890",
+                        "--date-to",
+                        "1907",
+                    ]
+                ),
+                0,
+            )
         plan = json.loads(out.getvalue())
         self.assertEqual(plan["urls"][0]["url"], expected)
         self.assertEqual(plan, build_land_search_links(**plan["query"]))
@@ -91,12 +123,26 @@ class LandTests(unittest.TestCase):
 
     def test_invalid_filters_cannot_silently_broaden_the_search(self):
         for bad in (
-            {"surname": " "}, {"surname": "Bad\nName"}, {"given_name": "x" * 201}, {"county": []},
-            {"state": "XX"}, {"state": "", "county": "Union"}, {"state": "", "township": "1N"},
-            {"township": "10E"}, {"range": "R4S"}, {"range": "0E"}, {"meridian": "text"},
-            {"section": 7}, {"section": 0}, {"section": True}, {"section": 37},
-            {"date_from": "1900-02-29"}, {"date_to": "19030101"}, {"date_from": "1907", "date_to": "1906"},
-            {"state": "TX", "dawes_roll": "123"}, {"nation": "Not a nation"},
+            {"surname": " "},
+            {"surname": "Bad\nName"},
+            {"given_name": "x" * 201},
+            {"county": []},
+            {"state": "XX"},
+            {"state": "", "county": "Union"},
+            {"state": "", "township": "1N"},
+            {"township": "10E"},
+            {"range": "R4S"},
+            {"range": "0E"},
+            {"meridian": "text"},
+            {"section": 7},
+            {"section": 0},
+            {"section": True},
+            {"section": 37},
+            {"date_from": "1900-02-29"},
+            {"date_to": "19030101"},
+            {"date_from": "1907", "date_to": "1906"},
+            {"state": "TX", "dawes_roll": "123"},
+            {"nation": "Not a nation"},
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 build_land_search_links(**{"surname": "Fiction", "state": "OK", **bad})
@@ -115,10 +161,18 @@ class LandTests(unittest.TestCase):
         self.assertEqual(format_citation(**stub), plan["citation_draft"])
         self.assertFalse(any(stub["fields"].values()))
         stub["fields"].update(
-            grantor_or_patentee="Test Example", document_type="homestead patent",
-            county_state="Example County, OK", issue_date="15 May 1903", certificate_number="0123",
-            land_office="Example", legal_land_description="NW 1/4 Sec 7 T10N R3E", authority="Test Act",
-            repository="Test Repository", website="Test Images", url="https://example.invalid/1", access_date="2026",
+            grantor_or_patentee="Test Example",
+            document_type="homestead patent",
+            county_state="Example County, OK",
+            issue_date="15 May 1903",
+            certificate_number="0123",
+            land_office="Example",
+            legal_land_description="NW 1/4 Sec 7 T10N R3E",
+            authority="Test Act",
+            repository="Test Repository",
+            website="Test Images",
+            url="https://example.invalid/1",
+            access_date="2026",
         )
         self.assertEqual(format_citation(**stub)["missing_fields"], ["accession_number"])
         stub["fields"]["accession_number"] = "TEST-42"
@@ -129,7 +183,9 @@ class LandTests(unittest.TestCase):
         for value in stub["fields"].values():
             self.assertIn(value, citation["footnote"])
         self.assertNotIn("glorecords", citation["footnote"])
-        self.assertEqual(format_citation("land", {"record_type": "deed", "document_type": "other"})["unused_fields"], ["document_type"])
+        self.assertEqual(
+            format_citation("land", {"record_type": "deed", "document_type": "other"})["unused_fields"], ["document_type"]
+        )
 
     def test_five_tribes_jacket_is_browsed_by_enrollment_number(self):
         plan = build_land_search_links("Fiction", state="OK", nation="Muscogee (Creek)", dawes_roll="00123")
@@ -137,20 +193,31 @@ class LandTests(unittest.TestCase):
         self.assertEqual(allotments["dawes_roll"], "00123")
         index, *others = allotments["urls"]
         self.assertEqual(index["archive_id"], "oklahoma_historical_society_dawes")
-        self.assertEqual(parse_qs(urlsplit(index["url"]).query), {"lname": ["Fiction"], "tribe": ["Creek"], "rollnum": ["00123"]})
+        self.assertEqual(
+            parse_qs(urlsplit(index["url"]).query), {"lname": ["Fiction"], "tribe": ["Creek"], "rollnum": ["00123"]}
+        )
         self.assertTrue(all(not link["uses"] for link in others))
-        self.assertLessEqual({
-            "https://catalog.archives.gov/id/559520",
-            "https://catalog.archives.gov/id/652462",
-            "https://www.familysearch.org/en/search/collection/1390101",
-        }, {link["url"] for link in others})
+        self.assertLessEqual(
+            {
+                "https://catalog.archives.gov/id/559520",
+                "https://catalog.archives.gov/id/652462",
+                "https://www.familysearch.org/en/search/collection/1390101",
+            },
+            {link["url"] for link in others},
+        )
         self.assertNotIn("00123", plan["urls"][0]["url"])
         self.assertNotIn("allotments", build_land_search_links("Fiction", state="OH"))
 
     def test_county_and_nara_sources_are_discovery_only(self):
         sources = list_open_archives(category="land")["archives"]
         by_id = {source["id"]: source for source in sources}
-        for state, county in (("OK", "Pottawatomie"), ("OH", "Union"), ("PA", "Bucks"), ("CA", "San Bernardino"), ("TX", "Travis")):
+        for state, county in (
+            ("OK", "Pottawatomie"),
+            ("OH", "Union"),
+            ("PA", "Bucks"),
+            ("CA", "San Bernardino"),
+            ("TX", "Travis"),
+        ):
             with self.subTest(state=state):
                 entries = list_open_archives(region=f"US-{state}", category="grantor_grantee")["archives"]
                 matches = [e for e in entries if e["county"] == county]
@@ -199,13 +266,13 @@ class LandTests(unittest.TestCase):
     def test_worked_example_from_stub_to_cited_property(self):
         doc = (Path(__file__).resolve().parents[3] / "docs/LAND-RECORDS.md").read_text(encoding="utf-8")
         fields, log = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", doc, re.DOTALL))
-        gedcom, = re.findall(r"```gedcom\n(.*?)```", doc, re.DOTALL)
+        (gedcom,) = re.findall(r"```gedcom\n(.*?)```", doc, re.DOTALL)
         self.assertEqual(fields.keys(), build_land_search_links("Fiction")["citation_stub"]["fields"].keys())
         citation = format_citation("land", fields)
         self.assertFalse(citation["missing_fields"] or citation["unused_fields"])
         tree = parse_gedcom(gedcom)
-        prop, = [e for e in tree.individuals["@I1@"]["events"] if e["tag"] == "PROP"]
-        source, = prop["sources"]
+        (prop,) = [e for e in tree.individuals["@I1@"]["events"] if e["tag"] == "PROP"]
+        (source,) = prop["sources"]
         self.assertEqual(tree.sources[source]["notes"], [citation["footnote"]])
         self.assertEqual(prop["legal_land_description"]["raw"], fields["legal_land_description"])
         audit = validate_gedcom(tree)
@@ -241,6 +308,8 @@ class LandTests(unittest.TestCase):
         )
         for raw, expected in cases:
             with self.subTest(raw=raw):
-                ged = "\n".join(["0 HEAD", "1 GEDC", "2 VERS 7.0", "0 @I1@ INDI", "1 BIRT", "2 DATE 1850", f"1 PROP {raw}", "0 TRLR"])
-                event, = validate_gedcom(parse_gedcom(ged))["land_events"]
+                ged = "\n".join(
+                    ["0 HEAD", "1 GEDC", "2 VERS 7.0", "0 @I1@ INDI", "1 BIRT", "2 DATE 1850", f"1 PROP {raw}", "0 TRLR"]
+                )
+                (event,) = validate_gedcom(parse_gedcom(ged))["land_events"]
                 self.assertEqual(event["legal_land_description"], {"raw": raw, **expected})

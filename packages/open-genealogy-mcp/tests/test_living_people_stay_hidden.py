@@ -10,15 +10,34 @@ import random
 import re
 
 import pytest
+
 from open_genealogy_mcp import server
 
 ONE = {
-    "given": "Zelphinia", "nick": "Quorry", "surname": "Vandertroop", "married": "Oxlemire", "place": "Brimblewick",
-    "job": "falconer", "year": "1991", "day": "4 MAY", "late": "2014", "mail": "zq@brimble.test", "word": "Xanthopy",
+    "given": "Zelphinia",
+    "nick": "Quorry",
+    "surname": "Vandertroop",
+    "married": "Oxlemire",
+    "place": "Brimblewick",
+    "job": "falconer",
+    "year": "1991",
+    "day": "4 MAY",
+    "late": "2014",
+    "mail": "zq@brimble.test",
+    "word": "Xanthopy",
 }
 TWO = {
-    "given": "Hob", "nick": "Tilly", "surname": "Mc Fennimoor", "married": "Pruddle", "place": "Upper Glenshallow",
-    "job": "night watchman", "year": "1987", "day": "17 NOV", "late": "2019", "mail": "hob.f@glen.test", "word": "Wurzelgate",
+    "given": "Hob",
+    "nick": "Tilly",
+    "surname": "Mc Fennimoor",
+    "married": "Pruddle",
+    "place": "Upper Glenshallow",
+    "job": "night watchman",
+    "year": "1987",
+    "day": "17 NOV",
+    "late": "2019",
+    "mail": "hob.f@glen.test",
+    "word": "Wurzelgate",
 }
 
 # A living woman, @L@, as programs and people write her down.
@@ -73,7 +92,11 @@ def tree(words, kind, mentions, version="5.5.1"):
     return f"0 HEAD\n1 GEDC\n2 VERS {version}\n1 CHAR UTF-8\n" + body.format(**words) + "0 TRLR\n"
 
 
-OTHER = "0 HEAD\n" + DEAD[1].replace("1870", "1871") + "0 @X@ INDI\n1 NAME Arno /Kettle/\n1 BIRT\n2 DATE 1901\n1 DEAT\n2 DATE 2002\n0 TRLR\n"
+OTHER = (
+    "0 HEAD\n"
+    + DEAD[1].replace("1870", "1871")
+    + "0 @X@ INDI\n1 NAME Arno /Kettle/\n1 BIRT\n2 DATE 1901\n1 DEAT\n2 DATE 2002\n0 TRLR\n"
+)
 
 
 def calls(text, **options):
@@ -142,14 +165,20 @@ def test_no_word_about_the_living_is_in_any_answer():
     for name, asked, shown in words_shown():
         assert shown == set(), (name, asked)
     # Control: with redaction off they are there.
-    assert set().union(*(shown for *_, shown in words_shown(redact_living=False))) >= {ONE[key] for key in ("given", "surname", "place", "word")}
+    assert set().union(*(shown for *_, shown in words_shown(redact_living=False))) >= {
+        ONE[key] for key in ("given", "surname", "place", "word")
+    }
 
 
 def test_control_without_redaction_the_same_comparison_finds_the_living():
     found = {name for name, *_ in compare("plain", everything(0), reference_year=2026, redact_living=False)}
     assert found >= {
-        "gedcom_parse_summary", "gedcom_trace_lineage", "gedcom_ahnentafel", "gedcom_export_atlas",
-        "gedcom_export_gedcom", "gedcom_search_people",
+        "gedcom_parse_summary",
+        "gedcom_trace_lineage",
+        "gedcom_ahnentafel",
+        "gedcom_export_atlas",
+        "gedcom_export_gedcom",
+        "gedcom_search_people",
     }
 
 
@@ -161,7 +190,8 @@ def test_errors_about_a_file_do_not_quote_it(tmp_path):
         text = tree(words, "plain", everything(1))
         files = {
             "wrong label": text.encode("utf-8") + b"0 @Z@ INDI\n1 NAME \xff\xfe\xe9\n",
-            "ansel label": text.replace("CHAR UTF-8", "CHAR ANSEL").encode("utf-8") + "0 @Z@ INDI\n1 NAME Zo\u00eb \u017bak\n".encode(),
+            "ansel label": text.replace("CHAR UTF-8", "CHAR ANSEL").encode("utf-8")
+            + "0 @Z@ INDI\n1 NAME Zo\u00eb \u017bak\n".encode(),
             "unknown label": text.replace("CHAR UTF-8", "CHAR KLINGON").encode("utf-8") + b"\xff",
             "no header": text.removeprefix("0 HEAD\n").encode("utf-8"),
             "half a UTF-16 file": text.encode("utf-16")[:-1],
@@ -184,7 +214,10 @@ def test_the_vault_check_takes_nobody_under_110_for_dead(tmp_path):
     srv = server.GenealogyMCPServer()
 
     def check(**options):
-        request = {"name": "vault_validate_markdown", "arguments": {"vault_path": str(tmp_path), "reference_year": 2026, **options}}
+        request = {
+            "name": "vault_validate_markdown",
+            "arguments": {"vault_path": str(tmp_path), "reference_year": 2026, **options},
+        }
         return srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request})
 
     assert "'living_cutoff_years' must be >= 110" in json.dumps(check(living_cutoff_years=80))

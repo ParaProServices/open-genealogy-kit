@@ -85,9 +85,7 @@ class IngestTests(unittest.TestCase):
         records = self.rows("SELECT * FROM import_records WHERE entity_id='E000001' ORDER BY record_id")
         self.assertEqual([r["original_xref"] for r in records], ["@I1@", "@I90@"])
         self.assertEqual([r["origin_entity_id"] for r in records], ["E000001", "E000001"])
-        facts = self.rows(
-            "SELECT * FROM assertions WHERE entity_id='E000001' AND claim_type='birth' ORDER BY assertion_id"
-        )
+        facts = self.rows("SELECT * FROM assertions WHERE entity_id='E000001' AND claim_type='birth' ORDER BY assertion_id")
         self.assertEqual([json.loads(f["value_json"])["year"] for f in facts], [1880, 1882])
         self.assertEqual([f["origin_batch_id"] for f in facts], [first["batch_id"], second["batch_id"]])
         self.assertEqual([f["citation_id"] for f in facts], [None, "C000001"])
@@ -118,9 +116,7 @@ class IngestTests(unittest.TestCase):
             ["biological", "foster", "unknown"],
         )
         facts = self.rows("SELECT * FROM assertions WHERE claim_type='child_of' ORDER BY assertion_id")
-        self.assertEqual(
-            [json.loads(f["value_json"])["pedigree"] for f in facts], ["birth", "foster", "sealing", "disproven"]
-        )
+        self.assertEqual([json.loads(f["value_json"])["pedigree"] for f in facts], ["birth", "foster", "sealing", "disproven"])
 
     def test_myheritage_matches_always_remain_derivative_candidates(self):
         result = import_gedcom(self.db, MYHERITAGE)
@@ -134,9 +130,7 @@ class IngestTests(unittest.TestCase):
         claims = self.rows("SELECT * FROM assertions JOIN citations USING(citation_id)")
         self.assertEqual(len(claims), 2)
         for row in claims:
-            self.assertEqual(
-                (row["status"], row["basis"], row["source_type"]), ("candidate", "derivative_index", "derivative")
-            )
+            self.assertEqual((row["status"], row["basis"], row["source_type"]), ("candidate", "derivative_index", "derivative"))
         self.assertEqual(import_gedcom(self.db, MYHERITAGE)["counts"]["linked_entities"], 1)
 
     def test_cited_family_links_keep_both_citation_ids_on_the_relationship(self):
@@ -170,10 +164,7 @@ class IngestTests(unittest.TestCase):
     def test_gramps_and_webtrees_keep_repositories_notes_media_and_typed_exids_offline(self):
         gramps = self.root / "gramps.ged"
         gramps.write_text(
-            STANDARD.read_text(encoding="utf-8")
-            .replace("webtrees", "Gramps")
-            .replace("7.0", "5.5.1")
-            .replace("SNOTE", "NOTE"),
+            STANDARD.read_text(encoding="utf-8").replace("webtrees", "Gramps").replace("7.0", "5.5.1").replace("SNOTE", "NOTE"),
             encoding="utf-8",
         )
         with patch("socket.socket", side_effect=AssertionError("offline")):
@@ -186,9 +177,7 @@ class IngestTests(unittest.TestCase):
             {r["id_type"] for r in self.rows("SELECT * FROM entity_external_ids")},
             {"EXID", "REFN", "_UID", "SOUR.PAGE"},
         )
-        self.assertEqual(
-            {r["kind"] for r in self.rows("SELECT * FROM entities")}, {"INDI", "SOUR", "REPO", "NOTE", "OBJE"}
-        )
+        self.assertEqual({r["kind"] for r in self.rows("SELECT * FROM entities")}, {"INDI", "SOUR", "REPO", "NOTE", "OBJE"})
         self.assertEqual(
             {r["record_type"] for r in self.rows("SELECT * FROM import_records WHERE original_xref='@N1@'")},
             {"NOTE", "SNOTE"},
@@ -245,9 +234,7 @@ class IngestTests(unittest.TestCase):
             "Anon1 /Example/",
             "Anon2 /Example/",
         )
-        result = self.read_text(
-            "".join(f"0 @P{i}@ INDI\n1 NAME {name}\n1 BIRT\n2 DATE 1990\n" for i, name in enumerate(names))
-        )
+        result = self.read_text("".join(f"0 @P{i}@ INDI\n1 NAME {name}\n1 BIRT\n2 DATE 1990\n" for i, name in enumerate(names)))
         self.assertEqual(result["counts"]["new_entities"], len(names))
         self.assertEqual(result["counts"]["pending_duplicates"], 0)
         # Multi-word given names that merely start with a placeholder word (e.g. a
@@ -314,9 +301,7 @@ class IngestTests(unittest.TestCase):
         # Total pending duplicate pairs per import cap sets duplicate_candidates_truncated
         # and short-circuits _namesakes() before executing any SQL once reached.
         with patch.object(ingest, "MAX_PENDING_DUPLICATES_PER_IMPORT", 2):
-            result = self.read_text(
-                "".join(f"0 @P{i}@ INDI\n1 NAME Rune /Example/\n" for i in range(5))
-            )
+            result = self.read_text("".join(f"0 @P{i}@ INDI\n1 NAME Rune /Example/\n" for i in range(5)))
         self.assertTrue(result["duplicate_candidates_truncated"])
         self.assertEqual(result["counts"]["pending_duplicates"], 2)
 
@@ -432,7 +417,9 @@ class IngestTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "network|device"),
             ):
                 import_gedcom(self.db, ANCESTRY)
-        with patch.object(ws, "_is_link", side_effect=lambda p: Path(p) == ANCESTRY):
-            with self.assertRaisesRegex(ValueError, "Symlink"):
-                import_gedcom(self.db, ANCESTRY)
+        with (
+            patch.object(ws, "_is_link", side_effect=lambda p: Path(p) == ANCESTRY),
+            self.assertRaisesRegex(ValueError, "Symlink"),
+        ):
+            import_gedcom(self.db, ANCESTRY)
         self.assertEqual(ws.workspace_summary(self.db)["counts"]["import_records"], 0)

@@ -14,6 +14,7 @@ Security posture:
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import ipaddress
@@ -50,7 +51,10 @@ _HOST_TIMESTAMPS: dict[str, deque[float]] = defaultdict(deque)
 @lru_cache(maxsize=1)
 def _load_archive_catalog() -> dict[str, Any]:
     text = resources.files("open_genealogy.data").joinpath("open_archives.json").read_text(encoding="utf-8")
-    return json.loads(text)
+    catalog = json.loads(text)
+    if not isinstance(catalog, dict):
+        raise ValueError("The archive catalog must be a JSON object")
+    return catalog
 
 
 def _archive_map() -> dict[str, dict[str, Any]]:
@@ -181,7 +185,7 @@ def build_archive_search_urls(
     }
 
 
-def _is_forbidden_ip(ip_str: str) -> bool:
+def _is_forbidden_ip(ip_str: str | int) -> bool:
     """Return True if IP address is non-global, private, loopback, link-local, CGNAT, or reserved."""
     addr = ipaddress.ip_address(ip_str)
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
@@ -281,7 +285,10 @@ def _reset_rate_limits() -> None:
         _HOST_TIMESTAMPS.clear()
 
 
-def _build_api_request_url(archive: dict[str, Any], query: dict[str, Any]) -> str:
+def _build_api_request_url(  # noqa: C901 - Each archive needs its own query fields.
+    archive: dict[str, Any],
+    query: dict[str, Any],
+) -> str:
     """Build deterministic HTTPS API endpoint URL for supported API archives."""
     if not isinstance(query, dict):
         raise ValueError("query must be a dictionary")
@@ -395,7 +402,7 @@ class _DeadlineSocketReader(io.RawIOBase):
         super().close()
 
 
-def _make_pinned_https_handler(
+def _make_pinned_https_handler(  # noqa: C901 - Connection setup and cleanup share one deadline.
     allowed_hosts: set[str],
     resolver: Callable[[str, int], list[Any]] | None,
     deadline: float | None = None,
@@ -403,23 +410,21 @@ def _make_pinned_https_handler(
     """Create an HTTPSHandler that resolves once, validates IPs, and connects directly to validated IP."""
     ssl_ctx = ssl.create_default_context()
 
-    def open_response(sock: Any, *args: Any, **kwargs: Any) -> http.client.HTTPResponse:
-        response = http.client.HTTPResponse(sock, *args, **kwargs)
-        if deadline is not None:
-            response.fp = io.BufferedReader(_DeadlineSocketReader(sock, response.fp.detach(), deadline))
-        return response
+    class _DeadlineResponse(http.client.HTTPResponse):
+        def __init__(self, sock: socket.socket, *args: Any, **kwargs: Any) -> None:
+            super().__init__(sock, *args, **kwargs)
+            if deadline is not None:
+                self.fp = io.BufferedReader(_DeadlineSocketReader(sock, self.fp.detach(), deadline))
 
     class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-        response_class = staticmethod(open_response)
+        response_class = _DeadlineResponse
 
         def connect(self) -> None:
             host = (self.host or "").strip().lower().rstrip(".")
             port = self.port or 443
             if port != 443:
                 raise ValueError(f"Blocked non-standard HTTPS port: {port}")
-            _validated_host, infos = _resolve_and_validate_target(
-                f"https://{host}/", allowed_hosts, resolver=resolver
-            )
+            _validated_host, infos = _resolve_and_validate_target(f"https://{host}/", allowed_hosts, resolver=resolver)
             last_err: OSError | None = None
             raw_sock: socket.socket | None = None
             for family, socktype, proto, _canon, sockaddr in infos:
@@ -440,10 +445,8 @@ def _make_pinned_https_handler(
                 except OSError as exc:
                     last_err = exc
                     if s is not None:
-                        try:
+                        with contextlib.suppress(OSError):
                             s.close()
-                        except OSError:
-                            pass
             if raw_sock is None:
                 raise last_err or OSError(f"Could not connect to {host}")
             try:
@@ -454,10 +457,8 @@ def _make_pinned_https_handler(
                     raw_sock.settimeout(remaining)
                 self.sock = ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
             except Exception:
-                try:
+                with contextlib.suppress(OSError):
                     raw_sock.close()
-                except OSError:
-                    pass
                 raise
 
     class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
@@ -507,7 +508,10 @@ def _default_http_get(
         return status, b"".join(chunks), final_url
 
 
-def _extract_records(archive_id: str, payload: Any) -> list[dict[str, Any]]:
+def _extract_records(  # noqa: C901 - Each archive returns a different JSON shape.
+    archive_id: str,
+    payload: Any,
+) -> list[dict[str, Any]]:
     """Normalize archive JSON response into concise untrusted record dicts (defensive against null keys)."""
     records: list[dict[str, Any]] = []
     if archive_id == "loc_chronicling_america" and isinstance(payload, dict):
@@ -659,11 +663,7 @@ def query_open_archive(
             },
         }
 
-    if (
-        isinstance(timeout_s, bool)
-        or not isinstance(timeout_s, (int, float))
-        or not 0 < timeout_s <= 60
-    ):
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not 0 < timeout_s <= 60:
         return {
             "ok": False,
             "archive_id": archive_id,
@@ -698,9 +698,7 @@ def query_open_archive(
             "archive_id": archive_id,
             "error": {
                 "code": "manual_tos_review_required",
-                "message": (
-                    f"Archive {archive_id!r} requires manual Terms of Service verification before automated use."
-                ),
+                "message": (f"Archive {archive_id!r} requires manual Terms of Service verification before automated use."),
             },
         }
 

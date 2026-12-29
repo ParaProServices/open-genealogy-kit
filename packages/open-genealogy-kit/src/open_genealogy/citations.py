@@ -127,7 +127,7 @@ def _largest_first(place: str) -> list[str]:
     return [place] if place.startswith("[") else [p.strip() for p in reversed(place.split(","))]
 
 
-def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
+def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:  # noqa: C901 - Templates share field tracking.
     """Format an Evidence Explained-style genealogy citation.
 
     Parameters
@@ -143,9 +143,7 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
     """
     stype = (source_type or "").strip().lower()
     if stype not in _REQUIRED_FIELDS:
-        raise ValueError(
-            f"Unsupported source_type {source_type!r}. Supported: {', '.join(SUPPORTED_SOURCE_TYPES)}"
-        )
+        raise ValueError(f"Unsupported source_type {source_type!r}. Supported: {', '.join(SUPPORTED_SOURCE_TYPES)}")
     if not isinstance(fields, dict):
         raise TypeError("fields must be a dictionary")
 
@@ -185,9 +183,7 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
         house = get("household") + ("" if get("household").lower().endswith("household") else " household")
         where = (get("page_or_sheet"), get("dwelling_family"), house)
         area = (get("county"), get("state"))
-        note = _commas(
-            census, *area, schedule, get("township"), f"enumeration district (ED) {ed}" if ed else "", *where
-        )
+        note = _commas(census, *area, schedule, get("township"), f"enumeration district (ED) {ed}" if ed else "", *where)
         short = _commas(census, *area, get("township"), f"ED {ed}" if ed else "", *where)
         listed = [get("state"), get("county"), _commas(census, schedule)]
 
@@ -196,9 +192,7 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
         kind = record
         if record.lower() in _VITAL_EVENTS:
             kind += " certificate" if number else " record"
-        note = short = _commas(
-            get("place"), f"{kind}{f' no. {number}' if number else ''} ({get('date')})", get("subject")
-        )
+        note = short = _commas(get("place"), f"{kind}{f' no. {number}' if number else ''} ({get('date')})", get("subject"))
         listed = [*_largest_first(get("place")), f"{record} records" if record.lower() in _VITAL_EVENTS else record]
 
     elif stype == "probate":
@@ -225,9 +219,12 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
         parties = " to ".join(p for p in (get("grantor_or_patentee"), get("grantee")) if p)
         short = _commas(get("county_state"), kind, number, parties)
         note = _commas(
-            short, date, f"land office {office}" if office else "",
+            short,
+            date,
+            f"land office {office}" if office else "",
             f"certificate no. {certificate}" if certificate else "",
-            get("legal_land_description"), f"authority {authority}" if authority else "",
+            get("legal_land_description"),
+            f"authority {authority}" if authority else "",
         )
         listed = [*_largest_first(get("county_state")), f"{kind} records"]
 
@@ -269,9 +266,7 @@ def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
     elif stype == "church":
         church = f"{get('church_name')} ({get('place')})"
         register = f'"{get("register_title")}"' if get("register_title") else ""
-        note = short = _commas(
-            church, register, get("page_or_entry"), f"{get('subject')} {get('event_type')} ({get('date')})"
-        )
+        note = short = _commas(church, register, get("page_or_entry"), f"{get('subject')} {get('event_type')} ({get('date')})")
         listed = [church, register or "Church registers"]
 
     else:  # online_database

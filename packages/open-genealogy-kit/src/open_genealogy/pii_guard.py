@@ -9,6 +9,7 @@ import bz2
 import codecs
 import gzip
 import html
+import io
 import itertools
 import lzma
 import os
@@ -20,9 +21,9 @@ import urllib.parse
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 from .gedcom import decode_gedcom
 from .privacy import (
@@ -62,7 +63,24 @@ _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # Optional chunks that only describe pixels and animation. Everything else is dropped, also chunks the
 # specification does not know: previews, layers and signed "content credentials" name people and places.
 _PNG_KEEP_CHUNKS = frozenset(
-    {b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB", b"cICP", b"mDCV", b"cLLI", b"bKGD", b"hIST", b"pHYs", b"sPLT", b"acTL", b"fcTL", b"fdAT"}
+    {
+        b"tRNS",
+        b"cHRM",
+        b"gAMA",
+        b"iCCP",
+        b"sBIT",
+        b"sRGB",
+        b"cICP",
+        b"mDCV",
+        b"cLLI",
+        b"bKGD",
+        b"hIST",
+        b"pHYs",
+        b"sPLT",
+        b"acTL",
+        b"fcTL",
+        b"fdAT",
+    }
 )
 _PNG_MAX_CHUNK_LEN = 0x7FFFFFFF
 DEFAULT_MAX_MEMBERS = 10_000  # read from one archive
@@ -71,7 +89,10 @@ DEFAULT_MAX_FILES = 5_000  # read from one folder tree
 DEFAULT_MAX_FINDINGS = 1_000  # listed by one scan; every finding is still counted
 _ZIP_SUFFIXES = (".zip", ".whl", ".mcpb")
 _TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
-_NAME_FIELD_RE = re.compile(r"(?:last|first|given|family|maiden|middle|full)[ _-]?names?|surnames?|forenames?|\b[fl]name\b|\bgiven\b|person", re.IGNORECASE)
+_NAME_FIELD_RE = re.compile(
+    r"(?:last|first|given|family|maiden|middle|full)[ _-]?names?|surnames?|forenames?|\b[fl]name\b|\bgiven\b|person",
+    re.IGNORECASE,
+)
 
 
 def _decoded(value: Any) -> str:
@@ -140,7 +161,7 @@ def check_zero_name_outbound(
     }
 
 
-def _strip_jpeg_metadata(raw: bytes) -> tuple[bytes, dict[str, Any]]:
+def _strip_jpeg_metadata(raw: bytes) -> tuple[bytes, dict[str, Any]]:  # noqa: C901 - Handle markers between progressive scans.
     """Strip APPn, COM and any post-EOI trailing bytes across single & progressive JPEGs."""
     n = len(raw)
     if n < 4:
@@ -362,7 +383,11 @@ def _deny_patterns(denylist: str | Iterable[str]) -> list[tuple[int, str, re.Pat
     return patterns
 
 
-def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str]]]) -> list[dict[str, Any]]:
+def _scan_text(  # noqa: C901 - Deduplicate across text representations.
+    text: str,
+    source: str,
+    deny: list[tuple[int, str, re.Pattern[str]]],
+) -> list[dict[str, Any]]:
     # Undo what splits or disguises a name or an address: GEDCOM line wrapping, JSON and HTML escapes.
     text = _GEDCOM_WRAP_RE.sub(lambda m: "" if m.group(1) == "C" else "\n", text)
     if "\\u" in text:
@@ -396,7 +421,11 @@ def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str
     # address. Only a glued reading is filtered; the text as written and the spaced reading are not,
     # so an address a reader can see is still reported.
     holds_placeholder = _placeholder_finder(
-        address for reading, glued in readings if not glued for address, _ in _addresses(reading) if _is_safe_placeholder_email(address)
+        address
+        for reading, glued in readings
+        if not glued
+        for address, _ in _addresses(reading)
+        if _is_safe_placeholder_email(address)
     )
 
     for index, (reading, glued) in enumerate(readings):
@@ -495,7 +524,7 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or (os.path.lexists(path) and getattr(path.lstat(), "st_reparse_tag", 0) == 0xA0000003)
 
 
-class _BoundedFindings(list):  # type: ignore[type-arg]
+class _BoundedFindings(list[dict[str, Any]]):
     """The findings of one scan: the first ``limit`` of them listed, all of them counted.
 
     ``clean`` and the count are read from ``total``, never from the length of the list. Bounding the
@@ -531,7 +560,7 @@ class _Unpacked:
     unpacked byte passes, and not beside the members, which are only known once the cost is paid.
     """
 
-    def __init__(self, stream: Any, ceiling: int) -> None:
+    def __init__(self, stream: io.BufferedIOBase, ceiling: int) -> None:
         self._stream = stream
         self._ceiling = ceiling
         self.unpacked = 0
@@ -547,6 +576,10 @@ class _Unpacked:
             return self._stream.read(size)
         except (EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
             raise tarfile.ReadError(f"the compressed archive could not be read: {exc}") from exc
+
+    # tarfile expects a file object with both methods even when opened in read mode.
+    def write(self, data: bytes) -> int:
+        raise io.UnsupportedOperation("read-only archive")
 
     def seek(self, position: int) -> int:
         self._within(position)
@@ -565,7 +598,7 @@ class _Unpacked:
         self._stream.close()
 
 
-def _open_compressed(path: Path, head: bytes) -> Any:
+def _open_compressed(path: Path, head: bytes) -> io.BufferedIOBase | None:
     """The unpacked stream of a gzip, bzip2 or xz file, told by its first bytes; None for anything else."""
     if head.startswith(b"\x1f\x8b"):
         return gzip.open(path, "rb")
@@ -576,7 +609,7 @@ def _open_compressed(path: Path, head: bytes) -> Any:
     return None
 
 
-def scan_path_for_pii(
+def scan_path_for_pii(  # noqa: C901 - Files and archive members share one scan budget.
     target: str | Path,
     *,
     denylist: str | Iterable[str] = (),
@@ -668,6 +701,8 @@ def scan_path_for_pii(
                         with extracted:
                             # Without the buffer, whose reading ahead differs by Python version and could
                             # itself run into the ceiling.
+                            if not isinstance(extracted, io.BufferedReader):
+                                raise tarfile.ReadError("Expected a buffered tar member")
                             data = extracted.raw.read(max_file_bytes + 1)
                             _scan(f"{fp.name}!{member.name}", member.name, data)
         except _CeilingReached:

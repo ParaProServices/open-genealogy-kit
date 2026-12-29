@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
+import contextlib
 import copy
 import importlib.resources as importlib_resources
 import inspect
@@ -35,10 +36,11 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable, Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from open_genealogy_mcp import __version__
 
@@ -82,7 +84,13 @@ def _object(fields: dict[str, Any], **more: Any) -> dict[str, Any]:
 
 def _list_part(entries: str) -> dict[str, Any]:
     return {
-        "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 25, "description": f"List at most this many {entries}."},
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 25,
+            "description": f"List at most this many {entries}.",
+        },
         "offset": {"type": "integer", "minimum": 0, "default": 0, "description": f"Skip this many {entries} first."},
     }
 
@@ -93,7 +101,10 @@ _TEXT: dict[str, Any] = {"type": "string"}
 _TEXTS: dict[str, Any] = {"type": "array", "items": _TEXT}
 _STATUS = _one_of("verified", "documented", "strongly_supported", "likely", "candidate", "disputed")
 ASSERTION_FIELDS: dict[str, Any] = {
-    "claim_type": {"type": "string", "description": "Kind of fact, such as birth_date. Values are compared within one claim_type."},
+    "claim_type": {
+        "type": "string",
+        "description": "Kind of fact, such as birth_date. Values are compared within one claim_type.",
+    },
     "value": {"type": "string", "description": "The stated fact, such as 12 MAY 1850."},
     "citation": _TEXT,
     "source_type": _one_of("original", "derivative", "authored"),
@@ -101,10 +112,19 @@ ASSERTION_FIELDS: dict[str, Any] = {
     "evidence_type": _one_of("direct", "indirect", "negative"),
     "analysis": {"type": "string", "description": "The researcher's notes on this statement."},
     "source_id": {"type": "string", "description": "The same id for all statements from one source."},
-    "derived_from": {"type": "string", "description": "source_id of the record that this index, transcript or abstract was made from."},
-    "resolved": {"type": "boolean", "description": "True if a conflict with another value is settled; needs a resolution_rationale."},
+    "derived_from": {
+        "type": "string",
+        "description": "source_id of the record that this index, transcript or abstract was made from.",
+    },
+    "resolved": {
+        "type": "boolean",
+        "description": "True if a conflict with another value is settled; needs a resolution_rationale.",
+    },
     "resolution_rationale": _TEXT,
-    "is_namesake_link": {"type": "boolean", "description": "True if the statement joins two records of one name to one person."},
+    "is_namesake_link": {
+        "type": "boolean",
+        "description": "True if the statement joins two records of one name to one person.",
+    },
 }
 SEARCH_FIELDS: dict[str, Any] = {
     "repository": {"type": "string", "description": "Archive, library or website."},
@@ -140,7 +160,10 @@ CLAIM_FIELDS: dict[str, Any] = {
 }
 VERIFIER_FIELDS: dict[str, Any] = {
     "verifier_id": {"type": "string", "description": "Who checked the claim. Must not be its author."},
-    "blind": {"type": "boolean", "description": "True if the verifier read the citations without knowing the author's conclusion."},
+    "blind": {
+        "type": "boolean",
+        "description": "True if the verifier read the citations without knowing the author's conclusion.",
+    },
     "verdict": _one_of("confirm", "downgrade", "dispute"),
     "recommended_status": _STATUS,
     "checked_citations": {**_TEXTS, "description": "Citations of the claim that the verifier has read."},
@@ -149,7 +172,9 @@ VERIFIER_FIELDS: dict[str, Any] = {
 }
 _WHEN = {"type": "string", "description": "A year or a GEDCOM date, such as 1850 or BET 1849 AND 1851."}
 CANDIDATE_FIELDS: dict[str, Any] = {"birth_year": _WHEN, "death_year": _WHEN, "name": _TEXT, "notes": _TEXT}
-_CANDIDATE = _object(CANDIDATE_FIELDS, description="The tool compares these dates. State all else as a matching or conflicting fact.")
+_CANDIDATE = _object(
+    CANDIDATE_FIELDS, description="The tool compares these dates. State all else as a matching or conflicting fact."
+)
 NAMESAKE_FIELDS: dict[str, Any] = {
     "candidate_a": _CANDIDATE,
     "candidate_b": _CANDIDATE,
@@ -165,7 +190,12 @@ COVERAGE_FIELDS: dict[str, Any] = {
     "query": {"type": "string", "description": "What was searched for."},
     "date_range": _TEXT,
     "status": _one_of("exhausted", "partial", "not_searched", "blocked_access", "blocked_paywall", default="not_searched"),
-    "hits": {"type": "integer", "minimum": 0, "default": 0, "description": "Records found. Left out, the search counts as one without hits."},
+    "hits": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Records found. Left out, the search counts as one without hits.",
+    },
     "notes": _TEXT,
 }
 _REGION: dict[str, Any] = {
@@ -253,6 +283,10 @@ def _decode_header(value: str | None) -> str | None:
         return None
 
 
+def _object_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _versions_named_in(payload: Any) -> list[str]:
     """Every protocol version the body itself names: of a lone message, or of each entry of a batch.
 
@@ -263,8 +297,8 @@ def _versions_named_in(payload: Any) -> list[str]:
     for item in payload if isinstance(payload, list) else [payload]:
         if not isinstance(item, dict):
             continue
-        params = item.get("params") if isinstance(item.get("params"), dict) else {}
-        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        params = _object_or_empty(item.get("params"))
+        meta = _object_or_empty(params.get("_meta"))
         stated = meta.get(META_VERSION)
         if isinstance(stated, str):
             named.append(stated)
@@ -279,7 +313,19 @@ def _to_wire(message: Any) -> bytes:
 def _load_core() -> dict[str, Any]:
     """Import open_genealogy core modules lazily so schema inspection works cleanly."""
     import open_genealogy
-    from open_genealogy import ahnentafel, archives, atlas, citations, dna, epistemic, gedcom, gedcom_writer, gps, privacy, vault_validator
+    from open_genealogy import (
+        ahnentafel,
+        archives,
+        atlas,
+        citations,
+        dna,
+        epistemic,
+        gedcom,
+        gedcom_writer,
+        gps,
+        privacy,
+        vault_validator,
+    )
 
     return {
         "gedcom": gedcom,
@@ -443,7 +489,8 @@ def _check_value(value: Any, schema: dict[str, Any], where: str) -> Any:
         if schema.get("additionalProperties") is False:
             _check_allowed_keys(value, fields, where)
         return {
-            name: _check_value(item, fields[name], f"{where}.{name}") if name in fields else item for name, item in value.items()
+            name: _check_value(item, fields[name], f"{where}.{name}") if name in fields else item
+            for name, item in value.items()
         }
     return value
 
@@ -634,7 +681,10 @@ def _online_annotations() -> dict[str, Any]:
 
 
 def build_tool_definitions(
-    allow_online: bool = False, *, include_workspace: bool = False, enable_workspace_proposals: bool = False,
+    allow_online: bool = False,
+    *,
+    include_workspace: bool = False,
+    enable_workspace_proposals: bool = False,
 ) -> list[dict[str, Any]]:
     """Return default tools and just the optional capabilities enabled for this transport."""
     tools: list[dict[str, Any]] = [
@@ -647,8 +697,17 @@ def build_tool_definitions(
                 "properties": {
                     "gedcom_text": {"type": "string", "description": "Raw GEDCOM content."},
                     "gedcom_path": {"type": "string", "description": "Local path to a .ged file (stdio mode only)."},
-                    "redact_living": {"type": "boolean", "default": True, "description": "Redact likely living individuals (default true)."},
-                    "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200, "description": "Reference year for 110-year living-person rule."},
+                    "redact_living": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Redact likely living individuals (default true).",
+                    },
+                    "reference_year": {
+                        "type": "integer",
+                        "minimum": 1800,
+                        "maximum": 2200,
+                        "description": "Reference year for 110-year living-person rule.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -720,12 +779,18 @@ def build_tool_definitions(
                 "properties": {
                     "gedcom_text": {"type": "string"},
                     "gedcom_path": {"type": "string"},
-                    "root_xref": {"type": "string", "description": "Optional root individual XREF for Ahnentafel pedigree tab."},
+                    "root_xref": {
+                        "type": "string",
+                        "description": "Optional root individual XREF for Ahnentafel pedigree tab.",
+                    },
                     "title": {"type": "string", "default": "Family Research Atlas"},
                     "max_generations": {"type": "integer", "minimum": 1, "maximum": 12, "default": 6},
                     "redact_living": {"type": "boolean", "default": True},
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
-                    "include_html": {"type": "boolean", "description": f"true: always put the page into the answer; false: never. Not given: only a page of at most {MAX_PAGE_CHARS:,} characters, because chat apps limit the length of an answer."},
+                    "include_html": {
+                        "type": "boolean",
+                        "description": f"true: always put the page into the answer; false: never. Not given: only a page of at most {MAX_PAGE_CHARS:,} characters, because chat apps limit the length of an answer.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -738,18 +803,20 @@ def build_tool_definitions(
                 "Return GEDCOM 5.5.1 or 7.0 text offline, redacted by default. No files are written. "
                 "For larger exports repeat with offset=next_offset and concatenate the gedcom strings until next_offset is null."
             ),
-            "inputSchema": _object({
-                "gedcom_text": {"type": "string", "description": "Raw GEDCOM content."},
-                "gedcom_path": {"type": "string", "description": "Local GEDCOM input file (stdio only)."},
-                "gedcom_version": _one_of("5.5.1", "7.0", default="7.0"),
-                "root_xref": {"type": "string", "description": "Optional individual XREF at the root of the branch."},
-                "direction": _one_of("ancestors", "descendants", "both", default="both"),
-                "max_generations": {"type": "integer", "minimum": 0, "maximum": 20, "default": 20},
-                "redact_living": {"type": "boolean", "default": True, "description": "False includes private data."},
-                "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
-                "max_lifespan": {"type": "integer", "minimum": 110, "default": 110},
-                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Characters already received."},
-            }),
+            "inputSchema": _object(
+                {
+                    "gedcom_text": {"type": "string", "description": "Raw GEDCOM content."},
+                    "gedcom_path": {"type": "string", "description": "Local GEDCOM input file (stdio only)."},
+                    "gedcom_version": _one_of("5.5.1", "7.0", default="7.0"),
+                    "root_xref": {"type": "string", "description": "Optional individual XREF at the root of the branch."},
+                    "direction": _one_of("ancestors", "descendants", "both", default="both"),
+                    "max_generations": {"type": "integer", "minimum": 0, "maximum": 20, "default": 20},
+                    "redact_living": {"type": "boolean", "default": True, "description": "False includes private data."},
+                    "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
+                    "max_lifespan": {"type": "integer", "minimum": 110, "default": 110},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Characters already received."},
+                }
+            ),
             "annotations": _offline_annotations(),
         },
         {
@@ -798,7 +865,10 @@ def build_tool_definitions(
                 "type": "object",
                 "required": ["raw_date"],
                 "properties": {
-                    "raw_date": {"type": "string", "description": "Historical date string, e.g. 'BET 1848 AND 1850' or '12 Feb 1731/32'."},
+                    "raw_date": {
+                        "type": "string",
+                        "description": "Historical date string, e.g. 'BET 1848 AND 1850' or '12 Feb 1731/32'.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -897,8 +967,16 @@ def build_tool_definitions(
             "description": "Build offline links to BLM GLO patents and county deeds, with NARA entry file guidance and Oklahoma allotment leads. Fill the blank citation_stub from the record before calling citation_format. No records are fetched.",
             "inputSchema": _object(
                 {
-                    **{key: {"type": "string", "maxLength": MAX_QUERY_CHARS, "description": desc} for key, desc in LAND_FIELDS.items()},
-                    "section": {"type": "integer", "minimum": 1, "maximum": 36, "description": "PLSS section. Requires township and range."},
+                    **{
+                        key: {"type": "string", "maxLength": MAX_QUERY_CHARS, "description": desc}
+                        for key, desc in LAND_FIELDS.items()
+                    },
+                    "section": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 36,
+                        "description": "PLSS section. Requires township and range.",
+                    },
                 },
                 required=["surname"],
             ),
@@ -912,7 +990,10 @@ def build_tool_definitions(
                 "type": "object",
                 "properties": {
                     "region": _REGION,
-                    "category": {"type": "string", "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration."},
+                    "category": {
+                        "type": "string",
+                        "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration.",
+                    },
                     "api_only": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -991,7 +1072,10 @@ def build_tool_definitions(
                 "type": "object",
                 "required": ["vault_path"],
                 "properties": {
-                    "vault_path": {"type": "string", "description": "Local path to Markdown genealogy vault directory (stdio mode only)."},
+                    "vault_path": {
+                        "type": "string",
+                        "description": "Local path to Markdown genealogy vault directory (stdio mode only).",
+                    },
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
                     "living_cutoff_years": {"type": "integer", "minimum": 110, "maximum": 130, "default": 111},
                     **_list_part("issues of each code"),
@@ -1003,61 +1087,113 @@ def build_tool_definitions(
     ]
 
     if include_workspace:
-        tools.append({
-            "name": "workspace_summary",
-            "title": "Summarize the local research workspace",
-            "description": "Count active records, entities, evidence and pending duplicate reviews. No names or raw data.",
-            "inputSchema": _object({}),
-            "annotations": _offline_annotations(),
-        })
-        tools.append({
-            "name": "workspace_list_proposals",
-            "title": "List workspace proposals",
-            "description": "List proposal IDs, review states and stale revision flags without names or notes.",
-            "inputSchema": _object({
-                **_list_part("proposals"),
-                "state": _one_of("pending_approval", "approved", "rejected", "superseded"),
-            }),
-            "annotations": _offline_annotations(),
-        })
-        tools.append({
-            "name": "workspace_questions_report",
-            "title": "Prepare research questions",
-            "description": "Prioritize missing parents, evidence conflicts, search gaps and duplicate candidates. Always living-redacted. Returns the report in memory.",
-            "inputSchema": _object({
-                "root_entity_id": {"type": "string", "description": "Optional canonical person ID, e.g. E000001."},
-                "format": _one_of("markdown", "html", default="markdown"),
-                "living_cutoff": {"type": "integer", "minimum": 110, "default": 110},
-            }),
-            "annotations": _offline_annotations(),
-        })
+        tools.append(
+            {
+                "name": "workspace_summary",
+                "title": "Summarize the local research workspace",
+                "description": "Count active records, entities, evidence and pending duplicate reviews. No names or raw data.",
+                "inputSchema": _object({}),
+                "annotations": _offline_annotations(),
+            }
+        )
+        tools.append(
+            {
+                "name": "workspace_list_proposals",
+                "title": "List workspace proposals",
+                "description": "List proposal IDs, review states and stale revision flags without names or notes.",
+                "inputSchema": _object(
+                    {
+                        **_list_part("proposals"),
+                        "state": _one_of("pending_approval", "approved", "rejected", "superseded"),
+                    }
+                ),
+                "annotations": _offline_annotations(),
+            }
+        )
+        tools.append(
+            {
+                "name": "workspace_questions_report",
+                "title": "Prepare research questions",
+                "description": "Prioritize missing parents, evidence conflicts, search gaps and duplicate candidates. Always living-redacted. Returns the report in memory.",
+                "inputSchema": _object(
+                    {
+                        "root_entity_id": {"type": "string", "description": "Optional canonical person ID, e.g. E000001."},
+                        "format": _one_of("markdown", "html", default="markdown"),
+                        "living_cutoff": {"type": "integer", "minimum": 110, "default": 110},
+                    }
+                ),
+                "annotations": _offline_annotations(),
+            }
+        )
         if enable_workspace_proposals:
-            tools.append({
-                "name": "workspace_propose_edit",
-                "title": "Stage a workspace edit for human review",
-                "description": "Save a proposal and return its ID and redacted dry-run diff. Never applies edits. For example, update_entity takes entity_id and changes containing name or birth_year.",
-                "inputSchema": _object({
-                    "delta": _object({
-                        "operations": {"type": "array", "minItems": 1, "items": _object({
-                            "op": _one_of("add_person", "update_entity", "add_event", "update_event", "link_parent",
-                                          "unlink_parent", "update_relationship", "attach_citation", "update_citation"),
-                            "entity_id": _TEXT, "event_type": _TEXT, "child_id": _TEXT, "parent_id": _TEXT,
-                            "rel_id": _TEXT, "assertion_id": _TEXT, "citation_id": _TEXT,
-                            "source_citation": _TEXT, "source_type": ASSERTION_FIELDS["source_type"],
-                            "changes": _object({
-                                "name": _TEXT, "given_name": _TEXT, "surname": _TEXT, "sex": _TEXT,
-                                "birth_year": {"type": "integer"}, "death_year": {"type": "integer"},
-                                "research_status": _TEXT, "date": _TEXT, "place": _TEXT, "value": _TEXT,
-                                **{k: CLAIM_FIELDS[k] for k in ("parent_kind", "status", "basis", "citations")},
-                            }),
-                        }, required=["op"])},
-                    }, required=["operations"]),
-                    "reasoning": {"type": "string", "minLength": 1},
-                    "evidence_refs": {**_TEXTS, "minItems": 1, "description": "Local citation, record or event IDs."},
-                    "expected_revision": _TEXT,
-                }, required=["delta", "reasoning", "evidence_refs"]),
-                "annotations": {**_offline_annotations(), "readOnlyHint": False, "idempotentHint": False},
-            })
+            tools.append(
+                {
+                    "name": "workspace_propose_edit",
+                    "title": "Stage a workspace edit for human review",
+                    "description": "Save a proposal and return its ID and redacted dry-run diff. Never applies edits. For example, update_entity takes entity_id and changes containing name or birth_year.",
+                    "inputSchema": _object(
+                        {
+                            "delta": _object(
+                                {
+                                    "operations": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": _object(
+                                            {
+                                                "op": _one_of(
+                                                    "add_person",
+                                                    "update_entity",
+                                                    "add_event",
+                                                    "update_event",
+                                                    "link_parent",
+                                                    "unlink_parent",
+                                                    "update_relationship",
+                                                    "attach_citation",
+                                                    "update_citation",
+                                                ),
+                                                "entity_id": _TEXT,
+                                                "event_type": _TEXT,
+                                                "child_id": _TEXT,
+                                                "parent_id": _TEXT,
+                                                "rel_id": _TEXT,
+                                                "assertion_id": _TEXT,
+                                                "citation_id": _TEXT,
+                                                "source_citation": _TEXT,
+                                                "source_type": ASSERTION_FIELDS["source_type"],
+                                                "changes": _object(
+                                                    {
+                                                        "name": _TEXT,
+                                                        "given_name": _TEXT,
+                                                        "surname": _TEXT,
+                                                        "sex": _TEXT,
+                                                        "birth_year": {"type": "integer"},
+                                                        "death_year": {"type": "integer"},
+                                                        "research_status": _TEXT,
+                                                        "date": _TEXT,
+                                                        "place": _TEXT,
+                                                        "value": _TEXT,
+                                                        **{
+                                                            k: CLAIM_FIELDS[k]
+                                                            for k in ("parent_kind", "status", "basis", "citations")
+                                                        },
+                                                    }
+                                                ),
+                                            },
+                                            required=["op"],
+                                        ),
+                                    },
+                                },
+                                required=["operations"],
+                            ),
+                            "reasoning": {"type": "string", "minLength": 1},
+                            "evidence_refs": {**_TEXTS, "minItems": 1, "description": "Local citation, record or event IDs."},
+                            "expected_revision": _TEXT,
+                        },
+                        required=["delta", "reasoning", "evidence_refs"],
+                    ),
+                    "annotations": {**_offline_annotations(), "readOnlyHint": False, "idempotentHint": False},
+                }
+            )
     if allow_online:
         tools.append(
             {
@@ -1101,6 +1237,21 @@ def build_tool_definitions(
     return tools
 
 
+class _PrivacyOptions(TypedDict, total=False):
+    redact_living: bool
+    reference_year: int
+
+
+class _CoreModules:
+    """Resolve injected modules only after a tool has validated its arguments."""
+
+    def __init__(self, server: GenealogyMCPServer) -> None:
+        self._server = server
+
+    def __getattr__(self, name: str) -> object:
+        return self._server.core[name]
+
+
 class GenealogyMCPServer:
     """Transport-agnostic JSON-RPC 2.0 MCP server wrapping open_genealogy."""
 
@@ -1130,7 +1281,7 @@ class GenealogyMCPServer:
             self._core = self._core_loader()
         return self._core
 
-    def _workspace_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def _workspace_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:  # noqa: C901 - Validate and dispatch workspace MCP tools.
         import sqlite3
 
         from open_genealogy import workspace
@@ -1157,9 +1308,9 @@ class GenealogyMCPServer:
             _require_str(args.get("reasoning"), "reasoning")
             if not isinstance(args.get("evidence_refs"), list) or not args["evidence_refs"]:
                 raise InvalidToolParamsError("Provide a non-empty list of evidence_refs.")
-            if args.get("expected_revision") is not None and not re.fullmatch(r"[a-f0-9]{16}", _require_str(
-                args["expected_revision"], "expected_revision"
-            )):
+            if args.get("expected_revision") is not None and not re.fullmatch(
+                r"[a-f0-9]{16}", _require_str(args["expected_revision"], "expected_revision")
+            ):
                 raise InvalidToolParamsError("Use a workspace revision from workspace_summary.")
         else:
             raise UnknownToolError(f"Unknown tool: {name}")
@@ -1173,14 +1324,19 @@ class GenealogyMCPServer:
                 return workspace.workspace_summary(path)
             if name == "workspace_list_proposals":
                 return workspace.workspace_list_proposals(
-                    path, limit=part.stop - part.start, offset=part.start, state=args.get("state"),
+                    path, limit=part.stop - part.start, offset=part.start, state=args.get("state")
                 )
             if name == "workspace_questions_report":
                 report = workspace.build_questions_report(path, args.get("root_entity_id"), fmt, cutoff)
                 return {"ok": True, "format": fmt, "redact_living": True, "report": report}
             return workspace.propose_edit(
-                path, args["delta"], proposer_id="mcp", proposer_kind="agent", reasoning=args["reasoning"],
-                evidence_refs=args["evidence_refs"], expected_revision=args.get("expected_revision"),
+                path,
+                args["delta"],
+                proposer_id="mcp",
+                proposer_kind="agent",
+                reasoning=args["reasoning"],
+                evidence_refs=args["evidence_refs"],
+                expected_revision=args.get("expected_revision"),
             )
         except (sqlite3.Error, ValueError, OSError, TypeError, RuntimeError) as exc:
             # A parser or SQLite error could contain a path, a stored value or arbitrary input.
@@ -1188,10 +1344,20 @@ class GenealogyMCPServer:
                 raise ValueError("Cannot stage this proposal. Check the workspace, evidence IDs and edit fields.") from exc
             raise ValueError("Cannot read the configured workspace.") from exc
 
-    def dispatch_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def dispatch_tool(  # noqa: C901 - Each tool has its own argument checks.
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
+        # Check the calls below against the installed kit's signatures. At runtime the
+        # same module names come from the lazy loader, which callers can substitute.
+        if TYPE_CHECKING:
+            import open_genealogy as kit
+        else:
+            kit = _CoreModules(self)
 
         if name.startswith("workspace_"):
             return self._workspace_tool(name, args)
@@ -1201,11 +1367,11 @@ class GenealogyMCPServer:
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
-            tree = self.core["gedcom"].parse_gedcom(text)
+            tree = kit.gedcom.parse_gedcom(text)
             if redact:
-                data = self.core["privacy"].redact_tree(tree, reference_year=ref_year)
+                data = kit.privacy.redact_tree(tree, reference_year=ref_year)
             else:
-                data = tree.to_dict() if hasattr(tree, "to_dict") else dict(tree)
+                data = dict(tree) if isinstance(tree, Mapping) else tree.to_dict()
             indis = data.get("individuals", {})
             fams = data.get("families", {})
             sours = data.get("sources", {})
@@ -1248,10 +1414,10 @@ class GenealogyMCPServer:
             ref_year = _reference_year(args)
             part = _part_of_lists(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            fn = self.core["gedcom"].validate_gedcom
+            tree = kit.gedcom.parse_gedcom(text)
+            fn = kit.gedcom.validate_gedcom
             params = inspect.signature(fn).parameters
-            kwargs: dict[str, Any] = {}
+            kwargs: _PrivacyOptions = {}
             if "redact_living" in params:
                 kwargs["redact_living"] = redact
             if "reference_year" in params and ref_year is not None:
@@ -1273,8 +1439,8 @@ class GenealogyMCPServer:
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            return self.core["gedcom"].trace_lineage(
+            tree = kit.gedcom.parse_gedcom(text)
+            return kit.gedcom.trace_lineage(
                 tree,
                 xref=xref,
                 direction=direction,
@@ -1298,8 +1464,8 @@ class GenealogyMCPServer:
             if fmt not in {"json", "markdown"}:
                 raise InvalidToolParamsError("'format' must be 'json' or 'markdown'.")
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            tracker = self.core["ahnentafel"].build_ahnentafel_tracker(
+            tree = kit.gedcom.parse_gedcom(text)
+            tracker = kit.ahnentafel.build_ahnentafel_tracker(
                 tree,
                 root_xref=xref,
                 max_generations=max_gen,
@@ -1312,7 +1478,7 @@ class GenealogyMCPServer:
                     "root_xref": tracker.get("root_xref", xref),
                     "redact_living": tracker.get("redact_living", redact),
                     "known_slot_count": tracker.get("known_slot_count", 0),
-                    "markdown": self.core["ahnentafel"].render_ahnentafel_markdown(tracker),
+                    "markdown": kit.ahnentafel.render_ahnentafel_markdown(tracker),
                 }
             return tracker
 
@@ -1337,8 +1503,8 @@ class GenealogyMCPServer:
             ref_year = _reference_year(args)
             include_html = _require_bool(args["include_html"], "include_html") if args.get("include_html") is not None else None
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            payload = self.core["atlas"].build_atlas_payload(
+            tree = kit.gedcom.parse_gedcom(text)
+            payload = kit.atlas.build_atlas_payload(
                 tree,
                 root_xref=root_xref,
                 title=title,
@@ -1346,7 +1512,7 @@ class GenealogyMCPServer:
                 redact_living=redact,
                 reference_year=ref_year,
             )
-            html_text = self.core["atlas"].render_atlas_html(payload)
+            html_text = kit.atlas.render_atlas_html(payload)
             result: dict[str, Any] = {
                 "ok": True,
                 "redact_living": redact,
@@ -1365,10 +1531,21 @@ class GenealogyMCPServer:
             return result
 
         if name == "gedcom_export_gedcom":
-            _check_allowed_keys(args, {
-                "gedcom_text", "gedcom_path", "gedcom_version", "root_xref", "direction", "max_generations",
-                "redact_living", "reference_year", "max_lifespan", "offset",
-            })
+            _check_allowed_keys(
+                args,
+                {
+                    "gedcom_text",
+                    "gedcom_path",
+                    "gedcom_version",
+                    "root_xref",
+                    "direction",
+                    "max_generations",
+                    "redact_living",
+                    "reference_year",
+                    "max_lifespan",
+                    "offset",
+                },
+            )
             version = _require_str(args.get("gedcom_version", "7.0"), "gedcom_version")
             if version not in ("5.5.1", "7.0"):
                 raise InvalidToolParamsError("'gedcom_version' must be '5.5.1' or '7.0'.")
@@ -1384,8 +1561,14 @@ class GenealogyMCPServer:
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
             tree = self.core["gedcom"].parse_gedcom(text)
             report = self.core["gedcom_writer"].export_gedcom_text(
-                tree, gedcom_version=version, root_xref=root, direction=direction, max_generations=max_gen,
-                redact_living=redact, max_lifespan=lifespan, reference_year=ref_year,
+                tree,
+                gedcom_version=version,
+                root_xref=root,
+                direction=direction,
+                max_generations=max_gen,
+                redact_living=redact,
+                max_lifespan=lifespan,
+                reference_year=ref_year,
             )
             return _export_page(report, offset)
 
@@ -1400,37 +1583,49 @@ class GenealogyMCPServer:
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            kwargs: dict[str, Any] = {"query": query, "limit": limit, "redact_living": redact}
+            tree = kit.gedcom.parse_gedcom(text)
+            search_options: _PrivacyOptions = {"redact_living": redact}
             if ref_year is not None:
-                kwargs["reference_year"] = ref_year
-            return self.core["gedcom"].search_people(tree, **kwargs)
+                search_options["reference_year"] = ref_year
+            return kit.gedcom.search_people(tree, query=query, limit=limit, **search_options)
 
         if name == "gedcom_diff_trees":
             _check_allowed_keys(
                 args,
                 {
-                    "gedcom_text_a", "gedcom_path_a", "gedcom_text_b", "gedcom_path_b",
-                    "redact_living", "reference_year", "limit", "offset",
+                    "gedcom_text_a",
+                    "gedcom_path_a",
+                    "gedcom_text_b",
+                    "gedcom_path_b",
+                    "redact_living",
+                    "reference_year",
+                    "limit",
+                    "offset",
                 },
             )
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             part = _part_of_lists(args)
             text_a = _read_gedcom_input(
-                args, text_key="gedcom_text_a", path_key="gedcom_path_a",
-                allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs,
+                args,
+                text_key="gedcom_text_a",
+                path_key="gedcom_path_a",
+                allow_file_paths=self.allow_file_paths,
+                allowed_dirs=self.allowed_dirs,
             )
             text_b = _read_gedcom_input(
-                args, text_key="gedcom_text_b", path_key="gedcom_path_b",
-                allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs,
+                args,
+                text_key="gedcom_text_b",
+                path_key="gedcom_path_b",
+                allow_file_paths=self.allow_file_paths,
+                allowed_dirs=self.allowed_dirs,
             )
-            tree_a = self.core["gedcom"].parse_gedcom(text_a)
-            tree_b = self.core["gedcom"].parse_gedcom(text_b)
-            kwargs = {"redact_living": redact}
+            tree_a = kit.gedcom.parse_gedcom(text_a)
+            tree_b = kit.gedcom.parse_gedcom(text_b)
+            diff_options: _PrivacyOptions = {"redact_living": redact}
             if ref_year is not None:
-                kwargs["reference_year"] = ref_year
-            found = self.core["gedcom"].diff_trees(tree_a, tree_b, **kwargs)
+                diff_options["reference_year"] = ref_year
+            found = kit.gedcom.diff_trees(tree_a, tree_b, **diff_options)
             lists = {key: value for key, value in found.items() if isinstance(value, list)}
             return {
                 **found,
@@ -1442,7 +1637,7 @@ class GenealogyMCPServer:
             _check_allowed_keys(args, {"raw_date"})
             if "raw_date" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'raw_date'.")
-            return self.core["gedcom"].parse_genealogy_date(_require_str(args["raw_date"], "raw_date", allow_empty=True))
+            return kit.gedcom.parse_genealogy_date(_require_str(args["raw_date"], "raw_date", allow_empty=True))
 
         if name == "gps_evaluate_evidence":
             _check_allowed_keys(args, {"subject", "assertions", "searches", "originals_extant"})
@@ -1460,7 +1655,7 @@ class GenealogyMCPServer:
                 open_object = {"type": "object", "properties": SEARCH_FIELDS}
                 searches = [_check_value(x, open_object, f"searches[{n}]") for n, x in enumerate(searches)]
             originals_extant = _require_bool(args.get("originals_extant", True), "originals_extant")
-            return self.core["gps"].evaluate_gps(
+            return kit.gps.evaluate_gps(
                 subject=subject, assertions=assertions, searches=searches, originals_extant=originals_extant
             )
 
@@ -1469,13 +1664,9 @@ class GenealogyMCPServer:
             if "shared_cm" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'shared_cm'.")
             shared_cm = _require_number(args["shared_cm"], "shared_cm", 1.0, 4000.0)
-            segments = (
-                _require_int(args["segments"], "segments", 1, 1000)
-                if args.get("segments") is not None
-                else None
-            )
+            segments = _require_int(args["segments"], "segments", 1, 1000) if args.get("segments") is not None else None
             endogamy = _require_bool(args.get("endogamy_suspected", False), "endogamy_suspected")
-            return self.core["dna"].analyze_shared_cm(
+            return kit.dna.analyze_shared_cm(
                 shared_cm=shared_cm,
                 segments=segments,
                 endogamy_suspected=endogamy,
@@ -1488,7 +1679,7 @@ class GenealogyMCPServer:
             path = args["path"]
             if not isinstance(path, list) or len(path) < 2 or not all(x in ("M", "F") for x in path):
                 raise InvalidToolParamsError("'path' must be a list of at least 2 'M'/'F' strings.")
-            return self.core["dna"].check_xdna_inheritance(path)
+            return kit.dna.check_xdna_inheritance(path)
 
         if name == "citation_format":
             _check_allowed_keys(args, {"source_type", "fields"})
@@ -1499,13 +1690,13 @@ class GenealogyMCPServer:
             if not isinstance(fields, dict):
                 raise InvalidToolParamsError("'fields' must be a JSON object.")
             fields = {key: _check_value(value, _TEXT, f"fields.{key}") for key, value in fields.items()}
-            return self.core["citations"].format_citation(source_type=source_type, fields=fields)
+            return kit.citations.format_citation(source_type=source_type, fields=fields)
 
         if name == "land_search_links":
             _check_allowed_keys(args, {*LAND_FIELDS, "section"})
             if "surname" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'surname'.")
-            filters = {}
+            filters: dict[str, Any] = {}
             for key in LAND_FIELDS:
                 if key in args:
                     value = _require_str(args[key], key, allow_empty=key != "surname")
@@ -1514,17 +1705,16 @@ class GenealogyMCPServer:
                     filters[key] = value
             if "section" in args:
                 filters["section"] = _require_int(args["section"], "section", 1, 36)
-            land = self.core["land_records"]
-            if land is None:
+            if self.core["land_records"] is None:
                 raise ValueError("land_search_links requires an open-genealogy-kit build with land records support.")
-            return land.build_land_search_links(**filters)
+            return kit.land_records.build_land_search_links(**filters)
 
         if name == "archives_list_open":
             _check_allowed_keys(args, {"region", "category", "api_only"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
             category = _require_str(args["category"], "category") if args.get("category") is not None else None
             api_only = _require_bool(args.get("api_only", False), "api_only")
-            return self.core["archives"].list_open_archives(region=region, category=category, api_only=api_only)
+            return kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
 
         if name == "archives_build_search_urls":
             _check_allowed_keys(args, {"surname", "given_name", "birth_year", "location", "region"})
@@ -1533,13 +1723,11 @@ class GenealogyMCPServer:
             surname = _require_str(args["surname"], "surname")
             given_name = _require_str(args.get("given_name", ""), "given_name", allow_empty=True)
             birth_year = (
-                _require_int(args["birth_year"], "birth_year", 1000, 2100)
-                if args.get("birth_year") is not None
-                else None
+                _require_int(args["birth_year"], "birth_year", 1000, 2100) if args.get("birth_year") is not None else None
             )
             location = _require_str(args.get("location", ""), "location", allow_empty=True)
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
-            return self.core["archives"].build_archive_search_urls(
+            return kit.archives.build_archive_search_urls(
                 surname=surname,
                 given_name=given_name,
                 birth_year=birth_year,
@@ -1557,7 +1745,7 @@ class GenealogyMCPServer:
                 raise InvalidToolParamsError("'payload' must be a JSON object.")
             if mode == "claim":
                 payload = _check_value(payload, _object(CLAIM_FIELDS), "payload")
-                return self.core["epistemic"].grade_epistemic_claim(payload)
+                return kit.epistemic.grade_epistemic_claim(payload)
             if mode == "blind_verify":
                 _check_allowed_keys(payload, ("claim", "verifier_packet"), "payload")
                 claim = payload.get("claim")
@@ -1566,10 +1754,10 @@ class GenealogyMCPServer:
                     raise InvalidToolParamsError("blind_verify payload requires object fields 'claim' and 'verifier_packet'.")
                 claim = _check_value(claim, _object(CLAIM_FIELDS), "claim")
                 verifier_packet = _check_value(verifier_packet, _object(VERIFIER_FIELDS), "verifier_packet")
-                return self.core["epistemic"].evaluate_blind_verification(claim, verifier_packet)
+                return kit.epistemic.evaluate_blind_verification(claim, verifier_packet)
             if mode == "disambiguate":
                 payload = _check_value(payload, _object(NAMESAKE_FIELDS), "payload")
-                return self.core["epistemic"].evaluate_disambiguation(payload)
+                return kit.epistemic.evaluate_disambiguation(payload)
             raise InvalidToolParamsError("'mode' must be 'claim', 'blind_verify', or 'disambiguate'.")
 
         if name == "research_coverage_summary":
@@ -1580,12 +1768,14 @@ class GenealogyMCPServer:
             if not isinstance(entries, list) or not all(isinstance(x, dict) for x in entries):
                 raise InvalidToolParamsError("'entries' must be a list of objects.")
             entries = [_check_value(x, _object(COVERAGE_FIELDS), f"entries[{n}]") for n, x in enumerate(entries)]
-            return self.core["epistemic"].summarize_negative_coverage(entries)
+            return kit.epistemic.summarize_negative_coverage(entries)
 
         if name == "vault_validate_markdown":
             _check_allowed_keys(args, {"vault_path", "reference_year", "living_cutoff_years", "limit", "offset"})
             if not self.allow_file_paths:
-                raise InvalidToolParamsError("'vault_path' is disabled in HTTP mode; run vault validation locally via stdio/CLI.")
+                raise InvalidToolParamsError(
+                    "'vault_path' is disabled in HTTP mode; run vault validation locally via stdio/CLI."
+                )
             if "vault_path" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'vault_path'.")
             raw_vpath = _require_str(args["vault_path"], "vault_path")
@@ -1593,9 +1783,11 @@ class GenealogyMCPServer:
             if not vault.is_dir():
                 raise ValueError("vault_path must refer to a directory.")
             ref_year = _reference_year(args)
-            cutoff = _require_int(args.get("living_cutoff_years", 111), "living_cutoff_years", 110, 130)  # as on the command line
+            cutoff = _require_int(
+                args.get("living_cutoff_years", 111), "living_cutoff_years", 110, 130
+            )  # as on the command line
             part = _part_of_lists(args)
-            report = self.core["vault_validator"].validate_markdown_vault(
+            report = kit.vault_validator.validate_markdown_vault(
                 vault,
                 reference_year=ref_year,
                 living_cutoff_years=cutoff,
@@ -1614,7 +1806,7 @@ class GenealogyMCPServer:
             if not isinstance(query, dict):
                 raise InvalidToolParamsError("'query' must be a JSON object.")
             timeout_s = _require_number(args.get("timeout_s", 10.0), "timeout_s", 1.0, 60.0)
-            return self.core["archives"].query_open_archive(
+            return kit.archives.query_open_archive(
                 archive_id=archive_id,
                 query=query,
                 allow_online=True,
@@ -1690,11 +1882,13 @@ class GenealogyMCPServer:
         if method in ("tools/list", "resources/list", "resources/templates/list") and params.get("cursor") is not None:
             raise _RpcError(-32602, "Invalid cursor")  # every list fits on one page, so no cursor was ever given out
         if method == "tools/list":
-            return {"tools": build_tool_definitions(
-                allow_online=self.allow_online,
-                include_workspace=self.allow_file_paths and self.workspace_path is not None,
-                enable_workspace_proposals=self.enable_workspace_proposals,
-            )}
+            return {
+                "tools": build_tool_definitions(
+                    allow_online=self.allow_online,
+                    include_workspace=self.allow_file_paths and self.workspace_path is not None,
+                    enable_workspace_proposals=self.enable_workspace_proposals,
+                )
+            }
         if method == "tools/call":
             return self._call_tool(params, version)
         if method == "resources/list":
@@ -1748,7 +1942,8 @@ class GenealogyMCPServer:
             "content": [{"type": "text", "text": text}],
             # A look-up that failed is a failed call, not an answer without hits. (gedcom_validate says ok=false about
             # a tree with errors, and that is an answer.)
-            "isError": name in ("archives_query_public", "gedcom_trace_lineage", "workspace_propose_edit") and payload.get("ok") is False,
+            "isError": name in ("archives_query_public", "gedcom_trace_lineage", "workspace_propose_edit")
+            and payload.get("ok") is False,
         }
         if version >= "2025-06-18":
             result["structuredContent"] = payload
@@ -1774,10 +1969,8 @@ def _reconfigure_utf8_stdio() -> None:
     for stream, errors in ((sys.stdin, "surrogateescape"), (sys.stdout, "strict")):
         reconf = getattr(stream, "reconfigure", None)
         if callable(reconf):
-            try:
+            with contextlib.suppress(Exception):
                 reconf(encoding="utf-8", errors=errors, newline="\n")
-            except Exception:
-                pass
 
 
 def run_stdio(server: GenealogyMCPServer) -> None:
@@ -1844,14 +2037,13 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         # Not HTTPServer.server_bind: that one looks up this computer's name in the network.
         socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
-            try:
+            with contextlib.suppress(OSError):
                 request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
             self.shutdown_request(request)
             return
         try:
@@ -1871,7 +2063,7 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def make_http_server(
+def make_http_server(  # noqa: C901 - The request handler closes over the server's transport settings.
     server: GenealogyMCPServer,
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -1995,7 +2187,11 @@ def make_http_server(
             if not declared:
                 self._send_json(HTTPStatus.LENGTH_REQUIRED, {"error": "Content-Length header required"})
                 return None
-            if len(declared) > 1 or "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,18}", declared[0].strip()):
+            if (
+                len(declared) > 1
+                or "Transfer-Encoding" in self.headers
+                or not re.fullmatch(r"[0-9]{1,18}", declared[0].strip())
+            ):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                 return None
             length = int(declared[0])
@@ -2015,16 +2211,18 @@ def make_http_server(
                 return ", ".join(values).strip(" \t") if values else None
 
             version = header("MCP-Protocol-Version")
-            in_body = _versions_named_in(message)
+            body_versions = _versions_named_in(message)
             # Named in the header or in the body, it is the same version and it has no batches. The
             # header alone was read here, so a batch that named it in its own entries was answered.
-            if isinstance(message, list) and (version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in in_body)):
+            if isinstance(message, list) and (
+                version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in body_versions)
+            ):
                 raise _RpcError(-32600, "This protocol version has no batches", status=HTTPStatus.BAD_REQUEST)
             request = message if isinstance(message, dict) and "id" in message else {}
             method = request.get("method")
-            params = request.get("params") if isinstance(request.get("params"), dict) else {}
+            params = _object_or_empty(request.get("params"))
             # One pair per version the body names, so that every entry of a batch is compared, not one.
-            pairs = [("MCP-Protocol-Version", version, named) for named in in_body]
+            pairs: list[tuple[str, str | None, object]] = [("MCP-Protocol-Version", version, named) for named in body_versions]
             if version in STATELESS_PROTOCOL_VERSIONS:
                 pairs.append(("Mcp-Method", header("Mcp-Method"), method))
                 if method in ("tools/call", "resources/read"):
@@ -2101,8 +2299,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--online", action="store_true", help="Enable allowlisted HTTPS public archive queries.")
     parser.add_argument("--workspace", metavar="DB", help="Enable redacted workspace reads for this database (stdio only).")
-    parser.add_argument("--enable-workspace-proposals", action="store_true",
-                        help="Allow staging only for --workspace DB (stdio only). Human review stays in the local CLI.")
+    parser.add_argument(
+        "--enable-workspace-proposals",
+        action="store_true",
+        help="Allow staging only for --workspace DB (stdio only). Human review stays in the local CLI.",
+    )
     parser.add_argument(
         "--allowed-dir",
         action="append",

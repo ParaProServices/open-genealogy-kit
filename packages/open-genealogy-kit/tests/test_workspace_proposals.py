@@ -57,11 +57,24 @@ FACTS = [
 ]
 CITATION = {
     "source_type": "vital",
-    "fields": {"record_type": "birth", "subject": "Mica Fable", "date": "1872",
-               "place": "Example Valley", "repository": "Imaginary Archive", "certificate_number": "12"},
+    "fields": {
+        "record_type": "birth",
+        "subject": "Mica Fable",
+        "date": "1872",
+        "place": "Example Valley",
+        "repository": "Imaginary Archive",
+        "certificate_number": "12",
+    },
 }
-SEARCH = {"archive_id": "ImaginaryArchive", "collection": "Synthetic books", "query": "HiddenPrivateText",
-          "date_range": "1860-1880", "notes": "PrivateNotes", "status": "partial", "hits": 0}
+SEARCH = {
+    "archive_id": "ImaginaryArchive",
+    "collection": "Synthetic books",
+    "query": "HiddenPrivateText",
+    "date_range": "1860-1880",
+    "notes": "PrivateNotes",
+    "status": "partial",
+    "hits": 0,
+}
 
 
 @pytest.fixture
@@ -81,10 +94,20 @@ def rows(db, sql, *args):
 
 
 def canonical(db):
-    return {table: rows(db, f"SELECT * FROM {table} ORDER BY rowid") for table in (
-        "entities", "assertions", "relationships", "citations", "assertion_citations",
-        "import_records", "entity_external_ids", "duplicate_resolutions", "search_coverage",
-    )}
+    return {
+        table: rows(db, f"SELECT * FROM {table} ORDER BY rowid")
+        for table in (
+            "entities",
+            "assertions",
+            "relationships",
+            "citations",
+            "assertion_citations",
+            "import_records",
+            "entity_external_ids",
+            "duplicate_resolutions",
+            "search_coverage",
+        )
+    }
 
 
 def person(db, key=SUBJECT):
@@ -92,8 +115,9 @@ def person(db, key=SUBJECT):
 
 
 def stage(db, name, key=SUBJECT):
-    return ws.propose_edit(db, entity_id=key, changes={"name": name},
-                           reasoning="Transcribed the fictional register.", evidence_refs=REFS)
+    return ws.propose_edit(
+        db, entity_id=key, changes={"name": name}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+    )
 
 
 def approve(db, name, key=SUBJECT):
@@ -102,17 +126,28 @@ def approve(db, name, key=SUBJECT):
 
 def test_import_research_review_resolve_undo_reopen(db):
     evidence = ws.record_gps_assertion(
-        db, SUBJECT, claim_type="birth_date", value="1872", source_citation=CITATION,
-        source_type="original", information_type="primary", evidence_type="direct", source_id="register",
-        evidence_refs=REFS, **REVIEW,
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="1872",
+        source_citation=CITATION,
+        source_type="original",
+        information_type="primary",
+        evidence_type="direct",
+        source_id="register",
+        evidence_refs=REFS,
+        **REVIEW,
     )
     search = ws.record_negative_search(db, SUBJECT, **SEARCH)
     refs = [evidence["citation_id"], search["event_id"], *REFS]
     old = canonical(db)
     revision = ws.workspace_summary(db)["current_revision"]
     proposed = ws.propose_edit(
-        db, {"operations": [{"op": "update_entity", "entity_id": SUBJECT, "changes": {"name": "Mika Fable"}}]},
-        expected_revision=revision, reasoning="Compare spelling on the original.", evidence_refs=refs,
+        db,
+        {"operations": [{"op": "update_entity", "entity_id": SUBJECT, "changes": {"name": "Mika Fable"}}]},
+        expected_revision=revision,
+        reasoning="Compare spelling on the original.",
+        evidence_refs=refs,
     )
     pid = proposed["proposal_id"]
     assert proposed["state"] == "pending_approval"
@@ -120,8 +155,9 @@ def test_import_research_review_resolve_undo_reopen(db):
     assert ws.diff_proposal(db, pid) == proposed["dry_run_diff"] == ws.diff_proposal(db, pid)
     diff = proposed["dry_run_diff"]
     assert not diff["conflict"] and not diff["conflicts"]
-    assert diff["modified"] == [{"kind": "entity", "entity_id": SUBJECT,
-                                 "before": {"name": "Mica Fable"}, "after": {"name": "Mika Fable"}}]
+    assert diff["modified"] == [
+        {"kind": "entity", "entity_id": SUBJECT, "before": {"name": "Mica Fable"}, "after": {"name": "Mika Fable"}}
+    ]
     assert diff["evidence_refs"] == refs and diff["reasoning"] == "Compare spelling on the original."
     assert canonical(db) == old
     assert (db.parent / "fiction.ged").read_bytes() == TREE.encode()
@@ -131,12 +167,18 @@ def test_import_research_review_resolve_undo_reopen(db):
     with pytest.raises(ValueError, match="pending"):
         ws.approve_proposal(db, pid, **REVIEW)
     resolved = ws.resolve_duplicate(
-        db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=refs, **REVIEW,
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=refs,
+        **REVIEW,
     )
     assert resolved["ok"] and ws.workspace_summary(db)["counts"]["pending_duplicates"] == 0
     assert ws.workspace_summary(db)["counts"]["individuals"] == 5
-    undo = ws.undo_event(db, approved["event_id"], reviewer="Synthetic reviewer",
-                         reasoning="Reconsider the handwriting.", evidence_refs=refs)
+    undo = ws.undo_event(
+        db, approved["event_id"], reviewer="Synthetic reviewer", reasoning="Reconsider the handwriting.", evidence_refs=refs
+    )
     assert undo["ok"] and person(db)["name"] == "Mica Fable"
     assert ws.undo_event(db, approved["event_id"], **REVIEW)["error"] == "event_already_undone"
     assert canonical(db)["import_records"] == old["import_records"]
@@ -163,8 +205,13 @@ def test_import_research_review_resolve_undo_reopen(db):
     assert [n["evidence_refs"] for n in json.loads(proposal["review_notes"])] == [refs, refs]
     events = rows(db, "SELECT * FROM audit_events ORDER BY seq")
     assert [e["action"] for e in events] == [
-        "import_batch", "record_gps_assertion", "record_negative_search", "propose_edit",
-        "apply_proposal", "resolve_duplicate", "undo_event",
+        "import_batch",
+        "record_gps_assertion",
+        "record_negative_search",
+        "propose_edit",
+        "apply_proposal",
+        "resolve_duplicate",
+        "undo_event",
     ]
     assert events[-1]["delta_json"] == events[4]["inverse_delta_json"]
     assert events[-1]["undo_of_event_id"] == approved["event_id"]
@@ -172,7 +219,7 @@ def test_import_research_review_resolve_undo_reopen(db):
     for entry in events[3:]:
         payload = json.loads(entry["payload_json"])
         assert payload["reasoning"].strip() and payload["evidence_refs"] == refs
-    assert all(a["event_sha256"] == b["prev_event_sha256"] for a, b in zip(events, events[1:]))
+    assert all(a["event_sha256"] == b["prev_event_sha256"] for a, b in zip(events, events[1:], strict=False))
     assert ws.verify_audit_chain(db) == {"ok": True, "event_count": len(events), "head_sha256": undo["event_sha256"]}
     assert "handwriting" not in json.dumps(ws.workspace_audit(db))
     assert "handwriting" in json.dumps(ws.workspace_audit(db, include_decisions=True))
@@ -187,8 +234,17 @@ def test_stale_edits_refused_but_rejection_retains_reasons(db):
     assert ws.diff_proposal(db, first["proposal_id"])["conflict"]
     refused = ws.approve_proposal(db, first["proposal_id"], **REVIEW)
     assert refused["error"] == "occ_conflict" and refused["base_revision"] != refused["current_revision"]
-    assert ws.propose_edit(db, entity_id=SUBJECT, changes={"name": "Late"}, reasoning="Stale",
-                           evidence_refs=REFS, expected_revision=first["base_revision"]) == refused
+    assert (
+        ws.propose_edit(
+            db,
+            entity_id=SUBJECT,
+            changes={"name": "Late"},
+            reasoning="Stale",
+            evidence_refs=REFS,
+            expected_revision=first["base_revision"],
+        )
+        == refused
+    )
     assert head == ws.verify_audit_chain(db)
     rejection = ws.reject_proposal(db, first["proposal_id"], **REVIEW)
     assert rejection["state"] == "rejected"
@@ -210,7 +266,9 @@ def test_undo_names_exact_active_blockers_and_allows_unrelated_edits(db):
     stage(db, "Only staged")
     before = ws.workspace_summary(db)
     assert ws.undo_event(db, initial["event_id"], **REVIEW) == {
-        "ok": False, "error": "undo_conflict", "blocking_event_ids": [second["event_id"], third["event_id"]]
+        "ok": False,
+        "error": "undo_conflict",
+        "blocking_event_ids": [second["event_id"], third["event_id"]],
     }
     assert ws.workspace_summary(db) == before and person(db)["name"] == "Third"
     assert ws.undo_event(db, third["event_id"], **REVIEW)["ok"]
@@ -221,12 +279,19 @@ def test_undo_names_exact_active_blockers_and_allows_unrelated_edits(db):
     assert ws.verify_audit_chain(db)["ok"]
 
 
-@pytest.mark.parametrize("facts", [
-    [], ["name: Mica", "surname: Fable"], [{"type": "name", "value": "Mica"}, FACTS[0]],
-    ["birth_year 1871", "Birth_Date: 1871"], ["residence: Valley", "address: Example"],
-    ["birth: 1871", "residence:  "], ["birth: 1871", "residence: n/a"],
-    [FACTS[0], {**FACTS[1], "source_id": " REGISTER "}],
-])
+@pytest.mark.parametrize(
+    "facts",
+    [
+        [],
+        ["name: Mica", "surname: Fable"],
+        [{"type": "name", "value": "Mica"}, FACTS[0]],
+        ["birth_year 1871", "Birth_Date: 1871"],
+        ["residence: Valley", "address: Example"],
+        ["birth: 1871", "residence:  "],
+        ["birth: 1871", "residence: n/a"],
+        [FACTS[0], {**FACTS[1], "source_id": " REGISTER "}],
+    ],
+)
 def test_same_person_never_accepts_name_only_missing_or_repeated_facts(db, facts):
     before = ws.workspace_summary(db)
     with pytest.raises(ValueError, match="independent"):
@@ -247,22 +312,25 @@ def test_duplicate_ruling_reopens_only_through_compensation(db, requested, store
     assert ws.verify_audit_chain(db)["ok"]
 
 
-@pytest.mark.parametrize("op", [
-    {"op": "update_entity", "entity_id": SUBJECT, "changes": {"deleted": True}},
-    {"op": "update_entity", "entity_id": SUBJECT, "changes": {"birth_year": True}},
-    {"op": "update_entity", "entity_id": SUBJECT, "changes": {"research_status": "published"}},
-    {"op": "update_entity", "entity_id": "E999999", "changes": {"name": "No one"}},
-    {"op": "add_event", "entity_id": SUBJECT, "event_type": "birth", "date": "1870"},
-    {"op": "update_event", "entity_id": SUBJECT, "event_type": "birth", "date": "not a date"},
-    {"op": "link_parent", "child_id": PARENT, "parent_id": SUBJECT},
-    {"op": "link_parent", "child_id": SUBJECT, "parent_id": SUBJECT},
-    {"op": "link_parent", "child_id": SUBJECT, "parent_id": LIVING, "status": "verified"},
-    {"op": "link_parent", "child_id": SUBJECT, "parent_id": LIVING, "citations": ["C999999"]},
-    {"op": "attach_citation", "assertion_id": "A000001", "citation_id": "R000002"},
-    {"op": "resolve_duplicate", "resolution_id": "D000001"},
-    {"op": "merge_entities", "entity_id": SUBJECT},
-    {"op": "undo_event", "event_id": "EV000001"},
-])
+@pytest.mark.parametrize(
+    "op",
+    [
+        {"op": "update_entity", "entity_id": SUBJECT, "changes": {"deleted": True}},
+        {"op": "update_entity", "entity_id": SUBJECT, "changes": {"birth_year": True}},
+        {"op": "update_entity", "entity_id": SUBJECT, "changes": {"research_status": "published"}},
+        {"op": "update_entity", "entity_id": "E999999", "changes": {"name": "No one"}},
+        {"op": "add_event", "entity_id": SUBJECT, "event_type": "birth", "date": "1870"},
+        {"op": "update_event", "entity_id": SUBJECT, "event_type": "birth", "date": "not a date"},
+        {"op": "link_parent", "child_id": PARENT, "parent_id": SUBJECT},
+        {"op": "link_parent", "child_id": SUBJECT, "parent_id": SUBJECT},
+        {"op": "link_parent", "child_id": SUBJECT, "parent_id": LIVING, "status": "verified"},
+        {"op": "link_parent", "child_id": SUBJECT, "parent_id": LIVING, "citations": ["C999999"]},
+        {"op": "attach_citation", "assertion_id": "A000001", "citation_id": "R000002"},
+        {"op": "resolve_duplicate", "resolution_id": "D000001"},
+        {"op": "merge_entities", "entity_id": SUBJECT},
+        {"op": "undo_event", "event_id": "EV000001"},
+    ],
+)
 def test_invalid_operations_never_stage(db, op):
     before = ws.workspace_summary(db)
     with pytest.raises(ValueError):
@@ -271,10 +339,19 @@ def test_invalid_operations_never_stage(db, op):
     assert ws.workspace_list_proposals(db)["proposals"] == []
 
 
-@pytest.mark.parametrize(("reasoning", "refs"), [
-    ("   ", REFS), (None, REFS), ("Check", []), ("Check", "R000002"), ("Check", [""]),
-    ("Check", ["C999999"]), ("Check", [12]), ("Check", ["E000001"]),
-])
+@pytest.mark.parametrize(
+    ("reasoning", "refs"),
+    [
+        ("   ", REFS),
+        (None, REFS),
+        ("Check", []),
+        ("Check", "R000002"),
+        ("Check", [""]),
+        ("Check", ["C999999"]),
+        ("Check", [12]),
+        ("Check", ["E000001"]),
+    ],
+)
 def test_decisions_require_a_rationale_and_real_local_references(db, reasoning, refs):
     with pytest.raises(ValueError):
         ws.propose_edit(db, entity_id=SUBJECT, changes={"name": "Other"}, reasoning=reasoning, evidence_refs=refs)
@@ -306,13 +383,21 @@ def test_all_edit_targets_preview_then_atomic_application_and_inverse(db):
     assert edited["birth"] in edited["events"] and edited["death"] in edited["events"]
     assert person(db, "E000006")["birth_year"] == 1805
     assert rows(db, "SELECT parent_kind FROM relationships ORDER BY rel_id") == [
-        {"parent_kind": "adoptive"}, {"parent_kind": "biological"}
+        {"parent_kind": "adoptive"},
+        {"parent_kind": "biological"},
     ]
     assert rows(db, "SELECT * FROM assertion_citations") == [{"assertion_id": "A000001", "citation_id": "C000001"}]
-    follow = ws.propose_edit(db, {"operations": [
-        {"op": "unlink_parent", "rel_id": "L000002"},
-        {"op": "update_citation", "citation_id": "C000001", "source_citation": "Synthetic revised reference."},
-    ]}, reasoning="Check linkage", evidence_refs=["C000001"])
+    follow = ws.propose_edit(
+        db,
+        {
+            "operations": [
+                {"op": "unlink_parent", "rel_id": "L000002"},
+                {"op": "update_citation", "citation_id": "C000001", "source_citation": "Synthetic revised reference."},
+            ]
+        },
+        reasoning="Check linkage",
+        evidence_refs=["C000001"],
+    )
     assert follow["dry_run_diff"]["removed"][0]["rel_id"] == "L000002"
     follow_event = ws.approve_proposal(db, follow["proposal_id"], **REVIEW)
     assert ws.workspace_summary(db)["counts"]["relationships"] == 1
@@ -331,29 +416,44 @@ def test_all_edit_targets_preview_then_atomic_application_and_inverse(db):
 
 def test_cycles_across_proposed_links_are_refused(db):
     with pytest.raises(ValueError, match="cycle"):
-        ws.propose_edit(db, {"operations": [
-            {"op": "link_parent", "child_id": PARENT, "parent_id": LIVING},
-            {"op": "link_parent", "child_id": LIVING, "parent_id": SUBJECT},
-        ]}, reasoning="Check links", evidence_refs=REFS)
+        ws.propose_edit(
+            db,
+            {
+                "operations": [
+                    {"op": "link_parent", "child_id": PARENT, "parent_id": LIVING},
+                    {"op": "link_parent", "child_id": LIVING, "parent_id": SUBJECT},
+                ]
+            },
+            reasoning="Check links",
+            evidence_refs=REFS,
+        )
     assert ws.workspace_summary(db)["counts"]["relationships"] == 1
 
 
 def test_unexplained_date_conflict_prevents_same_person_ruling(db):
-    pending = ws.propose_edit(db, entity_id="E000003", changes={"birth_year": 1895},
-                              reasoning="Check an alternative date.", evidence_refs=REFS)
+    pending = ws.propose_edit(
+        db, entity_id="E000003", changes={"birth_year": 1895}, reasoning="Check an alternative date.", evidence_refs=REFS
+    )
     ws.approve_proposal(db, pending["proposal_id"], **REVIEW)
     with pytest.raises(ValueError, match="unexplained"):
         ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
     assert ws.resolve_duplicate(
-        db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW,
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=REFS,
+        **REVIEW,
         conflict_explanation="The later date is a registration date in the fictional transcript.",
     )["ok"]
 
 
 def test_year_fields_replay_in_the_same_order_after_canonical_serialization(db):
     pending = ws.propose_edit(
-        db, {"op": "add_person", "death_year": 1903, "birth_year": 1827, "name": "Order Example"},
-        reasoning="Read two certificates", evidence_refs=REFS,
+        db,
+        {"op": "add_person", "death_year": 1903, "birth_year": 1827, "name": "Order Example"},
+        reasoning="Read two certificates",
+        evidence_refs=REFS,
     )
     key = pending["dry_run_diff"]["added"][0]["entity_id"]
     assert ws.approve_proposal(db, pending["proposal_id"], **REVIEW)["ok"]
@@ -361,10 +461,17 @@ def test_year_fields_replay_in_the_same_order_after_canonical_serialization(db):
 
 
 def test_mixed_add_and_edit_does_not_retire_an_existing_duplicate_candidate(db):
-    proposal = ws.propose_edit(db, {"operations": [
-        {"op": "add_person", "name": "Unrelated Example"},
-        {"op": "update_entity", "entity_id": SUBJECT, "changes": {"research_status": "audit"}},
-    ]}, reasoning="Set the research stage", evidence_refs=REFS)
+    proposal = ws.propose_edit(
+        db,
+        {
+            "operations": [
+                {"op": "add_person", "name": "Unrelated Example"},
+                {"op": "update_entity", "entity_id": SUBJECT, "changes": {"research_status": "audit"}},
+            ]
+        },
+        reasoning="Set the research stage",
+        evidence_refs=REFS,
+    )
     approved = ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
     ruling = ws.resolve_duplicate(db, "D000001", ruling="deferred", evidence_refs=REFS, **REVIEW)
     assert ws.undo_event(db, approved["event_id"], **REVIEW)["ok"]
@@ -387,10 +494,17 @@ def test_recheck_stored_fields_and_conflict_after_a_new_search(db):
 
 
 def test_failed_apply_rolls_back_all_rows_counters_and_audit(db):
-    pending = ws.propose_edit(db, {"operations": [
-        {"op": "update_entity", "entity_id": SUBJECT, "changes": {"name": "Changed Fiction"}},
-        {"op": "link_parent", "child_id": SUBJECT, "parent_id": "E000003"},
-    ]}, reasoning="Inspect rollback", evidence_refs=REFS)
+    pending = ws.propose_edit(
+        db,
+        {
+            "operations": [
+                {"op": "update_entity", "entity_id": SUBJECT, "changes": {"name": "Changed Fiction"}},
+                {"op": "link_parent", "child_id": SUBJECT, "parent_id": "E000003"},
+            ]
+        },
+        reasoning="Inspect rollback",
+        evidence_refs=REFS,
+    )
     before = canonical(db)
     counters = rows(db, "SELECT * FROM id_counters")
     with closing(sqlite3.connect(db, isolation_level=None)) as conn:
@@ -427,17 +541,30 @@ def test_old_v1_ledger_keeps_its_exact_digest_and_readers_do_not_migrate(tmp_pat
         original = ws.init_workspace(path)
     # An original-format event, computed without payload_json.
     legacy = {
-        "seq": 1, "event_id": "EV000001", "created_at_utc": "2025-01-01T00:00:00+00:00",
-        "actor_id": "fixture", "actor_kind": "human", "approved_by": "fixture", "action": "import_batch",
-        "proposal_id": None, "base_revision": original["current_revision"], "new_revision": "a" * 16,
-        "delta_json": "{}", "inverse_delta_json": "{}", "citation_ids_json": "[]",
-        "epistemic_audit_json": "{}", "entity_ids_json": "[]", "undo_of_event_id": None, "prev_event_sha256": "0" * 64,
+        "seq": 1,
+        "event_id": "EV000001",
+        "created_at_utc": "2025-01-01T00:00:00+00:00",
+        "actor_id": "fixture",
+        "actor_kind": "human",
+        "approved_by": "fixture",
+        "action": "import_batch",
+        "proposal_id": None,
+        "base_revision": original["current_revision"],
+        "new_revision": "a" * 16,
+        "delta_json": "{}",
+        "inverse_delta_json": "{}",
+        "citation_ids_json": "[]",
+        "epistemic_audit_json": "{}",
+        "entity_ids_json": "[]",
+        "undo_of_event_id": None,
+        "prev_event_sha256": "0" * 64,
     }
     digest = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     legacy["event_sha256"] = digest
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
-        conn.execute(f"INSERT INTO audit_events ({','.join(legacy)}) VALUES ({','.join('?' for _ in legacy)})",
-                     tuple(legacy.values()))
+        conn.execute(
+            f"INSERT INTO audit_events ({','.join(legacy)}) VALUES ({','.join('?' for _ in legacy)})", tuple(legacy.values())
+        )
         conn.execute("UPDATE workspace_meta SET value=? WHERE key='last_event_sha256'", (digest,))
         conn.execute("UPDATE workspace_meta SET value=? WHERE key='current_revision'", ("a" * 16,))
     assert ws.verify_audit_chain(path)["head_sha256"] == digest
@@ -452,8 +579,14 @@ def test_old_v1_ledger_keeps_its_exact_digest_and_readers_do_not_migrate(tmp_pat
 
 
 def test_research_retirement_and_batch_dependencies(db):
-    ev = ws.record_gps_assertion(db, SUBJECT, claim_type="residence", value="Fableton",
-                                 source_citation="Synthetic directory, volume 3, page 7.", **REVIEW)
+    ev = ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="residence",
+        value="Fableton",
+        source_citation="Synthetic directory, volume 3, page 7.",
+        **REVIEW,
+    )
     search = ws.record_negative_search(db, SUBJECT, **SEARCH)
     assert ws.undo_import_batch(db, "B000001", **REVIEW)["blocking_event_ids"] == [ev["event_id"], search["event_id"]]
     assert ws.undo_event(db, search["event_id"], **REVIEW)["ok"]
@@ -470,11 +603,18 @@ def test_invalid_coverage_or_evidence_is_atomic(db):
     for patch in ({"hits": -1}, {"hits": True}, {"status": "closed"}, {"query": " "}):
         with pytest.raises(ValueError):
             ws.record_negative_search(db, SUBJECT, **{**SEARCH, **patch})
-    for patch in ({"source_type": "fictional"}, {"information_type": "unknown"}, {"status": "verified"},
-                  {"evidence_type": "maybe"}, {"resolved": True}, {"source_citation": ""}):
+    for patch in (
+        {"source_type": "fictional"},
+        {"information_type": "unknown"},
+        {"status": "verified"},
+        {"evidence_type": "maybe"},
+        {"resolved": True},
+        {"source_citation": ""},
+    ):
         with pytest.raises(ValueError):
-            ws.record_gps_assertion(db, SUBJECT, claim_type="residence", value="Test",
-                                    **{"source_citation": CITATION, **REVIEW, **patch})
+            ws.record_gps_assertion(
+                db, SUBJECT, claim_type="residence", value="Test", **{"source_citation": CITATION, **REVIEW, **patch}
+            )
     assert canonical(db) == before and ws.verify_audit_chain(db)["event_count"] == 1
 
 
@@ -492,8 +632,19 @@ def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, 
     for report in (md, page):
         assert "Mica Fable" in report and "D000001" in report and search["search_id"] in report
         assert "Living" in report and "Private (E000005)" in report
-        for secret in ("Livetest", "2011", "HiddenPrivateText", "PrivateNotes", "Privacytest", "PrivateCitation",
-                       "src=", "<script>", "https://", "http://", "@P1@"):
+        for secret in (
+            "Livetest",
+            "2011",
+            "HiddenPrivateText",
+            "PrivateNotes",
+            "Privacytest",
+            "PrivateCitation",
+            "src=",
+            "<script>",
+            "https://",
+            "http://",
+            "@P1@",
+        ):
             assert secret not in report
     assert "&lt;script&gt;" in page and "<html" in page
     scoped = ws.build_questions_report(db, root_entity_id=SUBJECT)
@@ -511,8 +662,10 @@ def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, 
 
 def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     source = tmp_path / "fiction2.ged"
-    record = ("0 HEAD\n1 SOUR FamilySearch\n1 GEDC\n2 VERS 7.0\n0 @P@ INDI\n1 _FSFTID ZZZZ-ZZ1\n"
-              "1 NAME Cinder /Synthetic/\n1 BIRT\n2 DATE ")
+    record = (
+        "0 HEAD\n1 SOUR FamilySearch\n1 GEDC\n2 VERS 7.0\n0 @P@ INDI\n1 _FSFTID ZZZZ-ZZ1\n"
+        "1 NAME Cinder /Synthetic/\n1 BIRT\n2 DATE "
+    )
     source.write_text(record + str(date.today().year - 115) + "\n0 TRLR\n", encoding="utf-8")
     import_gedcom(db, source)
     assert "Cinder" in ws.build_questions_report(db)
@@ -526,8 +679,16 @@ def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path,
     output = tmp_path / "questions.md"
     ws.write_questions_report(db, output, "complete")
     assert output.read_text() == "complete"
-    for path in (db, str(db) + "-wal", str(db) + "-shm", str(db) + "-journal", tmp_path / "fiction.ged",
-                 tmp_path / "new.GEDCOM", r"\\server\example\report.md", "//server/share/report.md"):
+    for path in (
+        db,
+        str(db) + "-wal",
+        str(db) + "-shm",
+        str(db) + "-journal",
+        tmp_path / "fiction.ged",
+        tmp_path / "new.GEDCOM",
+        r"\\server\example\report.md",
+        "//server/share/report.md",
+    ):
         with pytest.raises(ValueError):
             ws.write_questions_report(db, path, "rejected")
     assert (tmp_path / "fiction.ged").read_bytes() == TREE.encode()
@@ -566,8 +727,20 @@ def test_entire_cli_review_flow_and_exit_codes(db, tmp_path, capsys):
         text = output.err if status else output.out
         return text if raw else json.loads(text)
 
-    ev = run("record-evidence", SUBJECT, "--claim-type", "birth_date", "--value", "1872",
-             "--source-citation", json.dumps(CITATION), "--reasoning", "Evidence", "--source-type", "original")
+    ev = run(
+        "record-evidence",
+        SUBJECT,
+        "--claim-type",
+        "birth_date",
+        "--value",
+        "1872",
+        "--source-citation",
+        json.dumps(CITATION),
+        "--reasoning",
+        "Evidence",
+        "--source-type",
+        "original",
+    )
     run("record-negative-search", SUBJECT, "--archive-id", "Fiction", "--collection", "Vol. 1", "--query", "Fable")
     source = tmp_path / "edit.json"
     source.write_text(json.dumps({"op": "update_entity", "entity_id": SUBJECT, "changes": {"name": "Fable Two"}}))
@@ -579,8 +752,17 @@ def test_entire_cli_review_flow_and_exit_codes(db, tmp_path, capsys):
     edit = run("approve", draft["proposal_id"], *human)
     assert run("approve", other["proposal_id"], *human, status=1)["error"] == "occ_conflict"
     assert run("reject", other["proposal_id"], *human)["state"] == "rejected"
-    assert run("resolve-duplicate", "D000001", "--ruling", "same_person", "--corroborating-facts",
-               json.dumps(FACTS), "--evidence-ref", ev["citation_id"], *human)["ok"]
+    assert run(
+        "resolve-duplicate",
+        "D000001",
+        "--ruling",
+        "same_person",
+        "--corroborating-facts",
+        json.dumps(FACTS),
+        "--evidence-ref",
+        ev["citation_id"],
+        *human,
+    )["ok"]
     assert run("undo", edit["event_id"], *human)["ok"]
     assert run("audit", "--include-decisions")["events"][-1]["payload"]["reasoning"] == "Checked the image"
     assert run("questions", "--root", SUBJECT, raw=True) == ws.build_questions_report(db, SUBJECT)
@@ -588,8 +770,11 @@ def test_entire_cli_review_flow_and_exit_codes(db, tmp_path, capsys):
     assert run("questions", "--format", "html", "-o", str(output))["ok"]
     assert output.read_text(encoding="utf-8") == ws.build_questions_report(db, fmt="html")
     assert "Livetest" in run("questions", "--no-redact", raw=True)
-    for bad in (["approve", str(db), draft["proposal_id"], "--reviewer", "X"],
-                ["questions", str(db), "--living-cutoff", "109"], ["questions", str(db), "--no-red"]):
+    for bad in (
+        ["approve", str(db), draft["proposal_id"], "--reviewer", "X"],
+        ["questions", str(db), "--living-cutoff", "109"],
+        ["questions", str(db), "--no-red"],
+    ):
         with pytest.raises(SystemExit) as exc:
             main(["workspace", *bad])
         assert exc.value.code == 2
@@ -658,31 +843,53 @@ def test_resolved_gps_conflict_closes_prior_entries_and_reopens_on_later_conflic
 
     # Imported SUBJECT (E000001) has birth_date 1871; adding 1872 opens a conflict question.
     ws.record_gps_assertion(
-        db, SUBJECT, claim_type="birth_date", value="1872", source_citation=CITATION,
-        source_type="original", information_type="primary", evidence_type="direct",
-        source_id="register", evidence_refs=REFS, **REVIEW,
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="1872",
+        source_citation=CITATION,
+        source_type="original",
+        information_type="primary",
+        evidence_type="direct",
+        source_id="register",
+        evidence_refs=REFS,
+        **REVIEW,
     )
     assert not latest_birth_conflict(SUBJECT)["resolved"]
     assert "conflicting evidence for date of birth" in ws.build_questions_report(db, root_entity_id=SUBJECT)
 
     # Resolving the conflict carries resolution over to older entries (imported + prior recorded) and clears the question.
     ws.record_gps_assertion(
-        db, SUBJECT, claim_type="birth_date", value="1872",
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="1872",
         source_citation="Synthetic parish birth register, folio 14, confirming 1872.",
-        source_type="original", information_type="primary", evidence_type="direct",
-        source_id="parish-register", resolved=True,
+        source_type="original",
+        information_type="primary",
+        evidence_type="direct",
+        source_id="parish-register",
+        resolved=True,
         resolution_rationale="The 1871 entry is a copying error.",
-        evidence_refs=REFS, **REVIEW,
+        evidence_refs=REFS,
+        **REVIEW,
     )
     assert latest_birth_conflict(SUBJECT)["resolved"] is True
     assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id=SUBJECT)
 
     # A new conflicting entry arriving AFTER the resolution re-opens the question.
     ws.record_gps_assertion(
-        db, SUBJECT, claim_type="birth_date", value="1873",
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="1873",
         source_citation="Synthetic later directory, page 9, listing birth as 1873.",
-        source_type="derivative", information_type="secondary", evidence_type="direct",
-        source_id="later-directory", evidence_refs=REFS, **REVIEW,
+        source_type="derivative",
+        information_type="secondary",
+        evidence_type="direct",
+        source_id="later-directory",
+        evidence_refs=REFS,
+        **REVIEW,
     )
     assert latest_birth_conflict(SUBJECT)["resolved"] is False
     assert latest_birth_conflict(SUBJECT)["values"] == ["1871", "1872", "1873"]
@@ -690,11 +897,19 @@ def test_resolved_gps_conflict_closes_prior_entries_and_reopens_on_later_conflic
 
     # Single-step resolution directly against an imported 1871 date also closes the conflict immediately.
     ws.record_gps_assertion(
-        db, "E000003", claim_type="birth_date", value="1872", source_citation=CITATION,
-        source_type="original", information_type="primary", evidence_type="direct",
-        source_id="register-2", resolved=True,
+        db,
+        "E000003",
+        claim_type="birth_date",
+        value="1872",
+        source_citation=CITATION,
+        source_type="original",
+        information_type="primary",
+        evidence_type="direct",
+        source_id="register-2",
+        resolved=True,
         resolution_rationale="The 1871 entry is a copying error.",
-        evidence_refs=REFS, **REVIEW,
+        evidence_refs=REFS,
+        **REVIEW,
     )
     assert latest_birth_conflict("E000003")["resolved"] is True
     assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id="E000003")

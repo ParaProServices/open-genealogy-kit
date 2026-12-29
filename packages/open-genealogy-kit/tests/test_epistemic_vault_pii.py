@@ -164,9 +164,30 @@ class TestEpistemicAndResearchMemory(unittest.TestCase):
     def test_negative_coverage_summary_deduplicates_and_tracks_gaps(self) -> None:
         report = summarize_negative_coverage(
             [
-                {"archive_id": "nara_catalog", "collection": "1900 census", "query": "Doe, Jane", "date_range": "1900", "status": "exhausted", "hits": 0},
-                {"archive_id": "nara_catalog", "collection": "1900 census", "query": "doe,   jane", "date_range": "1900", "status": "exhausted", "hits": 0},
-                {"archive_id": "uk_tna", "collection": "probate", "query": "Doe", "date_range": "1850-1890", "status": "not_searched", "hits": 0},
+                {
+                    "archive_id": "nara_catalog",
+                    "collection": "1900 census",
+                    "query": "Doe, Jane",
+                    "date_range": "1900",
+                    "status": "exhausted",
+                    "hits": 0,
+                },
+                {
+                    "archive_id": "nara_catalog",
+                    "collection": "1900 census",
+                    "query": "doe,   jane",
+                    "date_range": "1900",
+                    "status": "exhausted",
+                    "hits": 0,
+                },
+                {
+                    "archive_id": "uk_tna",
+                    "collection": "probate",
+                    "query": "Doe",
+                    "date_range": "1850-1890",
+                    "status": "not_searched",
+                    "hits": 0,
+                },
             ]
         )
         self.assertEqual(report["total_entries"], 3)
@@ -179,7 +200,9 @@ class TestEpistemicAndResearchMemory(unittest.TestCase):
         rev0 = compute_revision(snap)
 
         # Wrong expected revision -> OCC conflict
-        conflict = apply_atomic_delta(snap, {"operations": [{"op": "add_person", "name": "Alice"}]}, expected_revision="0000000000000000")
+        conflict = apply_atomic_delta(
+            snap, {"operations": [{"op": "add_person", "name": "Alice"}]}, expected_revision="0000000000000000"
+        )
         self.assertFalse(conflict["ok"])
         self.assertEqual(conflict["error"], "occ_conflict")
 
@@ -190,7 +213,14 @@ class TestEpistemicAndResearchMemory(unittest.TestCase):
                 "operations": [
                     {"op": "add_person", "id": "P0001", "name": "Child Historical", "birth_year": 1880},
                     {"op": "add_person", "id": "P0002", "name": "Parent Historical", "birth_year": 1852},
-                    {"op": "link_parent", "child_id": "P0001", "parent_id": "P0002", "status": "documented", "basis": "primary_record", "citations": ["1880 Census"]},
+                    {
+                        "op": "link_parent",
+                        "child_id": "P0001",
+                        "parent_id": "P0002",
+                        "status": "documented",
+                        "basis": "primary_record",
+                        "citations": ["1880 Census"],
+                    },
                 ]
             },
             expected_revision=rev0,
@@ -202,7 +232,11 @@ class TestEpistemicAndResearchMemory(unittest.TestCase):
         # Cycle attempt rolls back cleanly
         cyc = apply_atomic_delta(
             res["snapshot"],
-            {"operations": [{"op": "link_parent", "child_id": "P0002", "parent_id": "P0001", "status": "candidate", "basis": "inferred"}]},
+            {
+                "operations": [
+                    {"op": "link_parent", "child_id": "P0002", "parent_id": "P0001", "status": "candidate", "basis": "inferred"}
+                ]
+            },
             expected_revision=res["new_revision"],
         )
         self.assertFalse(cyc["ok"])
@@ -304,7 +338,9 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             vault = Path(td) / "vault"
             vault.mkdir()
-            (vault / "S001.md").write_text("---\nid: S001\ntype: source\ntitle: 1880 Census\n---\nPrimary record.\n", encoding="utf-8")
+            (vault / "S001.md").write_text(
+                "---\nid: S001\ntype: source\ntitle: 1880 Census\n---\nPrimary record.\n", encoding="utf-8"
+            )
             (vault / "P001.md").write_text(
                 "---\nid: P001\ntype: person\nname: Parent Historical\nbirth_year: 1850\ndeath_year: 1920\n"
                 "sources:\n  - S001\nresearch_status: audit\nconfidence: verified\n---\nSee [[S001]].\n",
@@ -403,7 +439,13 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
         self.assertIn("missing_actor_identity", {i["code"] for i in none_actor["issues"]})
 
         ws_spoof = evaluate_blind_verification(
-            {"claim_id": "c", "author_id": "agent alpha", "status": "documented", "basis": "primary_record", "citations": ["S1"]},
+            {
+                "claim_id": "c",
+                "author_id": "agent alpha",
+                "status": "documented",
+                "basis": "primary_record",
+                "citations": ["S1"],
+            },
             {"verifier_id": "agent  \u200balpha", "blind": True, "verdict": "confirm", "checked_citations": ["S1"]},
         )
         self.assertIn("self_verification_forbidden", {i["code"] for i in ws_spoof["issues"]})
@@ -451,8 +493,12 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
             outside.write_text("---\nid: SECRET\ntype: person\nname: Secret\n---\n[[LEAKED_TOKEN_XYZ]]\n", encoding="utf-8")
             v = Path(td) / "v"
             v.mkdir()
-            (v / "A.md").write_text("---\nid: A\ntype: person\nname: Open Ended\nbirth_date: AFT 1910\ndeceased: \"false\"\n---\n", encoding="utf-8")
-            (v / "B.md").write_text("---\nid: B\ntype: person\nname: Range Born\nbirth_date: BET 1910 AND 1930\n---\n", encoding="utf-8")
+            (v / "A.md").write_text(
+                '---\nid: A\ntype: person\nname: Open Ended\nbirth_date: AFT 1910\ndeceased: "false"\n---\n', encoding="utf-8"
+            )
+            (v / "B.md").write_text(
+                "---\nid: B\ntype: person\nname: Range Born\nbirth_date: BET 1910 AND 1930\n---\n", encoding="utf-8"
+            )
             symlink_created = False
             try:
                 (v / "sym.md").symlink_to(outside)
@@ -467,7 +513,7 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
                 self.assertNotIn("LEAKED_TOKEN_XYZ", json.dumps(rep))
                 self.assertEqual(rep["skipped_symlinks"], 1)
             with self.assertRaises(ValueError):
-                validate_markdown_vault(v, reference_year=True)  # type: ignore[arg-type]
+                validate_markdown_vault(v, reference_year=True)
             with self.assertRaises(ValueError):
                 validate_markdown_vault(v, max_file_bytes=10)
 
@@ -491,9 +537,7 @@ class TestLockTokenComparison(unittest.TestCase):
             lock = Path(td) / "integration.lock"
             held = acquire_integration_lock(lock, "seat_a")["token"]
             self.assertEqual(release_integration_lock(lock, "m\u00fcller")["reason"], "token_mismatch")
-            lock.write_text(
-                json.dumps({"holder": "seat_a", "token": "m\u00fcller", "expires_at": 9e9}), encoding="utf-8"
-            )
+            lock.write_text(json.dumps({"holder": "seat_a", "token": "m\u00fcller", "expires_at": 9e9}), encoding="utf-8")
             self.assertEqual(release_integration_lock(lock, held)["reason"], "token_mismatch")
             self.assertTrue(release_integration_lock(lock, "m\u00fcller")["released"])
 

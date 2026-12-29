@@ -53,9 +53,10 @@ class FileTests(unittest.TestCase):
         return export_gedcom_file(self.tree, self.output, source_path=self.source, **options)
 
     def test_utf8_exact_text_mode_exclusive_open_and_sync_before_publication(self):
-        with patch("open_genealogy.gedcom_writer.os.open", wraps=os.open) as opened, patch(
-            "open_genealogy.gedcom_writer.os.fsync", wraps=os.fsync
-        ) as synced:
+        with (
+            patch("open_genealogy.gedcom_writer.os.open", wraps=os.open) as opened,
+            patch("open_genealogy.gedcom_writer.os.fsync", wraps=os.fsync) as synced,
+        ):
             report = self.export()
         path, flags, mode = opened.call_args.args
         self.assertEqual(Path(path).parent, self.root)
@@ -86,9 +87,8 @@ class FileTests(unittest.TestCase):
         self.output.hardlink_to(self.source)
         for target in (self.source, self.output):
             for overwrite in (True, False):
-                with self.subTest(path=target, overwrite=overwrite):
-                    with self.assertRaisesRegex(ValueError, "source"):
-                        export_gedcom_file(self.tree, target, source_path=self.source, overwrite=overwrite)
+                with self.subTest(path=target, overwrite=overwrite), self.assertRaisesRegex(ValueError, "source"):
+                    export_gedcom_file(self.tree, target, source_path=self.source, overwrite=overwrite)
         self.assertTrue(self.output.samefile(self.source))
 
     def test_symlink_to_source_refused_even_with_overwrite(self):
@@ -104,9 +104,11 @@ class FileTests(unittest.TestCase):
         self.output.write_bytes(b"old data")
         for fn in ("fdopen", "fsync", "replace"):
             with self.subTest(operation=fn):
-                with patch("open_genealogy.gedcom_writer.os." + fn, side_effect=OSError("synthetic failure")):
-                    with self.assertRaisesRegex(OSError, "synthetic failure"):
-                        self.export(overwrite=True)
+                with (
+                    patch("open_genealogy.gedcom_writer.os." + fn, side_effect=OSError("synthetic failure")),
+                    self.assertRaisesRegex(OSError, "synthetic failure"),
+                ):
+                    self.export(overwrite=True)
                 self.assertEqual(self.output.read_bytes(), b"old data")
                 self.assertEqual(set(self.root.iterdir()), {self.source, self.output})
         self.tree.individuals["@Parent@"]["name"] = "invalid\ud800"
@@ -118,9 +120,11 @@ class FileTests(unittest.TestCase):
         collision = self.root / ".ogk-fixed.tmp"
         collision.write_bytes(b"someone else's file")
         try:
-            with patch("open_genealogy.gedcom_writer.secrets.token_hex", return_value="fixed"):
-                with self.assertRaises(FileExistsError):
-                    self.export(overwrite=True)
+            with (
+                patch("open_genealogy.gedcom_writer.secrets.token_hex", return_value="fixed"),
+                self.assertRaises(FileExistsError),
+            ):
+                self.export(overwrite=True)
             self.assertEqual(collision.read_bytes(), b"someone else's file")
             self.assertFalse(self.output.exists())
         finally:
@@ -130,9 +134,11 @@ class FileTests(unittest.TestCase):
         def rival(_fd):
             self.output.write_bytes(b"winner")
 
-        with patch("open_genealogy.gedcom_writer.os.fsync", side_effect=rival):
-            with self.assertRaises(FileExistsError):
-                self.export()
+        with (
+            patch("open_genealogy.gedcom_writer.os.fsync", side_effect=rival),
+            self.assertRaises(FileExistsError),
+        ):
+            self.export()
         self.assertEqual(self.output.read_bytes(), b"winner")
 
     def test_windows_sharing_violation_is_retried_after_the_file_is_closed(self):
@@ -183,8 +189,16 @@ class FileTests(unittest.TestCase):
 
     def test_cli_root_direction_cutoff_and_source_guard(self):
         status, stdout, _ = self.command(
-            "--root", "@Parent@", "--direction", "ancestors", "--max-generations", "1",
-            "--reference-year", "2026", "--living-cutoff", "130",
+            "--root",
+            "@Parent@",
+            "--direction",
+            "ancestors",
+            "--max-generations",
+            "1",
+            "--reference-year",
+            "2026",
+            "--living-cutoff",
+            "130",
         )
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(stdout)["counts"]["individuals"], 1)
@@ -228,21 +242,23 @@ class FileTests(unittest.TestCase):
                         status = main(args)
                     self.assertEqual(status, 1)
                     self.assertIn("local path", err.getvalue())
-        with patch("pathlib.Path.resolve", return_value=Path("//server/share/out.ged")):
-            with self.assertRaisesRegex(ValueError, "local path"):
-                export_gedcom_file(self.tree, self.output)
-        with patch(
-            "pathlib.Path.resolve",
-            side_effect=[(self.root / "other.ged").resolve(), Path("//server/share/source.ged")],
+        with (
+            patch("pathlib.Path.resolve", return_value=Path("//server/share/out.ged")),
+            self.assertRaisesRegex(ValueError, "local path"),
         ):
-            with self.assertRaisesRegex(ValueError, "local path"):
-                export_gedcom_file(self.tree, self.root / "other.ged", source_path=self.source)
+            export_gedcom_file(self.tree, self.output)
+        with (
+            patch(
+                "pathlib.Path.resolve",
+                side_effect=[(self.root / "other.ged").resolve(), Path("//server/share/source.ged")],
+            ),
+            self.assertRaisesRegex(ValueError, "local path"),
+        ):
+            export_gedcom_file(self.tree, self.root / "other.ged", source_path=self.source)
 
     def test_missing_source_path_and_directory_or_nameless_output_paths(self):
         self.output.write_bytes(b"old")
-        report = export_gedcom_file(
-            self.tree, self.output, source_path=self.root / "missing.ged", overwrite=True
-        )
+        report = export_gedcom_file(self.tree, self.output, source_path=self.root / "missing.ged", overwrite=True)
         self.assertTrue(report["ok"])
         self.assertTrue(self.output.read_bytes().startswith(b"0 HEAD\n"))
         subdir = self.root / "folder"
@@ -254,9 +270,8 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(IsADirectoryError):
                 export_gedcom_file(self.tree, subdir, overwrite=True)
             for nameless in ("", ".", str(self.root / "sub" / "..")):
-                with self.subTest(nameless=nameless):
-                    with self.assertRaisesRegex(ValueError, "name a file"):
-                        export_gedcom_file(self.tree, nameless, overwrite=True)
+                with self.subTest(nameless=nameless), self.assertRaisesRegex(ValueError, "name a file"):
+                    export_gedcom_file(self.tree, nameless, overwrite=True)
 
     def test_cli_export_gedcom_uses_gedcom_dir_discovery(self):
         folder = self.root / "trees"
@@ -274,7 +289,11 @@ class FileTests(unittest.TestCase):
 
     def test_cli_rejects_abbreviations_unsafe_cutoff_and_missing_or_invalid_version(self):
         for args in (
-            ["--no-red"], ["--over"], ["--living-cutoff", "109"], ["--direction", "sideways"], ["--gedcom-version", "7"],
+            ["--no-red"],
+            ["--over"],
+            ["--living-cutoff", "109"],
+            ["--direction", "sideways"],
+            ["--gedcom-version", "7"],
         ):
             with self.subTest(args=args):
                 with self.assertRaises(SystemExit) as failure:

@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+
 from open_genealogy_mcp import server
 
 PING = {"jsonrpc": "2.0", "id": 2, "method": "ping"}
@@ -149,7 +150,12 @@ def audit(mode, payload):
 @pytest.mark.parametrize(
     ("call", "wrong", "right", "seen"),
     [
-        (lambda f: audit("claim", {**CLAIM, f: "adoptive"}), "parent_type", "parent_kind", lambda a: a["parent_kind"] == "adoptive"),
+        (
+            lambda f: audit("claim", {**CLAIM, f: "adoptive"}),
+            "parent_type",
+            "parent_kind",
+            lambda a: a["parent_kind"] == "adoptive",
+        ),
         (
             lambda f: audit("blind_verify", {"claim": CLAIM, "verifier_packet": {**PACKET, f: ["other year"]}}),
             "disagreements",
@@ -162,8 +168,18 @@ def audit(mode, payload):
             "author_id",
             lambda a: a["accepted"] is False,
         ),
-        (lambda f: audit("disambiguate", {**MERGE, f: ["two wives"]}), "conflicts", "conflicting_facts", lambda a: a["valid"] is False),
-        (lambda f: audit("disambiguate", {**MERGE, "candidate_b": {f: 1900}}), "born", "birth_year", lambda a: a["valid"] is False),
+        (
+            lambda f: audit("disambiguate", {**MERGE, f: ["two wives"]}),
+            "conflicts",
+            "conflicting_facts",
+            lambda a: a["valid"] is False,
+        ),
+        (
+            lambda f: audit("disambiguate", {**MERGE, "candidate_b": {f: 1900}}),
+            "born",
+            "birth_year",
+            lambda a: a["valid"] is False,
+        ),
         (
             lambda f: ("research_coverage_summary", {"entries": [SEARCH, {**SEARCH, "query": "Other", f: 3}]}),
             "results",
@@ -188,7 +204,11 @@ def test_a_wrong_field_name_is_refused_because_it_would_change_the_answer(call, 
 
 
 def gps(assertion=None, search=None):
-    return "gps_evaluate_evidence", {"subject": "Example", "assertions": [{**IDENTITY, **(assertion or {})}], "searches": [search or {}]}
+    return "gps_evaluate_evidence", {
+        "subject": "Example",
+        "assertions": [{**IDENTITY, **(assertion or {})}],
+        "searches": [search or {}],
+    }
 
 
 @pytest.mark.parametrize(
@@ -199,12 +219,27 @@ def gps(assertion=None, search=None):
         (lambda v: gps({"value": v}), 1850, ["1850", "1851"], "assertions[0].value"),
         (lambda v: gps(search={"result": v}), "Negative", "nothing", "searches[0].result"),
         # Without a year that it can read, it would let two people born 50 years apart become one.
-        (lambda v: audit("disambiguate", {**MERGE, "candidate_b": {"birth_year": v}}), 1851, [1900], "payload.candidate_b.birth_year"),
+        (
+            lambda v: audit("disambiguate", {**MERGE, "candidate_b": {"birth_year": v}}),
+            1851,
+            [1900],
+            "payload.candidate_b.birth_year",
+        ),
         (lambda v: audit("claim", {**CLAIM, "parent_kind": v}), " Adoptive", "adopted", "payload.parent_kind"),
-        (lambda v: audit("blind_verify", {"claim": CLAIM, "verifier_packet": {**PACKET, "discrepancies": v}}), None, "other year", "verifier_packet.discrepancies"),
+        (
+            lambda v: audit("blind_verify", {"claim": CLAIM, "verifier_packet": {**PACKET, "discrepancies": v}}),
+            None,
+            "other year",
+            "verifier_packet.discrepancies",
+        ),
         (lambda v: ("research_coverage_summary", {"entries": [{**SEARCH, "notes": v}]}), None, {"a": 1}, "entries[0].notes"),
         # A list would stand in the citation as Python text.
-        (lambda v: ("citation_format", {"source_type": "newspaper", "fields": {"date": v}}), 1900, ["1 May", "2 May"], "fields.date"),
+        (
+            lambda v: ("citation_format", {"source_type": "newspaper", "fields": {"date": v}}),
+            1900,
+            ["1 May", "2 May"],
+            "fields.date",
+        ),
     ],
     ids=["flag", "text", "word", "year", "parent", "list", "note", "citation"],
 )
@@ -260,7 +295,10 @@ def test_the_schemas_name_the_fields_of_every_object():
             yield from objects(schema["items"], f"{path}[]")
 
     nameless = {
-        path for t in server.build_tool_definitions(True) for path, o in objects(t["inputSchema"], t["name"]) if not o.get("properties")
+        path
+        for t in server.build_tool_definitions(True)
+        for path, o in objects(t["inputSchema"], t["name"])
+        if not o.get("properties")
     }
     # These two name their fields in the description.
     assert nameless == {"citation_format.fields", "epistemic_audit_claim.payload.claim"}
@@ -276,9 +314,15 @@ def test_citation_format_names_the_fields_of_each_source_type():
             result = srv.handle_request(tool("citation_format", {"source_type": kind, "fields": fields}))["result"]
             return json.loads(result["content"][0]["text"])
 
-        needed, more = re.search(rf"\b{source_type}: ([a-z_, ]+)(?:\[([a-z_, ]+)\])?", schema["fields"]["description"]).groups("")
+        needed, more = re.search(rf"\b{source_type}: ([a-z_, ]+)(?:\[([a-z_, ]+)\])?", schema["fields"]["description"]).groups(
+            ""
+        )
         needed, more = re.findall(r"[a-z_]+", needed), re.findall(r"[a-z_]+", more)
-        others = re.search(r"can also use ([a-z_, ]+)\.", schema["fields"]["description"])[1].split(", ") if source_type != "online_database" else []
+        others = (
+            re.search(r"can also use ([a-z_, ]+)\.", schema["fields"]["description"])[1].split(", ")
+            if source_type != "online_database"
+            else []
+        )
         assert set(cite([])["missing_fields"]) <= set(needed), source_type
         assert cite(needed)["missing_fields"] == [], source_type
         assert cite(needed + more + others).get("unused_fields", []) == [], source_type
@@ -667,7 +711,13 @@ def test_descriptions_promise_no_more_than_the_tools_do():
     said = {tool["name"]: tool["description"] for tool in server.build_tool_definitions()}
 
     listed = {entry["id"] for entry in srv.dispatch_tool("archives_list_open", {})["archives"]}
-    assert {"scotlandspeople_uk", "archion_de", "filae_fr", "ancestry", "myheritage"} <= listed  # these sell credits or subscriptions
+    assert {
+        "scotlandspeople_uk",
+        "archion_de",
+        "filae_fr",
+        "ancestry",
+        "myheritage",
+    } <= listed  # these sell credits or subscriptions
     assert "paid sites" in said["archives_list_open"]
 
     wanted = {"surname": "Example", "birth_year": 1847}
@@ -712,7 +762,9 @@ def test_an_unknown_person_is_a_failed_call_but_a_tree_with_errors_is_an_answer(
 PERSON = "0 @I1@ INDI\n1 NAME Ann /Example/\n1 BIRT\n2 DATE 1800\n1 DEAT Y\n"
 
 
-@pytest.mark.parametrize("text", ["C:/Trees/family.ged", "", " \n ", "<html><body>Sign in</body></html>", "Ann Example, born 1800"])
+@pytest.mark.parametrize(
+    "text", ["C:/Trees/family.ged", "", " \n ", "<html><body>Sign in</body></html>", "Ann Example, born 1800"]
+)
 def test_a_text_that_is_no_tree_is_refused_and_not_taken_for_an_empty_one(text):
     srv = server.GenealogyMCPServer()
     for name, more in (
@@ -733,7 +785,9 @@ def test_a_text_that_is_no_tree_is_refused_and_not_taken_for_an_empty_one(text):
     assert "path" not in tool_text(srv, "gedcom_validate", {"gedcom_text": text})
 
 
-@pytest.mark.parametrize("text", [PERSON, "\ufeff0 HEAD\r\n0 TRLR\r\n", "\n\n  0 HEAD\n0 TRLR", "0 HEAD\r" + PERSON.replace("\n", "\r")])
+@pytest.mark.parametrize(
+    "text", [PERSON, "\ufeff0 HEAD\r\n0 TRLR\r\n", "\n\n  0 HEAD\n0 TRLR", "0 HEAD\r" + PERSON.replace("\n", "\r")]
+)
 def test_a_part_of_a_tree_is_still_read(text):
     result = server.GenealogyMCPServer().handle_request(tool("gedcom_validate", {"gedcom_text": text}))["result"]
     assert result["isError"] is False
@@ -840,7 +894,10 @@ def test_a_long_search_text_is_refused():
     srv.negotiated_protocol = "2025-11-25"
     tree = made_up_tree(3)
     assert "200 characters" in tool_text(srv, "gedcom_search_people", {"gedcom_text": tree, "query": "x" * 201})
-    assert srv.handle_request(tool("gedcom_search_people", {"gedcom_text": tree, "query": "x" * 200}))["result"]["isError"] is False
+    assert (
+        srv.handle_request(tool("gedcom_search_people", {"gedcom_text": tree, "query": "x" * 200}))["result"]["isError"]
+        is False
+    )
 
 
 def test_a_number_that_fits_into_no_float_gets_a_clear_answer():

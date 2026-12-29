@@ -21,20 +21,44 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .gedcom import parse_genealogy_date
-from .privacy import _LivingNameScrubber, _fold_text, _name_parts, _plain_reading, is_likely_living
+from .privacy import _fold_text, _LivingNameScrubber, _name_parts, _plain_reading, is_likely_living
 
 SCHEMA = "open-genealogy-kit.places/1"
 PLACE_TYPES = frozenset({"allotment", "deed", "residence", "workplace", "church", "cemetery"})
-PRECISIONS = frozenset({
-    "exact_parcel", "aliquot_parcel", "street_address", "village_house", "townland",
-    "parish", "section", "township", "municipality", "county", "region", "approximate",
-    "unknown", "building", "neighborhood",
-})
+PRECISIONS = frozenset(
+    {
+        "exact_parcel",
+        "aliquot_parcel",
+        "street_address",
+        "village_house",
+        "townland",
+        "parish",
+        "section",
+        "township",
+        "municipality",
+        "county",
+        "region",
+        "approximate",
+        "unknown",
+        "building",
+        "neighborhood",
+    }
+)
 REVIEW_STATES = frozenset({"unreviewed", "verified", "disputed"})
 _SOURCE_FIELDS = ("title", "locator", "url", "retrieved_at", "sha256")
 _FIELDS = {
-    "record_id", "person_ids", "record", "plss", "place_type", "precision", "raw_description",
-    "date_text", "source", "review_state", "geometry", "geometry_origin",
+    "record_id",
+    "person_ids",
+    "record",
+    "plss",
+    "place_type",
+    "precision",
+    "raw_description",
+    "date_text",
+    "source",
+    "review_state",
+    "geometry",
+    "geometry_origin",
 }
 _ID = re.compile(r"[A-Za-z0-9_@-]+")
 _FILES = {"records.json": "records", "places.geojson": "places", "redaction_report.json": "redaction_report"}
@@ -57,9 +81,7 @@ def _year(value: Any, latest: int) -> TypeGuard[int]:
     return type(value) is int and 1000 <= value <= latest
 
 
-def _may_show(
-    person: Any, reference_year: int, seen_alive: int, *, unknown_life_date: bool = False
-) -> bool:
+def _may_show(person: Any, reference_year: int, seen_alive: int, *, unknown_life_date: bool = False) -> bool:
     """Only pass well-formed evidence to the kit's 110-year rule.
 
     A text such as 'unknown' in a death field is not an assertion of death.
@@ -110,7 +132,7 @@ def _life_year(entry: dict[str, Any], reference_year: int) -> tuple[int, bool]:
         return date.fromisoformat(text).year, False
     except ValueError:
         pass
-    years = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", text) if 1000 <= int(y)]
+    years = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", text) if int(y) >= 1000]
     if years:
         return max(years), False
     return 0, True
@@ -175,10 +197,7 @@ def _coordinates(kind: str, coords: Any) -> None:
                 raise ValueError("Polygon rings must be closed with at least four positions")
             # Translate before summing to retain precision for small survey parcels.
             x, y = ring[0]
-            area = math.fsum(
-                (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)
-                for a, b in zip(ring, ring[1:])
-            )
+            area = math.fsum((a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y) for a, b in zip(ring, ring[1:], strict=False))
             if not area or (area > 0) != (index == 0):
                 raise ValueError("Expected counterclockwise exterior and clockwise interior rings")
         return
@@ -294,7 +313,7 @@ def _place_words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", _fold_text(text))
 
 
-def build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]:
+def build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]:  # noqa: C901 - Validate privacy, geometry and canonical parity in one pass.
     """Return canonical records keyed by ID, a FeatureCollection and anonymous counts.
 
     Subject IDs refer to private evidence in individuals. Never serialize a
@@ -383,8 +402,12 @@ def build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]:
         # Fixed GeoJSON fields cannot link people (e.g. the "1" in the schema version).
         props = feature["properties"]
         fields = [
-            record, rid, props["raw_description"], props["date_text"],
-            *props["source"].values(), *(props["geometry_origin"] or {}).values(),
+            record,
+            rid,
+            props["raw_description"],
+            props["date_text"],
+            *props["source"].values(),
+            *(props["geometry_origin"] or {}).values(),
         ]
         for text in _strings(fields):
             targets = links(text)

@@ -84,9 +84,7 @@ class WorkspaceTests(unittest.TestCase):
                 <= tables
             )
             with self.assertRaises(sqlite3.IntegrityError):
-                db.execute(
-                    "INSERT INTO assertions(assertion_id,entity_id,claim_type,value_json) VALUES ('A','E','x','{}')"
-                )
+                db.execute("INSERT INTO assertions(assertion_id,entity_id,claim_type,value_json) VALUES ('A','E','x','{}')")
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute(
                     "INSERT INTO proposals(proposal_id,created_at_utc,base_revision,state,delta_json) "
@@ -121,9 +119,11 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_failed_creation_can_be_retried_and_never_uses_existing_sidecars(self):
         path = self.root / "new.sqlite"
-        with patch.object(ws, "_SCHEMA", "CREATE TABLE partial(x); bad syntax;"):
-            with self.assertRaises(sqlite3.OperationalError):
-                ws.init_workspace(path)
+        with (
+            patch.object(ws, "_SCHEMA", "CREATE TABLE partial(x); bad syntax;"),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            ws.init_workspace(path)
         self.assertFalse(path.exists())
         self.assertTrue(ws.init_workspace(path)["ok"])
         other = self.root / "other.sqlite"
@@ -201,9 +201,7 @@ class WorkspaceTests(unittest.TestCase):
         summary = ws.workspace_summary(self.db)
         self.assertEqual(summary["counts"]["redacted_living"], 3)
         entities = ws.workspace_entities(self.db)
-        self.assertEqual(
-            [r["name"] for r in entities["entities"]], ["Living", "Private", "Private", "Fictional Historical"]
-        )
+        self.assertEqual([r["name"] for r in entities["entities"]], ["Living", "Private", "Private", "Fictional Historical"])
         public = json.dumps([result, summary, entities, ws.workspace_audit(self.db)])
         for token in ("Secret", "Livingone", "Restricted", "Reserved", "canonical_json", "raw_node_json"):
             self.assertNotIn(token, public)
@@ -261,9 +259,11 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_failed_audit_insert_rolls_back_provenance_entities_facts_and_ids(self):
         before = ws.workspace_summary(self.db)
-        with patch.object(ws, "_append_event", side_effect=RuntimeError("synthetic failure")):
-            with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
-                import_gedcom(self.db, TREE)
+        with (
+            patch.object(ws, "_append_event", side_effect=RuntimeError("synthetic failure")),
+            self.assertRaisesRegex(RuntimeError, "synthetic failure"),
+        ):
+            import_gedcom(self.db, TREE)
         self.assertEqual(ws.workspace_summary(self.db), before)
         self.assertEqual(self.rows("SELECT * FROM id_counters"), [])
         self.assertEqual(import_gedcom(self.db, TREE)["batch_id"], "B000001")
@@ -325,9 +325,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertTrue(all(not r["active"] for r in rows))
         self.assertEqual(self.rows("PRAGMA foreign_key_check"), [])
         self.assertEqual(ws.workspace_entities(self.db)["entities"], [])
-        self.assertEqual(
-            ws.undo_import_batch(self.db, batch["batch_id"], reviewer="Again")["error"], "batch_already_undone"
-        )
+        self.assertEqual(ws.undo_import_batch(self.db, batch["batch_id"], reviewer="Again")["error"], "batch_already_undone")
         self.assertEqual(ws.verify_audit_chain(self.db)["event_count"], 2)
         self.assertEqual(import_gedcom(self.db, TREE)["counts"]["linked_entities"], 0)
         self.assertEqual(ws.workspace_entities(self.db)["entities"][0]["entity_id"], "E000003")

@@ -12,22 +12,47 @@ from .epistemic import RESEARCH_STAGES, _refuse_unknown_fields, _would_create_pa
 from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
-_EVENT_TAGS = {"birth": "BIRT", "death": "DEAT", "christening": "CHR", "burial": "BURI",
-               "cremation": "CREM", "marriage": "MARR", "divorce": "DIV"}
+_EVENT_TAGS = {
+    "birth": "BIRT",
+    "death": "DEAT",
+    "christening": "CHR",
+    "burial": "BURI",
+    "cremation": "CREM",
+    "marriage": "MARR",
+    "divorce": "DIV",
+}
 _REL_FIELDS = {"parent_kind", "status", "basis", "citations"}
-_CITATION_FIELDS = ("source_type", "fields_json", "formatted_footnote", "formatted_short_note",
-                    "formatted_bibliography", "missing_fields_json")
+_CITATION_FIELDS = (
+    "source_type",
+    "fields_json",
+    "formatted_footnote",
+    "formatted_short_note",
+    "formatted_bibliography",
+    "missing_fields_json",
+)
 
 
 def _event(person: dict[str, Any], event_type: str, changes: dict[str, Any]) -> None:
     """Keep the preferred event, year shorthand, and event list consistent."""
     _refuse_unknown_fields("event", changes, ("date", "place", "value"))
     old = person.get(event_type)
-    event = {**(old or {"tag": _EVENT_TAGS[event_type], "value": "", "place": "", "date": "",
-                       "restriction": "", "sources": [], "notes": []}),
-             **{k: required(v, k) for k, v in changes.items()}}
+    event = {
+        **(
+            old
+            or {
+                "tag": _EVENT_TAGS[event_type],
+                "value": "",
+                "place": "",
+                "date": "",
+                "restriction": "",
+                "sources": [],
+                "notes": [],
+            }
+        ),
+        **{k: required(v, k) for k, v in changes.items()},
+    }
     date = parse_genealogy_date(event["date"]) if event["date"] else None
-    if "date" in changes and not date["valid"]:
+    if "date" in changes and (date is None or not date["valid"]):
         raise ValueError("Use a valid GEDCOM event date.")
     if not event["date"] and not event["place"] and not event["value"]:
         raise ValueError("Provide an event date, place or value.")
@@ -76,7 +101,9 @@ def _updates(op: dict[str, Any], keys: set[str]) -> dict[str, Any]:
 
 def _relationship_fields(row: sqlite3.Row) -> dict[str, Any]:
     return {
-        "parent_kind": row["parent_kind"], "status": row["status"], "basis": row["basis"],
+        "parent_kind": row["parent_kind"],
+        "status": row["status"],
+        "basis": row["basis"],
         "citations": json.loads(row["citation_ids_json"]),
     }
 
@@ -123,8 +150,18 @@ class Plan:
         if action == "add_person":
             key = self.allocate("E")
             old = {}
-            updated = {"name": "", "given_name": "", "surname": "", "sex": "", "birth": None,
-                       "death": None, "birth_year": None, "death_year": None, "events": [], "research_status": "extend"}
+            updated: dict[str, Any] = {
+                "name": "",
+                "given_name": "",
+                "surname": "",
+                "sex": "",
+                "birth": None,
+                "death": None,
+                "birth_year": None,
+                "death_year": None,
+                "events": [],
+                "research_status": "extend",
+            }
             _person_fields(updated, _updates(op, set()))
             required(updated["name"], "name")
         else:
@@ -148,11 +185,14 @@ class Plan:
             raise ValueError("The edit would not change any fields.")
         self._people[key] = updated
         self.entities.add(key)
-        self.changes.append({
-            "kind": "entity", "entity_id": key,
-            "before": {k: old[k] for k in fields if k in old} if old else None,
-            "after": {k: updated[k] for k in fields},
-        })
+        self.changes.append(
+            {
+                "kind": "entity",
+                "entity_id": key,
+                "before": {k: old[k] for k in fields if k in old} if old else None,
+                "after": {k: updated[k] for k in fields},
+            }
+        )
 
     def edit_relationship(self, op: dict[str, Any]) -> None:
         if self._parents is None:
@@ -160,9 +200,7 @@ class Plan:
             for child, parent, kind in self.db.execute(
                 "SELECT child_entity_id, parent_entity_id, parent_kind FROM relationships WHERE active=1"
             ):
-                self._parents.setdefault(child, {"parents": []})["parents"].append(
-                    {"parent_id": parent, "parent_kind": kind}
-                )
+                self._parents.setdefault(child, {"parents": []})["parents"].append({"parent_id": parent, "parent_kind": kind})
         old = None
         if op["op"] == "link_parent":
             rel_id = self.allocate("L")
@@ -187,15 +225,25 @@ class Plan:
             _refuse_unknown_fields("unlink_parent", op, ("op", "rel_id"))
         else:
             _refuse_unknown_fields("relationship", updates, _REL_FIELDS)
-            values = {"status": "candidate", "basis": "unverified", "parent_kind": "unknown", "citations": [],
-                      **(old or {}), **updates}
+            values = {
+                "status": "candidate",
+                "basis": "unverified",
+                "parent_kind": "unknown",
+                "citations": [],
+                **(old or {}),
+                **updates,
+            }
             refs = values["citations"]
             refs = [] if refs == [] else references(self.db, refs, citations_only=True)
             audit = grade(rel_id, values["status"], values["basis"], refs, values["parent_kind"])
             self.grades.append(audit)
             self.citations.update(refs)
-            updated = {"status": audit["effective_status"], "basis": audit["basis"],
-                       "parent_kind": audit["parent_kind"], "citations": refs}
+            updated = {
+                "status": audit["effective_status"],
+                "basis": audit["basis"],
+                "parent_kind": audit["parent_kind"],
+                "citations": refs,
+            }
             parents = self._parents.setdefault(child, {"parents": []})["parents"]
             link = {"parent_id": parent, "parent_kind": audit["parent_kind"]}
             if link in parents or _would_create_parent_cycle(self._parents, child, parent):
@@ -203,8 +251,9 @@ class Plan:
             parents.append(link)
         if updated == old:
             raise ValueError("The relationship would not change.")
-        self.changes.append({"kind": "relationship", "rel_id": rel_id, "child_id": child, "parent_id": parent,
-                             "before": old, "after": updated})
+        self.changes.append(
+            {"kind": "relationship", "rel_id": rel_id, "child_id": child, "parent_id": parent, "before": old, "after": updated}
+        )
 
     def edit_citation(self, op: dict[str, Any]) -> None:
         if op["op"] == "update_citation":
@@ -217,7 +266,8 @@ class Plan:
             self.once(key)
             old = {field: row[field] for field in _CITATION_FIELDS}
             updated = citation_values(
-                updates.get("source_citation"), updates.get("source_type", row["source_type"]),
+                updates.get("source_citation"),
+                updates.get("source_type", row["source_type"]),
                 preserve_unknown="source_type" not in updates,
             )
             if old == updated:
@@ -225,17 +275,18 @@ class Plan:
             for assertion, person in self.db.execute(
                 """SELECT a.assertion_id, a.entity_id FROM assertions a WHERE a.active=1 AND
                    (a.citation_id=? OR a.assertion_id IN
-                   (SELECT assertion_id FROM assertion_citations WHERE citation_id=?))""", (key, key)
+                   (SELECT assertion_id FROM assertion_citations WHERE citation_id=?))""",
+                (key, key),
             ):
                 self.assertions.add(assertion)
                 self.entities.add(person)
             self.changes.append({"kind": "citation", "citation_id": key, "before": old, "after": updated})
         else:
-            _refuse_unknown_fields("attach_citation", op, ("op", "assertion_id", "citation_id", "source_citation", "source_type"))
+            _refuse_unknown_fields(
+                "attach_citation", op, ("op", "assertion_id", "citation_id", "source_citation", "source_type")
+            )
             assertion = required(op.get("assertion_id"), "assertion_id")
-            target = self.db.execute(
-                "SELECT * FROM assertions WHERE assertion_id=? AND active=1", (assertion,)
-            ).fetchone()
+            target = self.db.execute("SELECT * FROM assertions WHERE assertion_id=? AND active=1", (assertion,)).fetchone()
             if not target:
                 raise ValueError("Expected an active assertion.")
             self.once(assertion)
@@ -245,15 +296,23 @@ class Plan:
                 if "source_citation" in op or "source_type" in op:
                     raise ValueError("Choose an existing citation_id or supply a new source_citation.")
                 key = references(self.db, [op["citation_id"]], citations_only=True)[0]
-                if self.db.execute("SELECT 1 FROM assertion_citations WHERE assertion_id=? AND citation_id=?",
-                                   (assertion, key)).fetchone():
+                if self.db.execute(
+                    "SELECT 1 FROM assertion_citations WHERE assertion_id=? AND citation_id=?", (assertion, key)
+                ).fetchone():
                     raise ValueError("This citation is already attached.")
             else:
                 key = self.allocate("C")
                 updated = citation_values(op.get("source_citation"), op.get("source_type", "derivative"))
                 self.changes.append({"kind": "citation", "citation_id": key, "before": None, "after": updated})
-            self.changes.append({"kind": "assertion_citation", "assertion_id": assertion, "citation_id": key,
-                                 "before": None, "after": {"primary": target["citation_id"] is None}})
+            self.changes.append(
+                {
+                    "kind": "assertion_citation",
+                    "assertion_id": assertion,
+                    "citation_id": key,
+                    "before": None,
+                    "after": {"primary": target["citation_id"] is None},
+                }
+            )
         self.citations.add(key)
 
     def diff(self) -> dict[str, Any]:
@@ -268,7 +327,7 @@ class Plan:
         return [{**c, "before": c["after"], "after": c["before"]} for c in reversed(self.changes)]
 
 
-def plan_edits(db: sqlite3.Connection, delta: dict[str, Any]) -> Plan:
+def plan_edits(db: sqlite3.Connection, delta: dict[str, Any] | None) -> Plan:
     if not isinstance(delta, dict):
         raise ValueError("A workspace delta must be an object.")
     _refuse_unknown_fields("delta", delta, ("operations",))
@@ -326,11 +385,15 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
 def _apply_relationship(db: sqlite3.Connection, change: dict[str, Any]) -> None:
     key, before, after = change["rel_id"], change["before"], change["after"]
     row = db.execute("SELECT * FROM relationships WHERE rel_id=?", (key,)).fetchone()
-    if (before is not None and row is None) or (row is not None and (
-        bool(row["active"]) != (before is not None)
-        or row["child_entity_id"] != change["child_id"] or row["parent_entity_id"] != change["parent_id"]
-        or _relationship_fields(row) != (before or after)
-    )):
+    if (before is not None and row is None) or (
+        row is not None
+        and (
+            bool(row["active"]) != (before is not None)
+            or row["child_entity_id"] != change["child_id"]
+            or row["parent_entity_id"] != change["parent_id"]
+            or _relationship_fields(row) != (before or after)
+        )
+    ):
         raise ValueError("The relationship no longer matches the reviewed change.")
     if after is None:
         db.execute("UPDATE relationships SET active=0 WHERE rel_id=? AND active=1", (key,))
@@ -339,12 +402,11 @@ def _apply_relationship(db: sqlite3.Connection, change: dict[str, Any]) -> None:
     if row is None:
         db.execute(
             """INSERT INTO relationships(parent_kind,status,basis,citation_ids_json,rel_id,child_entity_id,parent_entity_id)
-               VALUES (?,?,?,?,?,?,?)""", (*args, change["child_id"], change["parent_id"]),
+               VALUES (?,?,?,?,?,?,?)""",
+            (*args, change["child_id"], change["parent_id"]),
         )
     else:
-        db.execute(
-            "UPDATE relationships SET parent_kind=?,status=?,basis=?,citation_ids_json=?,active=1 WHERE rel_id=?", args
-        )
+        db.execute("UPDATE relationships SET parent_kind=?,status=?,basis=?,citation_ids_json=?,active=1 WHERE rel_id=?", args)
 
 
 def _apply_citation(db: sqlite3.Connection, change: dict[str, Any], event_id: str) -> None:

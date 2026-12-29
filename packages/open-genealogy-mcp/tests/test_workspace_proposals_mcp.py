@@ -15,14 +15,26 @@ from open_genealogy_mcp import server
 READS = {"workspace_summary", "workspace_questions_report", "workspace_list_proposals"}
 STAGE = "workspace_propose_edit"
 FORBIDDEN = {
-    "workspace_approve", "workspace_approve_proposal", "workspace_reject", "workspace_reject_proposal",
-    "workspace_undo", "workspace_undo_event", "workspace_undo_import", "workspace_resolve_duplicate",
-    "workspace_merge_entities", "workspace_record_evidence", "workspace_record_negative_search",
-    "approve_proposal", "reject_proposal", "resolve_duplicate", "undo_event",
+    "workspace_approve",
+    "workspace_approve_proposal",
+    "workspace_reject",
+    "workspace_reject_proposal",
+    "workspace_undo",
+    "workspace_undo_event",
+    "workspace_undo_import",
+    "workspace_resolve_duplicate",
+    "workspace_merge_entities",
+    "workspace_record_evidence",
+    "workspace_record_negative_search",
+    "approve_proposal",
+    "reject_proposal",
+    "resolve_duplicate",
+    "undo_event",
 }
 REQUEST = {
     "delta": {"operations": [{"op": "update_entity", "entity_id": "E000001", "changes": {"name": "PrivateNewName"}}]},
-    "reasoning": "SecretReason from a fictional record.", "evidence_refs": ["R000002"],
+    "reasoning": "SecretReason from a fictional record.",
+    "evidence_refs": ["R000002"],
 }
 
 
@@ -31,8 +43,11 @@ def db(tmp_path):
     path = tmp_path / "PrivateWorkspace.sqlite"
     ws.init_workspace(path)
     ged = tmp_path / "SecretFilename.ged"
-    ged.write_text("0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @SecretXref@ INDI\n1 NAME Hidden /Livetest/\n"
-                   "1 BIRT\n2 DATE 2005\n1 NOTE PrivateNote\n0 TRLR\n", encoding="utf-8")
+    ged.write_text(
+        "0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @SecretXref@ INDI\n1 NAME Hidden /Livetest/\n"
+        "1 BIRT\n2 DATE 2005\n1 NOTE PrivateNote\n0 TRLR\n",
+        encoding="utf-8",
+    )
     import_gedcom(path, ged, reviewer="PrivateReviewer")
     ws.record_negative_search(path, "E000001", archive_id="SecretArchive", collection="SecretBooks", query="Hidden")
     return path
@@ -47,8 +62,17 @@ def tools(srv):
 
 
 def assert_redacted(answer):
-    for secret in ("PrivateWorkspace", "Secret", "Livetest", "Hidden", "PrivateNote",
-                   "PrivateNewName", "PrivateReviewer", "canonical_json", "raw_node_json"):
+    for secret in (
+        "PrivateWorkspace",
+        "Secret",
+        "Livetest",
+        "Hidden",
+        "PrivateNote",
+        "PrivateNewName",
+        "PrivateReviewer",
+        "canonical_json",
+        "raw_node_json",
+    ):
         assert secret not in json.dumps(answer)
 
 
@@ -149,14 +173,23 @@ def test_reads_use_only_read_only_connections_and_protect_reviewer_text(db, monk
         srv.dispatch_tool("workspace_questions_report", {"living_cutoff": 50})
 
 
-@pytest.mark.parametrize("override", [
-    {"reasoning": ""}, {"evidence_refs": []}, {"evidence_refs": "R000002"}, {"evidence_refs": ["C999999"]},
-    {"reviewer": "PrivateReviewer"}, {"proposer_kind": "human"}, {"approved": True}, {"workspace_path": "other.db"},
-    {"delta": {"operations": [{"op": "resolve_duplicate", "ruling": "same_person"}]}},
-    {"delta": {"operations": [{"op": "approve_proposal"}]}},
-    {"delta": {"operations": [{"op": "update_entity", "entity_id": "E000001", "changes": {"deleted": True}}]}},
-    {"expected_revision": "0" * 16},
-])
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"reasoning": ""},
+        {"evidence_refs": []},
+        {"evidence_refs": "R000002"},
+        {"evidence_refs": ["C999999"]},
+        {"reviewer": "PrivateReviewer"},
+        {"proposer_kind": "human"},
+        {"approved": True},
+        {"workspace_path": "other.db"},
+        {"delta": {"operations": [{"op": "resolve_duplicate", "ruling": "same_person"}]}},
+        {"delta": {"operations": [{"op": "approve_proposal"}]}},
+        {"delta": {"operations": [{"op": "update_entity", "entity_id": "E000001", "changes": {"deleted": True}}]}},
+        {"expected_revision": "0" * 16},
+    ],
+)
 def test_invalid_or_stale_requests_never_stage(db, override):
     srv = server.GenealogyMCPServer(workspace_path=db, enable_workspace_proposals=True)
     srv.handle_request(rpc("initialize", protocolVersion="2025-11-25"))

@@ -12,15 +12,64 @@ from .citations import format_citation
 
 # The states and DC offered by GLO Advanced Search. Coverage varies by record type.
 _STATES = frozenset(
-    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT "
-    "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+    {
+        "AL",
+        "AK",
+        "AZ",
+        "AR",
+        "CA",
+        "CO",
+        "CT",
+        "DE",
+        "DC",
+        "FL",
+        "GA",
+        "HI",
+        "ID",
+        "IL",
+        "IN",
+        "IA",
+        "KS",
+        "KY",
+        "LA",
+        "ME",
+        "MD",
+        "MA",
+        "MI",
+        "MN",
+        "MS",
+        "MO",
+        "MT",
+        "NE",
+        "NV",
+        "NH",
+        "NJ",
+        "NM",
+        "NY",
+        "NC",
+        "ND",
+        "OH",
+        "OK",
+        "OR",
+        "PA",
+        "RI",
+        "SC",
+        "SD",
+        "TN",
+        "TX",
+        "UT",
+        "VT",
+        "VA",
+        "WA",
+        "WV",
+        "WI",
+        "WY",
+    }
 )
 _NATIONS = ("Cherokee", "Chickasaw", "Choctaw", "Creek", "Seminole")
 
 _VALID_SECTION = r"(?:0?[1-9]|[12][0-9]|3[0-6])"
-_NOT_ALIQUOT_OR_UNIT = (
-    r"(?!\s*(?:/\s*(?:2|4)\b|acres?\b|ac\b|chains?\b|ch\b|rods?\b|poles?\b|links?\b|feet\b|ft\b|miles?\b))"
-)
+_NOT_ALIQUOT_OR_UNIT = r"(?!\s*(?:/\s*(?:2|4)\b|acres?\b|ac\b|chains?\b|ch\b|rods?\b|poles?\b|links?\b|feet\b|ft\b|miles?\b))"
 _PLSS_PART = re.compile(
     rf"\b(?:T(?:ownship|wp)?\.?\s*(?P<township>[0-9]{{1,4}}\s*(?:N(?:orth)?|S(?:outh)?))"
     rf"|R(?:ange|ge)?\.?\s*(?P<range>[0-9]{{1,4}}\s*(?:E(?:ast)?|W(?:est)?))"
@@ -42,14 +91,14 @@ def _legal_land_description(value: str, notes: list[str]) -> dict[str, Any] | No
         labelled = re.match(r"PLSS\s*:\s*\S", raw, re.IGNORECASE)
         if index and not labelled:  # ordinary notes may refer to other people's land
             continue
-        parts = {}
+        parts: dict[str, Any] = {}
         ambiguous = False
         for match in _PLSS_PART.finditer(raw):
-            key = match.lastgroup
+            key = match.lastgroup or ""
             if key == "section":
                 label = match["sec_label"].lower()
                 if not label.startswith("sec"):
-                    tail = raw[match.end():]
+                    tail = raw[match.end() :]
                     before_t = re.match(r"\s+T(?:ownship|wp)?\.?\s*[0-9]{1,4}\s*[NS]\b", tail, re.IGNORECASE | re.ASCII)
                     at_boundary = re.match(r"\s*(?:$|;)", tail)
                     after_tr_comma = "township" in parts and "range" in parts and re.match(r"\s*,", tail)
@@ -112,12 +161,13 @@ def _checked_url(entry: dict[str, Any], url: str) -> str:
     return url
 
 
-def _link(
-    entry: dict[str, Any], url: str, uses: list[str] | None = None, *, name: str = ""
-) -> dict[str, Any]:
+def _link(entry: dict[str, Any], url: str, uses: list[str] | None = None, *, name: str = "") -> dict[str, Any]:
     return {
-        "archive_id": entry["id"], "name": name or entry["name"], "region": entry["region"],
-        "url": _checked_url(entry, url), "uses": uses or [],
+        "archive_id": entry["id"],
+        "name": name or entry["name"],
+        "region": entry["region"],
+        "url": _checked_url(entry, url),
+        "uses": uses or [],
     }
 
 
@@ -175,10 +225,13 @@ def _allotments(
             naid = nara["join_keys"][key]
             links.append(_link(nara, f"https://catalog.archives.gov/id/{naid}", name=f"{label} (NAID {naid})"))
     if familysearch := catalog.get("familysearch_catalog"):
-        links.append(_link(
-            familysearch, familysearch["allotment_jackets_url"],
-            name="FamilySearch — Oklahoma, Applications for Allotment, Five Civilized Tribes, 1899–1907",
-        ))
+        links.append(
+            _link(
+                familysearch,
+                familysearch["allotment_jackets_url"],
+                name="FamilySearch — Oklahoma, Applications for Allotment, Five Civilized Tribes, 1899–1907",
+            )
+        )
     return {
         "nation": nation,
         "dawes_roll": dawes_roll,
@@ -192,7 +245,7 @@ def _allotments(
     }
 
 
-def build_land_search_links(
+def build_land_search_links(  # noqa: C901 - Validate GLO, PLSS and Five Tribes filters and build all manual leads together.
     surname: str,
     given_name: str = "",
     state: str = "",
@@ -241,15 +294,19 @@ def build_land_search_links(
         raise ValueError("For Dawes allotments in Indian Territory use state OK")
 
     catalog = {
-        key: entry for key, entry in _archive_map().items()
-        if entry.get("search_url_template") and entry.get("automation_prohibited") is False
+        key: entry
+        for key, entry in _archive_map().items()
+        if entry.get("search_url_template")
+        and entry.get("automation_prohibited") is False
         and entry.get("automation_decision") in ("allow", "live-only", "manual-only")
     }
     if "us_blm_glo" not in catalog:
         raise ValueError("The archive catalogue does not permit GLO search links")
     deeds = [
-        entry for entry in catalog.values()
-        if "deeds" in entry["categories"] and entry.get("county")
+        entry
+        for entry in catalog.values()
+        if "deeds" in entry["categories"]
+        and entry.get("county")
         and (not state or entry["region"] == f"US-{state}")
         and (not county or entry["county"].casefold() == county.casefold())
     ]
@@ -257,9 +314,16 @@ def build_land_search_links(
     if county and deeds:
         county = deeds[0]["county"]
     query = {
-        "surname": surname, "given_name": given_name, "state": state, "county": county,
-        "township": township, "range": range, "section": section, "meridian": meridian,
-        "date_from": start.isoformat() if start else "", "date_to": end.isoformat() if end else "",
+        "surname": surname,
+        "given_name": given_name,
+        "state": state,
+        "county": county,
+        "township": township,
+        "range": range,
+        "section": section,
+        "meridian": meridian,
+        "date_from": start.isoformat() if start else "",
+        "date_to": end.isoformat() if end else "",
     }
     glo = catalog["us_blm_glo"]
     urls = [_patents(glo, query)]
@@ -267,16 +331,23 @@ def build_land_search_links(
         urls.append(_patents(glo, {"surname": surname}))
 
     # Send the completed stub unchanged to citation_format or format_citation(**stub).
-    stub = {
-        "source_type": "land",
-        "fields": {
-            "grantor_or_patentee": "", "county_state": "", "accession_number": "",
-            "document_type": "", "land_office": "", "issue_date": "", "certificate_number": "",
-            "legal_land_description": "", "authority": "", "repository": "",
-            "website": "", "url": "", "access_date": "",
-        },
+    stub_fields: dict[str, str] = {
+        "grantor_or_patentee": "",
+        "county_state": "",
+        "accession_number": "",
+        "document_type": "",
+        "land_office": "",
+        "issue_date": "",
+        "certificate_number": "",
+        "legal_land_description": "",
+        "authority": "",
+        "repository": "",
+        "website": "",
+        "url": "",
+        "access_date": "",
     }
-    result = {
+    stub: dict[str, Any] = {"source_type": "land", "fields": stub_fields}
+    result: dict[str, Any] = {
         "query": query,
         "urls": urls,
         "guidance": (
@@ -286,7 +357,7 @@ def build_land_search_links(
             "then compare deed descriptions with plat maps and tax lists. County coverage here is selective."
         ),
         "citation_stub": stub,
-        "citation_draft": format_citation(**stub),
+        "citation_draft": format_citation("land", stub_fields),
         "county_deeds": [_county_deeds(entry) for entry in deeds],
     }
     if nara := catalog.get("nara_land_entry_files"):

@@ -14,29 +14,29 @@ from typing import Any
 from ._gedcom_records import _field, _names, _records
 from .epistemic import _when_free
 from .gedcom import (
-    MAX_TRACE_GENERATIONS,
-    GedcomTree,
     _CALENDAR_ESCAPE_551,
-    _is_conformant_xref,
     _LINK_TAGS,
     _NEGATIVE_MARKERS,
-    _Node,
-    _parse_event,
     _POINTER_RE,
     _PRIVATE_FLAG_TAGS,
+    _VITAL_TAGS,
+    MAX_TRACE_GENERATIONS,
+    GedcomTree,
+    _is_conformant_xref,
+    _Node,
+    _parse_event,
     _public_part,
     _read_records,
     _restriction,
-    _VITAL_TAGS,
     parse_genealogy_date,
     resolve_xref,
 )
 from .privacy import (
+    _PLACEHOLDER,
     _effective_reference_year,
     _FamilyLinks,
     _is_restricted,
     _name_words,
-    _PLACEHOLDER,
     _plain_reading,
     _TreeScrubber,
     _words,
@@ -46,15 +46,85 @@ from .privacy import (
 
 _PREFIX = {"INDI": "I", "FAM": "F", "SOUR": "S", "NOTE": "N", "SNOTE": "N", "OBJE": "O", "REPO": "R", "SUBM": "SUBM"}
 _TARGETS = {
-    "HUSB": {"INDI"}, "WIFE": {"INDI"}, "CHIL": {"INDI"}, "ASSO": {"INDI"}, "ALIA": {"INDI"},
-    "FAMS": {"FAM"}, "FAMC": {"FAM"}, "SOUR": {"SOUR"}, "OBJE": {"OBJE"}, "REPO": {"REPO"},
-    "NOTE": {"NOTE", "SNOTE"}, "SNOTE": {"NOTE", "SNOTE"}, "SUBM": {"SUBM"},
+    "HUSB": {"INDI"},
+    "WIFE": {"INDI"},
+    "CHIL": {"INDI"},
+    "ASSO": {"INDI"},
+    "ALIA": {"INDI"},
+    "FAMS": {"FAM"},
+    "FAMC": {"FAM"},
+    "SOUR": {"SOUR"},
+    "OBJE": {"OBJE"},
+    "REPO": {"REPO"},
+    "NOTE": {"NOTE", "SNOTE"},
+    "SNOTE": {"NOTE", "SNOTE"},
+    "SUBM": {"SUBM"},
 }
 _PERSON_TAGS = frozenset(
-    "NAME GIVN SURN NPFX NSFX SPFX NICK SEX BIRT CHR BAPM DEAT BURI CREM PROB WILL CENS OCCU RESI "
-    "PROP EMIG IMMI NATU EDUC GRAD RETI EVEN FACT DATE PHRASE PLAC MAP LATI LONG FAMC FAMS PEDI STAT "
-    "SOUR PAGE DATA TEXT QUAY NOTE SNOTE OBJE FILE FORM MEDI TITL ASSO RELA ALIA REFN EXID TYPE CHAN "
-    "TIME AGE CAUS AGNC RESN".split()
+    {
+        "NAME",
+        "GIVN",
+        "SURN",
+        "NPFX",
+        "NSFX",
+        "SPFX",
+        "NICK",
+        "SEX",
+        "BIRT",
+        "CHR",
+        "BAPM",
+        "DEAT",
+        "BURI",
+        "CREM",
+        "PROB",
+        "WILL",
+        "CENS",
+        "OCCU",
+        "RESI",
+        "PROP",
+        "EMIG",
+        "IMMI",
+        "NATU",
+        "EDUC",
+        "GRAD",
+        "RETI",
+        "EVEN",
+        "FACT",
+        "DATE",
+        "PHRASE",
+        "PLAC",
+        "MAP",
+        "LATI",
+        "LONG",
+        "FAMC",
+        "FAMS",
+        "PEDI",
+        "STAT",
+        "SOUR",
+        "PAGE",
+        "DATA",
+        "TEXT",
+        "QUAY",
+        "NOTE",
+        "SNOTE",
+        "OBJE",
+        "FILE",
+        "FORM",
+        "MEDI",
+        "TITL",
+        "ASSO",
+        "RELA",
+        "ALIA",
+        "REFN",
+        "EXID",
+        "TYPE",
+        "CHAN",
+        "TIME",
+        "AGE",
+        "CAUS",
+        "AGNC",
+        "RESN",
+    }
 )
 _NAME_PART_TAGS = frozenset({"GIVN", "SURN", "NPFX", "NSFX", "NICK"})
 _LABELED_TAGS = frozenset({"TITL", "AUTH", "PUBL", "ABBR", "PLAC"})
@@ -66,12 +136,16 @@ _SUPPORT_TAGS = _PERSON_TAGS | {"AUTH", "PUBL", "ABBR", "REPO", "CALN", "COPR", 
 _FAMILY_MEMBERS = frozenset({"HUSB", "WIFE", "CHIL"})
 _POINTER_ONLY = _LINK_TAGS | {"ASSO", "ALIA", "SNOTE", "SUBM"}
 _CALENDARS = {
-    "@#DJULIAN@": "JULIAN", "@#DFRENCH R@": "FRENCH_R", "@#DHEBREW@": "HEBREW", "@#DGREGORIAN@": "GREGORIAN",
+    "@#DJULIAN@": "JULIAN",
+    "@#DFRENCH R@": "FRENCH_R",
+    "@#DHEBREW@": "HEBREW",
+    "@#DGREGORIAN@": "GREGORIAN",
 }
 _ESCAPES = {v: k for k, v in _CALENDARS.items()}
 _CALENDAR_RE = re.compile(
     r"(^\s*(?:(?:ABT|ABOUT|AFT|BEF|BET|CA|CAL|CIRCA|EST|FROM|INT|TO)\s+)?|(?<!\S)(?:AND|TO)\s+)"
-    r"(" + _CALENDAR_ESCAPE_551 + r"|JULIAN|FRENCH_R|HEBREW|GREGORIAN)(?!\S)", re.I,
+    r"(" + _CALENDAR_ESCAPE_551 + r"|JULIAN|FRENCH_R|HEBREW|GREGORIAN)(?!\S)",
+    re.I,
 )
 _BC_551_RE = re.compile(r"(?:(?<=\d)\s*|\b)(?:B\.?C\.?E\.?|B\.C\.?|BC)(?=$|[\s)])", re.I)
 _BCE_70_RE = re.compile(r"\bBCE\b", re.I)
@@ -137,7 +211,13 @@ class _Report:
 
     def warnings(self, remapped: dict[str, str]) -> list[dict[str, Any]]:
         return [
-            {"code": code, "xref": remapped.get(xref, ""), "tag": _WARNINGS[code][0], "count": count, "message": _WARNINGS[code][1]}
+            {
+                "code": code,
+                "xref": remapped.get(xref, ""),
+                "tag": _WARNINGS[code][0],
+                "count": count,
+                "message": _WARNINGS[code][1],
+            }
             for (code, xref), count in self.changes.items()
         ]
 
@@ -230,8 +310,14 @@ def _branch(tree: GedcomTree, links: _FamilyLinks, root: str, direction: str, ge
 class _Redaction:
     """Decide privacy from the complete tree, including people outside the requested branch."""
 
-    def __init__(
-        self, tree: GedcomTree, records: list[_Node], links: _FamilyLinks, year: int, lifespan: int, report: _Report,
+    def __init__(  # noqa: C901 - Compute whole-tree redaction state and citation reachability together.
+        self,
+        tree: GedcomTree,
+        records: list[_Node],
+        links: _FamilyLinks,
+        year: int,
+        lifespan: int,
+        report: _Report,
         withheld_names: dict[str, set[str]],
     ) -> None:
         self.report = report
@@ -243,8 +329,7 @@ class _Redaction:
         }
         visible = tree.individuals.keys() - self.stubs.keys()
         self.private_families = {
-            xref for xref, family in tree.families.items()
-            if _is_restricted(family) or not links.spouses[xref] <= visible
+            xref for xref, family in tree.families.items() if _is_restricted(family) or not links.spouses[xref] <= visible
         }
         self.with_hidden_children = {xref for xref in tree.families if not links.children[xref] <= visible}
         self.disproven_hidden_links: set[tuple[str, str]] = {
@@ -264,11 +349,16 @@ class _Redaction:
                         target.add(node.xref)
             elif node.tag == "INDI" and node.xref in self.stubs:
                 for child in node.children:
-                    if child.tag == "FAMC" and (ref := _pointer(child)):
-                        if any(sub.tag == "STAT" and sub.value.strip().lower() == "disproven" for sub in child.children):
-                            self.disproven_hidden_links.add((node.xref, ref))
-            elif node.tag == "INDI" and node.xref in visible and any(
-                c.tag == "RESN" or c.tag in _PRIVATE_FLAG_TAGS for c in _walk(node)
+                    if (
+                        child.tag == "FAMC"
+                        and (ref := _pointer(child))
+                        and any(sub.tag == "STAT" and sub.value.strip().lower() == "disproven" for sub in child.children)
+                    ):
+                        self.disproven_hidden_links.add((node.xref, ref))
+            elif (
+                node.tag == "INDI"
+                and node.xref in visible
+                and any(c.tag == "RESN" or c.tag in _PRIVATE_FLAG_TAGS for c in _walk(node))
             ):
                 public = GedcomTree(version=tree.version)
                 _read_records(public, [_public_part(node)])
@@ -276,9 +366,7 @@ class _Redaction:
                 for name in _names(people[node.xref]) - _names(shown):
                     withheld_names.setdefault(name, set()).add(node.xref)
                 people[node.xref] = shown
-        self.tree_scrubber = _TreeScrubber(
-            people, links, set(self.stubs), year, lifespan, withheld_names=withheld_names
-        )
+        self.tree_scrubber = _TreeScrubber(people, links, set(self.stubs), year, lifespan, withheld_names=withheld_names)
         # Collect visible people who cite each shared record (directly or transitively).
         shared_by_xref = {node.xref: node for node in records if node.tag in _SHARED_RECORD_TAGS and node.xref}
         shared_edges: dict[str, set[str]] = defaultdict(set)
@@ -323,14 +411,23 @@ class _Redaction:
             return ""
         # A calendar or a month can also be a name. Only a fully parsed date
         # without an interpretation or an unknown escape is free of prose.
-        if tag == "DATE" and "(" not in value and "@" not in _CALENDAR_ESCAPE_RE.sub("", value) and parse_genealogy_date(value)["valid"]:
+        if (
+            tag == "DATE"
+            and "(" not in value
+            and "@" not in _CALENDAR_ESCAPE_RE.sub("", value)
+            and parse_genealogy_date(value)["valid"]
+        ):
             return value
         clean = scrub(value)
         plain = _plain_reading(clean) if "%" in clean else clean
         # Catch name parts run together in camel-case file paths or external URLs/IDs.
         if tag in ("FILE", "EXID") and self.hidden_words:
             split = _CAMEL_BOUNDARY.sub(" ", plain)
-            if not self.hidden_words.isdisjoint(_words(plain)) or split != plain and not self.hidden_words.isdisjoint(_words(split)):
+            if (
+                not self.hidden_words.isdisjoint(_words(plain))
+                or split != plain
+                and not self.hidden_words.isdisjoint(_words(split))
+            ):
                 clean = _PLACEHOLDER
         # Also catch embedded/escaped XREFs and email written with legacy doubling in a 7.0 file.
         if "@" in plain:
@@ -363,7 +460,7 @@ class _Redaction:
                 removed = True
         return kept, removed
 
-    def _child(
+    def _child(  # noqa: C901 - Filter and scrub child nodes according to tag and version rules.
         self,
         node: _Node,
         record: _Node,
@@ -507,16 +604,23 @@ class _Redaction:
                 return citer_scrub(shared_scrub(text))
         else:
             scrub = self.tree_scrubber.scrub_shared
-        children = [sub for c in node.children if (sub := self._child(c, node, allowed, scrub, direct=True, parent_tag=node.tag))]
+        children = [
+            sub for c in node.children if (sub := self._child(c, node, allowed, scrub, direct=True, parent_tag=node.tag))
+        ]
         value = self._text(node.value, node.tag, scrub) if node.tag in ("NOTE", "SNOTE") else ""
         return _Node(0, node.tag, value, xref, children=children)
 
 
 def _header(
-    original: _Node | None, records: list[_Node], version: str, redact: bool, report: _Report,
+    original: _Node | None,
+    records: list[_Node],
+    version: str,
+    redact: bool,
+    report: _Report,
 ) -> _Node:
     """Retain applicable header fields, replacing private metadata before it can pull in dependencies."""
     header = _Node(0, "HEAD") if redact or original is None else _logical(original, report, False)
+
     def required(nodes: list[_Node], tag: str, value: str) -> _Node:
         # Preserve metadata on the field itself, including a CHAR.VERS or an extension.
         existing = next((c for c in nodes if c.tag == tag), None)
@@ -566,7 +670,11 @@ def _header(
 
 
 def _select(
-    header: _Node, records: list[_Node], branch: set[str] | None, privacy: _Redaction | None, report: _Report,
+    header: _Node,
+    records: list[_Node],
+    branch: set[str] | None,
+    privacy: _Redaction | None,
+    report: _Report,
 ) -> list[_Node]:
     """Follow only retained links. Missing targets and the entire descriptions under those links go together."""
     available: dict[str, _Node] = {}
@@ -675,7 +783,7 @@ def _is_valid_gedcom7_date(text: str) -> bool:
     return bool(parse_genealogy_date(stripped)["valid"])
 
 
-def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node], _Node | None]:
+def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node], _Node | None]:  # noqa: C901 - Convert GEDCOM 5.5.1 and 7.0 date syntax.
     value = node.value
     children = list(node.children)
     if version == "7.0":
@@ -774,7 +882,8 @@ def _schema(records: list[_Node], report: _Report) -> None:
     """Use existing definitions first. Synthesize only for extension tags that actually survived."""
     header = records[0]
     schemas = [
-        c for c in header.children
+        c
+        for c in header.children
         if c.tag == "SCHMA" or (c.tag == "_SCHMA" and not c.value and any(d.tag == "TAG" for d in c.children))
     ]
     schema_ids = {id(c) for c in schemas}
@@ -893,7 +1002,9 @@ def export_gedcom_text(
         if root_xref:
             branch = _branch(effective, links, root_xref, direction, max_generations)
         if redact_living:
-            privacy = _Redaction(effective, records, links, _effective_reference_year(reference_year), max_lifespan, report, withheld_names)
+            privacy = _Redaction(
+                effective, records, links, _effective_reference_year(reference_year), max_lifespan, report, withheld_names
+            )
     header = _header(tree.raw_header, records, gedcom_version, redact_living, report)
     kept = _select(header, records, branch, privacy, report)
     remapped = _identifiers(kept, gedcom_version, redact_living, report)
@@ -907,9 +1018,13 @@ def export_gedcom_text(
         "version": gedcom_version,
         "redact_living": redact_living,
         "counts": {
-            "individuals": counts["INDI"], "families": counts["FAM"], "sources": counts["SOUR"],
-            "notes": counts["NOTE"] + counts["SNOTE"], "media": counts["OBJE"],
-            "repositories": counts["REPO"], "submitters": counts["SUBM"],
+            "individuals": counts["INDI"],
+            "families": counts["FAM"],
+            "sources": counts["SOUR"],
+            "notes": counts["NOTE"] + counts["SNOTE"],
+            "media": counts["OBJE"],
+            "repositories": counts["REPO"],
+            "submitters": counts["SUBM"],
         },
         "redacted_individuals": sum(record.xref in privacy.stubs for record in kept) if privacy else 0,
         "warnings": report.warnings(remapped),
@@ -961,17 +1076,21 @@ def export_gedcom_file(
         raise ValueError("Output path must name a file.")
     if source_path is not None:
         source, source_resolved = _require_local_path(source_path)
-        if output_resolved == source_resolved or (
-            output.exists() and source.exists() and output.samefile(source)
-        ):
+        if output_resolved == source_resolved or (output.exists() and source.exists() and output.samefile(source)):
             raise ValueError("The output is the GEDCOM source file itself. Choose a different path.")
     if not overwrite and os.path.lexists(output):
         raise FileExistsError("Output already exists. Use overwrite=True or --overwrite to replace it.")
     if output.is_dir():
         raise IsADirectoryError("Output path is a directory. Choose a file path.")
     result = export_gedcom_text(
-        tree, gedcom_version=gedcom_version, redact_living=redact_living, reference_year=reference_year,
-        max_lifespan=max_lifespan, root_xref=root_xref, direction=direction, max_generations=max_generations,
+        tree,
+        gedcom_version=gedcom_version,
+        redact_living=redact_living,
+        reference_year=reference_year,
+        max_lifespan=max_lifespan,
+        root_xref=root_xref,
+        direction=direction,
+        max_generations=max_generations,
     )
     data = result.pop("gedcom").encode("utf-8")
     tmp = output.with_name(f".ogk-{secrets.token_hex(12)}.tmp")

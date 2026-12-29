@@ -13,11 +13,11 @@ from typing import Any
 
 from . import workspace as ws
 from .gedcom import (
+    _LINE_BREAK_RE,
     MAX_GEDCOM_BYTES,
     MAX_MATCH_CANDIDATES,
     GedcomTree,
     _extract_text_with_cont,
-    _LINE_BREAK_RE,
     _Node,
     _parse_event,
     _parse_nodes,
@@ -117,12 +117,7 @@ def _identifiers(root: _Node, platform: str) -> dict[tuple[str, str], str | None
         key = None
         if platform == "familysearch" and root.tag == "INDI" and node.tag in ("_FSFTID", "EXID"):
             key = _familysearch_key(node, value)
-        elif (
-            platform not in ("familysearch", "gedcom")
-            and node.tag == "_UID"
-            and _UID.fullmatch(value)
-            and value.strip("0-")
-        ):
+        elif platform not in ("familysearch", "gedcom") and node.tag == "_UID" and _UID.fullmatch(value) and value.strip("0-"):
             key = "uid:" + value
         ids[node.tag, value] = key
     for node in _walk(root):
@@ -192,7 +187,7 @@ def _records(tree: GedcomTree, roots: list[_Node], platform: str) -> list[_Recor
         raise ValueError("Duplicate GEDCOM xref. Resolve ambiguous record pointers before import.")
     links = _FamilyLinks(tree.individuals, tree.families)
     records = []
-    for node, root in zip(nodes, roots):
+    for node, root in zip(nodes, roots, strict=True):
         kind = "NOTE" if node.tag == "SNOTE" else node.tag
         canonical = _canonical(tree, node, platform) if kind in _PREFIX else {}
         ids = _identifiers(node, platform) if canonical else {}
@@ -312,9 +307,7 @@ class _Batch:
     def _pending(self, record: _Record, other_id: str, detector: str, other: sqlite3.Row | None = None) -> None:
         assert record.entity_id is not None
         pair = sorted((record.entity_id, other_id))
-        if self.db.execute(
-            "SELECT 1 FROM duplicate_resolutions WHERE entity_a=? AND entity_b=? AND active=1", pair
-        ).fetchone():
+        if self.db.execute("SELECT 1 FROM duplicate_resolutions WHERE entity_a=? AND entity_b=? AND active=1", pair).fetchone():
             return
         if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
             self.truncated = True
@@ -572,9 +565,7 @@ class _Batch:
             ]
             total_edges += len(parents) * len(children)
             if total_edges > max_relationships:
-                raise ValueError(
-                    f"Import exceeds maximum of {max_relationships} parent-child relationships."
-                )
+                raise ValueError(f"Import exceeds maximum of {max_relationships} parent-child relationships.")
             family_edges.append((family, parents, children))
         for family, parents, children in family_edges:
             for child, pedi in children:

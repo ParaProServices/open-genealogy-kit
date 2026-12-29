@@ -1,0 +1,38 @@
+0 HEAD
+1 SOUR webtrees
+2 NAME webtrees
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 SUBM @X0@
+0 @X0@ SUBM
+1 NAME Synthetic exporter
+0 @X1@ INDI
+1 NAME Álpha /Testleaf/
+1 BIRT
+2 DATE 1 JAN 1800
+2 PLAC Example Vale
+3 RESN privacy
+1 DEAT
+2 DATE 1870
+1 FAMS @X3@
+1 SOUR @X4@
+1 NOTE Restricted fixture text
+2 RESN confidential
+1 NOTE Public fixture text
+0 @X2@ INDI
+1 NAME Béta /Testleaf/
+1 BIRT
+2 DATE 1830
+1 DEAT
+2 DATE 1890
+1 FAMC @X3@
+2 PEDI birth
+1 SOUR @X4@
+0 @X3@ FAM
+1 HUSB @X1@
+1 CHIL @X2@
+0 @X4@ SOUR
+1 TITL Synthetic register
+0 TRLR

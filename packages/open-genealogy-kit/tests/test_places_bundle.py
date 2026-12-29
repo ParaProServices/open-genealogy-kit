@@ -14,12 +14,30 @@ from open_genealogy import build_places_bundle, cli, export_places_bundle
 from open_genealogy.places_bundle import PLACE_TYPES, PRECISIONS
 
 EXAMPLE = Path(__file__).resolve().parents[3] / "docs/examples/places-ledger.json"
-PRIVATE = ("p02", "p03", "private-8", "private-9", "Nyla", "Cedarfable", "Sol", "Nightweave",
-           "Secret Lantern", "Whisperloom", "Private entry", "Invented directory", "Invented payroll")
+PRIVATE = (
+    "p02",
+    "p03",
+    "private-8",
+    "private-9",
+    "Nyla",
+    "Cedarfable",
+    "Sol",
+    "Nightweave",
+    "Secret Lantern",
+    "Whisperloom",
+    "Private entry",
+    "Invented directory",
+    "Invented payroll",
+)
 POINT = {"type": "Point", "coordinates": [-104.125, 35.625]}
 ORIGIN = {"official": True, "verified": True, "authority": "Fictional Survey Office", "locator": "Test layer, point 1"}
-SOURCE = {"title": "Invented deed book", "locator": "Volume 3, p. 8", "url": "https://example.invalid/volume-3",
-          "retrieved_at": "2024-02-29", "sha256": "ab" * 32}
+SOURCE = {
+    "title": "Invented deed book",
+    "locator": "Volume 3, p. 8",
+    "url": "https://example.invalid/volume-3",
+    "retrieved_at": "2024-02-29",
+    "sha256": "ab" * 32,
+}
 
 
 def example():
@@ -66,10 +84,17 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(parcel["geometry"], survey["geometry"])
         self.assertEqual(parcel["properties"]["geometry_origin"], survey["geometry_origin"])
         self.assertEqual(parcel["properties"]["date_text"], "3 MAY 1891")
-        self.assertEqual(residence["properties"]["source"], {**home["source"], "url": None, "retrieved_at": None, "sha256": None})
-        self.assertEqual(result["redaction_report"], {
-            "exported_count": 2, "held_back_count": 2, "reasons": {"living_or_unknown": 2},
-        })
+        self.assertEqual(
+            residence["properties"]["source"], {**home["source"], "url": None, "retrieved_at": None, "sha256": None}
+        )
+        self.assertEqual(
+            result["redaction_report"],
+            {
+                "exported_count": 2,
+                "held_back_count": 2,
+                "reasons": {"living_or_unknown": 2},
+            },
+        )
         for part in PRIVATE:
             self.assertNotIn(part, json.dumps(result))
         data["records"].reverse()
@@ -97,41 +122,89 @@ class BundleTests(unittest.TestCase):
         private.to_dict.assert_not_called()
 
     def test_all_six_types_and_fifteen_tiers_and_exact_properties(self):
-        types = "allotment deed residence workplace church cemetery".split()
-        tiers = ("exact_parcel aliquot_parcel street_address village_house townland parish section township "
-                 "municipality county region approximate unknown building neighborhood").split()
+        types = ["allotment", "deed", "residence", "workplace", "church", "cemetery"]
+        tiers = [
+            "exact_parcel",
+            "aliquot_parcel",
+            "street_address",
+            "village_house",
+            "townland",
+            "parish",
+            "section",
+            "township",
+            "municipality",
+            "county",
+            "region",
+            "approximate",
+            "unknown",
+            "building",
+            "neighborhood",
+        ]
         self.assertEqual(set(types), PLACE_TYPES)
         self.assertEqual(set(tiers), PRECISIONS)
         for index, precision in enumerate(tiers):
             place_type = types[index % len(types)]
             with self.subTest(precision=precision):
-                self.assertEqual(feature(precision=precision, place_type=place_type), {
-                    "type": "Feature", "id": "place-1", "geometry": None,
-                    "properties": {
-                        "schema": "open-genealogy-kit.places/1", "record_id": "place-1",
-                        "place_type": place_type, "precision": precision, "date_text": None,
-                        "source": SOURCE, "review_state": "unreviewed", "geometry_origin": None,
-                        "raw_description": "S½, section 9, Invented Survey",
+                self.assertEqual(
+                    feature(precision=precision, place_type=place_type),
+                    {
+                        "type": "Feature",
+                        "id": "place-1",
+                        "geometry": None,
+                        "properties": {
+                            "schema": "open-genealogy-kit.places/1",
+                            "record_id": "place-1",
+                            "place_type": place_type,
+                            "precision": precision,
+                            "date_text": None,
+                            "source": SOURCE,
+                            "review_state": "unreviewed",
+                            "geometry_origin": None,
+                            "raw_description": "S½, section 9, Invented Survey",
+                        },
                     },
-                })
+                )
 
     def test_refuse_invalid_fields_and_lossy_canonical_values(self):
         for changes in (
-            {"precision": "lot"}, {"precision": []}, {"place_type": "birth"}, {"review_state": "yes"},
-            {"raw_description": None}, {"raw_description": "  "}, {"date_text": 1890}, {"date_text": ""},
-            {"source": None}, {"source": {}}, {"source": SOURCE | {"title": ""}},
-            {"source": SOURCE | {"locator": None}}, {"source": SOURCE | {"sha256": "1234"}},
-            {"source": SOURCE | {"url": []}}, {"source": SOURCE | {"person": "extra"}},
-            {"record": {}}, {"record": None}, {"record": {"record_id": "other"}},
-            {"record": {"lot": (1, 2)}}, {"record": {42: "a"}}, {"record": {"area": float("nan")}},
-            {"record": {"area": float("inf")}}, {"record": {"notes": ["\ud800"]}},
-            {"plss": {"section": 9}}, {"precsion": "county"},
+            {"precision": "lot"},
+            {"precision": []},
+            {"place_type": "birth"},
+            {"review_state": "yes"},
+            {"raw_description": None},
+            {"raw_description": "  "},
+            {"date_text": 1890},
+            {"date_text": ""},
+            {"source": None},
+            {"source": {}},
+            {"source": SOURCE | {"title": ""}},
+            {"source": SOURCE | {"locator": None}},
+            {"source": SOURCE | {"sha256": "1234"}},
+            {"source": SOURCE | {"url": []}},
+            {"source": SOURCE | {"person": "extra"}},
+            {"record": {}},
+            {"record": None},
+            {"record": {"record_id": "other"}},
+            {"record": {"lot": (1, 2)}},
+            {"record": {42: "a"}},
+            {"record": {"area": float("nan")}},
+            {"record": {"area": float("inf")}},
+            {"record": {"notes": ["\ud800"]}},
+            {"plss": {"section": 9}},
+            {"precsion": "county"},
         ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 feature(**changes)
-        for data in ([], {}, ledger() | {"records": {}}, ledger() | {"extra": "x"},
-                     ledger(entry("bad id")), ledger(entry(), entry(person_ids=["hidden"])),
-                     ledger() | {"reference_year": True}, ledger() | {"reference_year": 9999}):
+        for data in (
+            [],
+            {},
+            ledger() | {"records": {}},
+            ledger() | {"extra": "x"},
+            ledger(entry("bad id")),
+            ledger(entry(), entry(person_ids=["hidden"])),
+            ledger() | {"reference_year": True},
+            ledger() | {"reference_year": 9999},
+        ):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 build_places_bundle(data)
 
@@ -148,10 +221,15 @@ class BundleTests(unittest.TestCase):
 class GeometryTests(unittest.TestCase):
     def test_no_pin_without_a_verified_official_shape_and_provenance(self):
         for state, origin in (
-            ("unreviewed", ORIGIN), ("disputed", ORIGIN), ("verified", None),
-            ("verified", "centroid"), ("verified", ORIGIN | {"official": False}),
-            ("verified", ORIGIN | {"verified": "true"}), ("verified", ORIGIN | {"official": 1}),
-            ("verified", ORIGIN | {"authority": " "}), ("verified", ORIGIN | {"locator": None}),
+            ("unreviewed", ORIGIN),
+            ("disputed", ORIGIN),
+            ("verified", None),
+            ("verified", "centroid"),
+            ("verified", ORIGIN | {"official": False}),
+            ("verified", ORIGIN | {"verified": "true"}),
+            ("verified", ORIGIN | {"official": 1}),
+            ("verified", ORIGIN | {"authority": " "}),
+            ("verified", ORIGIN | {"locator": None}),
         ):
             with self.subTest(state=state, origin=origin):
                 item = feature(precision="county", review_state=state, geometry=POINT, geometry_origin=origin)
@@ -164,8 +242,14 @@ class GeometryTests(unittest.TestCase):
         line = [[-180, -90], [-179, -89]]
         outer = [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]
         hole = [[1, 1], [1, 2], [2, 2], [1, 1]]
-        for kind, coords in (("Point", [180, 90]), ("MultiPoint", line), ("LineString", line),
-                             ("MultiLineString", [line]), ("Polygon", [outer, hole]), ("MultiPolygon", [[outer]])):
+        for kind, coords in (
+            ("Point", [180, 90]),
+            ("MultiPoint", line),
+            ("LineString", line),
+            ("MultiLineString", [line]),
+            ("Polygon", [outer, hole]),
+            ("MultiPolygon", [[outer]]),
+        ):
             geometry = {"type": kind, "coordinates": coords}
             with self.subTest(kind=kind):
                 actual = feature(geometry=geometry, geometry_origin=ORIGIN, review_state="verified")
@@ -174,16 +258,42 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(feature(geometry=collection, geometry_origin=ORIGIN, review_state="verified")["geometry"], collection)
 
     def test_invalid_verified_geometry_fails_closed(self):
-        invalid = [[], {}, POINT | {"crs": "EPSG:3857"}, POINT | {"properties": {}},
-                   {"type": "GeometryCollection", "geometries": [None]}, {"type": "Feature", "coordinates": [1, 2]}]
-        invalid.extend({"type": "Point", "coordinates": coords} for coords in (
-            None, [], [-104], [-104, 35, 0], [True, 20], ["-104", 35], [35, -104], [181, 0],
-            [-181, 90], [0, 91], [0, float("nan")], [float("inf"), 0], [10**400, 0],
-        ))
-        invalid.extend({"type": "Polygon", "coordinates": [ring]} for ring in (
-            [], [[0, 0], [1, 1], [0, 0]], [[0, 0], [1, 0], [1, 1], [0, 1]],
-            [[0, 0], [1, 1], [2, 2], [0, 0]], [[0, 0], [0, 1], [1, 1], [0, 0]],
-        ))
+        invalid = [
+            [],
+            {},
+            POINT | {"crs": "EPSG:3857"},
+            POINT | {"properties": {}},
+            {"type": "GeometryCollection", "geometries": [None]},
+            {"type": "Feature", "coordinates": [1, 2]},
+        ]
+        invalid.extend(
+            {"type": "Point", "coordinates": coords}
+            for coords in (
+                None,
+                [],
+                [-104],
+                [-104, 35, 0],
+                [True, 20],
+                ["-104", 35],
+                [35, -104],
+                [181, 0],
+                [-181, 90],
+                [0, 91],
+                [0, float("nan")],
+                [float("inf"), 0],
+                [10**400, 0],
+            )
+        )
+        invalid.extend(
+            {"type": "Polygon", "coordinates": [ring]}
+            for ring in (
+                [],
+                [[0, 0], [1, 1], [0, 0]],
+                [[0, 0], [1, 0], [1, 1], [0, 1]],
+                [[0, 0], [1, 1], [2, 2], [0, 0]],
+                [[0, 0], [0, 1], [1, 1], [0, 0]],
+            )
+        )
         for shape in invalid:
             with self.subTest(shape=shape), self.assertRaises(ValueError):
                 feature(geometry=shape, geometry_origin=ORIGIN, review_state="verified")
@@ -191,40 +301,75 @@ class GeometryTests(unittest.TestCase):
 
 class PrivacyTests(unittest.TestCase):
     def test_evidence_exactly_at_the_cutoff_and_documented_deaths(self):
-        for evidence in ({"birth_year": 1915}, {"death_year": 2024}, {"death": True},
-                         {"deceased": True}, {"burial": True}, {"cremation": True}):
+        for evidence in (
+            {"birth_year": 1915},
+            {"death_year": 2024},
+            {"death": True},
+            {"deceased": True},
+            {"burial": True},
+            {"cremation": True},
+        ):
             data = ledger(entry())
             data["individuals"]["subject"] = evidence
             with self.subTest(evidence=evidence):
                 self.assertEqual(build_places_bundle(data)["records"], {"place-1": entry()["record"]})
 
     def test_absent_unreadable_future_contradictory_and_restricted_evidence_is_not_proof(self):
-        for evidence in (None, "deceased", {}, {"birth_year": 1916}, {"birth_year": -1}, {"death_year": 0},
-                         {"death_year": True}, {"death_year": 2026}, {"death_year": "1901"},
-                         {"death": {"date": "unknown"}}, {"death": "unknown"}, {"death": 1},
-                         {"deceased": "false"}, {"deceased": False, "birth_year": 1800},
-                         {"birth_year": 2001, "death_year": 1990}, {"death_year": 1901, "seen_alive": 1990},
-                         {"living": True, "death_year": 1901}, {"deceased": True, "is_living": True},
-                         {"birth_year": 1801, "redacted": True}, {"death": True, "restriction": "confidential"},
-                         {"death": True, "private": True}, {"death": True, "unknown_status": "living"}):
+        for evidence in (
+            None,
+            "deceased",
+            {},
+            {"birth_year": 1916},
+            {"birth_year": -1},
+            {"death_year": 0},
+            {"death_year": True},
+            {"death_year": 2026},
+            {"death_year": "1901"},
+            {"death": {"date": "unknown"}},
+            {"death": "unknown"},
+            {"death": 1},
+            {"deceased": "false"},
+            {"deceased": False, "birth_year": 1800},
+            {"birth_year": 2001, "death_year": 1990},
+            {"death_year": 1901, "seen_alive": 1990},
+            {"living": True, "death_year": 1901},
+            {"deceased": True, "is_living": True},
+            {"birth_year": 1801, "redacted": True},
+            {"death": True, "restriction": "confidential"},
+            {"death": True, "private": True},
+            {"death": True, "unknown_status": "living"},
+        ):
             data = ledger(entry())
             data["individuals"]["subject"] = evidence
             with self.subTest(evidence=evidence):
-                self.assertEqual(build_places_bundle(data), {
-                    "records": {}, "places": {"type": "FeatureCollection", "features": []},
-                    "redaction_report": {"exported_count": 0, "held_back_count": 1, "reasons": {"living_or_unknown": 1}},
-                })
+                self.assertEqual(
+                    build_places_bundle(data),
+                    {
+                        "records": {},
+                        "places": {"type": "FeatureCollection", "features": []},
+                        "redaction_report": {"exported_count": 0, "held_back_count": 1, "reasons": {"living_or_unknown": 1}},
+                    },
+                )
 
     def test_every_subject_must_be_known_and_safe(self):
-        data = ledger(entry("missing", person_ids=[]), entry("broken", person_ids="subject"),
-                      entry("both", person_ids=["subject", "living"]), entry("absent", person_ids=["unknown"]),
-                      entry("joint", person_ids=["subject", "other"]))
+        data = ledger(
+            entry("missing", person_ids=[]),
+            entry("broken", person_ids="subject"),
+            entry("both", person_ids=["subject", "living"]),
+            entry("absent", person_ids=["unknown"]),
+            entry("joint", person_ids=["subject", "other"]),
+        )
         data["individuals"].update({"living": {"birth_year": 1999}, "other": {"death": True}})
         result = build_places_bundle(data)
         self.assertEqual(set(result["records"]), {"joint"})
-        self.assertEqual(result["redaction_report"], {
-            "exported_count": 1, "held_back_count": 4, "reasons": {"living_or_unknown": 2, "missing_subject": 2},
-        })
+        self.assertEqual(
+            result["redaction_report"],
+            {
+                "exported_count": 1,
+                "held_back_count": 4,
+                "reasons": {"living_or_unknown": 2, "missing_subject": 2},
+            },
+        )
         del data["individuals"]
         self.assertEqual(build_places_bundle(data)["redaction_report"]["held_back_count"], 5)
 
@@ -305,8 +450,11 @@ class PrivacyTests(unittest.TestCase):
 
     def test_canonical_evidence_cannot_be_overridden_with_a_verified_point(self):
         for canonical in (
-            {"review_state": "disputed"}, {"precision": "region"}, {"place_type": "church"},
-            {"source": {"locator": "different page"}}, {"geometry_origin": ORIGIN | {"official": False}},
+            {"review_state": "disputed"},
+            {"precision": "region"},
+            {"place_type": "church"},
+            {"source": {"locator": "different page"}},
+            {"geometry_origin": ORIGIN | {"official": False}},
             {"geometry": {"type": "Point", "coordinates": [1, 2]}},
         ):
             with self.subTest(canonical=canonical), self.assertRaises(ValueError):
@@ -360,9 +508,16 @@ class ExportTests(unittest.TestCase):
     def test_strict_is_anonymous_and_leaves_a_previous_bundle_untouched(self):
         status, out, err = self.run_cli("--strict")
         self.assertEqual((status, err), (3, ""))
-        self.assertEqual(json.loads(out), {
-            "ok": False, "written": False, "exported_count": 0, "held_back_count": 2, "reasons": {"living_or_unknown": 2},
-        })
+        self.assertEqual(
+            json.loads(out),
+            {
+                "ok": False,
+                "written": False,
+                "exported_count": 0,
+                "held_back_count": 2,
+                "reasons": {"living_or_unknown": 2},
+            },
+        )
         self.assertFalse(self.output.exists())
         export_places_bundle(ledger(entry()), self.output)
         before = self.snapshot()
@@ -420,9 +575,12 @@ class ExportTests(unittest.TestCase):
         for raw in (
             b'{"records":[],"records":[],"reference_year":2025}',
             b'{"individuals":{"p02":{"death":false,"death":true}},"records":[],"reference_year":2025}',
-            b'{"records":[],"reference_year":2025,"Nyla":NaN}', b'{"Nyla":', b'\xff\xff',
+            b'{"records":[],"reference_year":2025,"Nyla":NaN}',
+            b'{"Nyla":',
+            b"\xff\xff",
             b'{"records":[],"reference_year":2025,"individuals":{"p02":{"birth_year":1e999}}}',
-            b'[' * 20000, json.dumps(ledger(entry(precision="Secret Lantern"))).encode(),
+            b"[" * 20000,
+            json.dumps(ledger(entry(precision="Secret Lantern"))).encode(),
             json.dumps(ledger(entry("private-8"), entry("private-8"))).encode(),
         ):
             with self.subTest(raw=raw[:30]):

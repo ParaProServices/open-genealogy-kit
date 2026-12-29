@@ -21,9 +21,7 @@ class DomainRegressionTests(unittest.TestCase):
             }
             for value in (0, 1)
         ]
-        searches = [
-            {"repository": f"R{i}", "result": result} for i, result in enumerate(("hit", "hit", "miss"))
-        ]
+        searches = [{"repository": f"R{i}", "result": result} for i, result in enumerate(("hit", "hit", "miss"))]
         result = evaluate_gps("CASE", assertions, searches)
         self.assertFalse(result["gps_ready"])
         self.assertEqual(result["conflicts"][0]["values"], ["0", "1"])

@@ -18,11 +18,12 @@ import tarfile
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Never
 
-from . import __version__, workspace as ws
+from . import __version__
+from . import workspace as ws
 from ._installation import _doctor, _read_sample
 from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
 from .archives import build_archive_search_urls, list_open_archives, query_open_archive
@@ -67,15 +68,16 @@ AUDIT_MESSAGE_CHARS = 200
 class _ArgumentParser(argparse.ArgumentParser):
     intermixed = False
 
-    def parse_known_args(self, args=None, namespace=None):
+    def parse_known_args(self, args: Iterable[str] | None = None, namespace: Any = None) -> tuple[Any, list[str]]:
         # An optional file before a required XREF must also accept "FILE --json XREF".
         # Only leaf parsers can use intermixed parsing. On 3.11 it calls back here
         # and can reinterpret a literal "--no-redact" after the end of options.
-        if not self.intermixed or (args is not None and "--" in args):
-            return super().parse_known_args(args, namespace)
+        argv = None if args is None else list(args)
+        if not self.intermixed or (argv is not None and "--" in argv):
+            return super().parse_known_args(argv, namespace)
         self.intermixed = False
         try:
-            return self.parse_known_intermixed_args(args, namespace)
+            return self.parse_known_intermixed_args(argv, namespace)
         finally:
             self.intermixed = True
 
@@ -90,7 +92,9 @@ class _JsonArgumentParser(_ArgumentParser):
 def _add_gedcom_input(parser: _ArgumentParser) -> None:
     parser.intermixed = True
     parser.add_argument("file", nargs="?", help="Path to .ged file (default: the only .ged file in the directory)")
-    parser.add_argument("--gedcom-dir", type=Path, help="Directory to search (default: OPEN_GENEALOGY_GEDCOM_DIR or current directory)")
+    parser.add_argument(
+        "--gedcom-dir", type=Path, help="Directory to search (default: OPEN_GENEALOGY_GEDCOM_DIR or current directory)"
+    )
     parser.add_argument("--no-redact", action="store_true", help="Disable living-person redaction (unsafe for sharing)")
     parser.add_argument("--reference-year", type=int, help="Reference year for the 110-year living heuristic")
 
@@ -105,9 +109,7 @@ def _gedcom_candidates(directory: Path) -> list[str]:
     if _is_link(directory):
         raise ValueError("Automatic GEDCOM selection does not follow symbolic links or junctions")
     return sorted(
-        str(path)
-        for path in directory.iterdir()
-        if path.suffix.lower() == ".ged" and stat.S_ISREG(path.lstat().st_mode)
+        str(path) for path in directory.iterdir() if path.suffix.lower() == ".ged" and stat.S_ISREG(path.lstat().st_mode)
     )
 
 
@@ -157,7 +159,7 @@ def _validation_page(report: dict[str, Any], args: argparse.Namespace) -> dict[s
     issues = report["issues"]
     matches = issues if args.severity == "all" else [i for i in issues if i["severity"] == args.severity]
     end = args.offset + args.limit
-    page = matches[args.offset:end]
+    page = matches[args.offset : end]
     return {
         **report,
         "issues": page,
@@ -188,7 +190,7 @@ def _audit(tree: GedcomTree, file: str, *, redact_living: bool = True, reference
     for issue in findings:
         # One duplicate group can name thousands of records in a single message.
         if len(issue["message"]) > AUDIT_MESSAGE_CHARS:
-            issue["message"] = issue["message"][:AUDIT_MESSAGE_CHARS - 1] + "…"
+            issue["message"] = issue["message"][: AUDIT_MESSAGE_CHARS - 1] + "…"
             issue["message_truncated"] = True
 
     parents = _build_parent_map(tree.individuals, tree.families)
@@ -199,7 +201,7 @@ def _audit(tree: GedcomTree, file: str, *, redact_living: bool = True, reference
         if None in pair:
             wall_count += 1
             if len(walls) < AUDIT_LIMIT:
-                missing = [role for role, parent in zip(("father", "mother"), pair) if parent is None]
+                missing = [role for role, parent in zip(("father", "mother"), pair, strict=True) if parent is None]
                 walls.append({"xref": xref, "missing_parents": missing})
 
     # Supply argv, never shell code. A filename beginning with "-" is still data.
@@ -294,8 +296,12 @@ def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
     writer.writerow(("id", "name", "region", "category", "automation", "url"))
     for entry in archives:
         fields = (
-            entry["id"], entry["name"], entry["region"], "; ".join(entry["categories"]),
-            entry["automation_decision"], entry["homepage"],
+            entry["id"],
+            entry["name"],
+            entry["region"],
+            "; ".join(entry["categories"]),
+            entry["automation_decision"],
+            entry["homepage"],
         )
         writer.writerow("'" + cell if cell.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else cell for cell in fields)
     # Avoid translating CSV's CRLF a second time on Windows.
@@ -305,7 +311,7 @@ def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
         sys.stdout.write(output.getvalue())
 
 
-def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:
+def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:  # noqa: C901 - Dispatch workspace subcommands.
     cmd = args.workspace_cmd
     if cmd == "init":
         return ws.init_workspace(args.db)
@@ -325,8 +331,12 @@ def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:
         report = ws.build_questions_report(args.db, args.root, args.format, args.living_cutoff, not args.no_redact)
         if args.output is not None:
             ws.write_questions_report(args.db, args.output, report)
-        return {"ok": True, "format": args.format, "redact_living": not args.no_redact,
-                **({"report": report} if args.output is None else {"output": args.output})}
+        return {
+            "ok": True,
+            "format": args.format,
+            "redact_living": not args.no_redact,
+            **({"report": report} if args.output is None else {"output": args.output}),
+        }
     refs = _json_argument(args.evidence_refs) if args.evidence_refs is not None else args.evidence_ref
     decision = {"reasoning": args.reasoning, "evidence_refs": refs}
     if cmd == "undo-import":
@@ -336,32 +346,59 @@ def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:
         if citation.lstrip().startswith("{"):
             citation = _json_argument(citation)
         return ws.record_gps_assertion(
-            args.db, args.entity_id, claim_type=args.claim_type, value=args.value, source_citation=citation,
-            source_type=args.source_type, information_type=args.information_type, evidence_type=args.evidence_type,
-            source_id=args.source_id, derived_from=args.derived_from, analysis=args.analysis,
-            status=args.status, basis=args.basis, resolved=args.resolved, resolution_rationale=args.resolution_rationale,
-            reviewer=args.reviewer, **decision,
+            args.db,
+            args.entity_id,
+            claim_type=args.claim_type,
+            value=args.value,
+            source_citation=citation,
+            source_type=args.source_type,
+            information_type=args.information_type,
+            evidence_type=args.evidence_type,
+            source_id=args.source_id,
+            derived_from=args.derived_from,
+            analysis=args.analysis,
+            status=args.status,
+            basis=args.basis,
+            resolved=args.resolved,
+            resolution_rationale=args.resolution_rationale,
+            reviewer=args.reviewer,
+            **decision,
         )
     if cmd == "record-negative-search":
         return ws.record_negative_search(
-            args.db, args.entity_id, archive_id=args.archive_id, collection=args.collection, query=args.query,
-            date_range=args.date_range, status=args.status, hits=args.hits, notes=args.notes,
-            reviewer=args.reviewer, **decision,
+            args.db,
+            args.entity_id,
+            archive_id=args.archive_id,
+            collection=args.collection,
+            query=args.query,
+            date_range=args.date_range,
+            status=args.status,
+            hits=args.hits,
+            notes=args.notes,
+            reviewer=args.reviewer,
+            **decision,
         )
     if cmd == "propose":
         if (args.delta is None) == (args.delta_json is None):
             raise ValueError("Supply one delta file or --delta-json.")
         return ws.propose_edit(
-            args.db, _json_argument(args.delta or args.delta_json), proposer_id=args.proposer,
-            expected_revision=args.expected_revision, **decision,
+            args.db,
+            _json_argument(args.delta or args.delta_json),
+            proposer_id=args.proposer,
+            expected_revision=args.expected_revision,
+            **decision,
         )
     if cmd in {"approve", "reject"}:
         review = ws.approve_proposal if cmd == "approve" else ws.reject_proposal
         return review(args.db, args.proposal_id, reviewer=args.reviewer, **decision)
     if cmd == "resolve-duplicate":
         return ws.resolve_duplicate(
-            args.db, args.resolution_id, ruling=args.ruling, reviewer=args.reviewer,
-            corroborating_facts=_json_argument(args.corroborating_facts), conflict_explanation=args.conflict_explanation,
+            args.db,
+            args.resolution_id,
+            ruling=args.ruling,
+            reviewer=args.reviewer,
+            corroborating_facts=_json_argument(args.corroborating_facts),
+            conflict_explanation=args.conflict_explanation,
             **decision,
         )
     if cmd == "undo":
@@ -408,20 +445,26 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     p_demo = sub.add_parser("demo", help="Audit a bundled synthetic tree and write an offline HTML atlas", allow_abbrev=False)
     p_demo.add_argument("-o", "--output-dir", type=Path, help="Destination (default: new open-genealogy-demo-* directory here)")
-    sub.add_parser("doctor", help="Check Python, installed packages, bundled data, and optional MCP startup offline", allow_abbrev=False)
+    sub.add_parser(
+        "doctor", help="Check Python, installed packages, bundled data, and optional MCP startup offline", allow_abbrev=False
+    )
 
     # parse
     p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file", allow_abbrev=False)
     _add_gedcom_input(p_parse)
 
     # validate
-    p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts", allow_abbrev=False)
+    p_val = sub.add_parser(
+        "validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts", allow_abbrev=False
+    )
     _add_gedcom_input(p_val)
     p_val.add_argument("--severity", choices=("all", "error", "warning"), default="all", help="Filter before paging")
     p_val.add_argument("--limit", type=_page_limit, default=25, help="Issues to return (1 to 1000, default: 25)")
     p_val.add_argument("--offset", type=_page_offset, default=0, help="Matching issues to skip (default: 0)")
 
-    p_audit = sub.add_parser("audit", help="Summarize a tree, priority findings, missing parents, and next commands", allow_abbrev=False)
+    p_audit = sub.add_parser(
+        "audit", help="Summarize a tree, priority findings, missing parents, and next commands", allow_abbrev=False
+    )
     _add_gedcom_input(p_audit)
 
     # trace
@@ -483,7 +526,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_land.add_argument("--dawes-roll", default="", help="Approved Dawes enrollment number for an allotment jacket")
 
     # archives
-    p_arch = sub.add_parser("archives", help="Browse the archive catalog, build search links, or opt-in query", allow_abbrev=False)
+    p_arch = sub.add_parser(
+        "archives", help="Browse the archive catalog, build search links, or opt-in query", allow_abbrev=False
+    )
     arch_sub = p_arch.add_subparsers(dest="archives_cmd", required=True)
 
     p_al = arch_sub.add_parser("list", help="List the archives of the catalog", allow_abbrev=False)
@@ -508,22 +553,33 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_aq.add_argument("--timeout", type=float, default=10.0)
 
     # ahnentafel
-    p_ahn = sub.add_parser("ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker", allow_abbrev=False)
+    p_ahn = sub.add_parser(
+        "ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker", allow_abbrev=False
+    )
     _add_gedcom_input(p_ahn)
     p_ahn.add_argument("xref", help="Root individual XREF, e.g. @I1@")
     p_ahn.add_argument("--max-generations", type=int, default=6)
 
     # export-atlas
-    p_atl = sub.add_parser("export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas", allow_abbrev=False)
+    p_atl = sub.add_parser(
+        "export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas", allow_abbrev=False
+    )
     _add_gedcom_input(p_atl)
     p_atl.add_argument("--output", "-o", required=True, help="Output .html file path")
     p_atl.add_argument("--root", default=None, help="Optional root individual XREF for pedigree tab")
     p_atl.add_argument("--title", default="Genealogy Research Atlas", help="HTML document title")
     p_atl.add_argument("--max-generations", type=int, default=6)
-    p_atl.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after a birth until which a person counts as living (110 or more)")
+    p_atl.add_argument(
+        "--living-cutoff",
+        type=_living_cutoff,
+        default=110,
+        help="Years after a birth until which a person counts as living (110 or more)",
+    )
 
     # Require the full spelling of --no-redact and --overwrite.
-    p_ged = sub.add_parser("export-gedcom", allow_abbrev=False, help="Write a GEDCOM copy with living people redacted by default")
+    p_ged = sub.add_parser(
+        "export-gedcom", allow_abbrev=False, help="Write a GEDCOM copy with living people redacted by default"
+    )
     _add_gedcom_input(p_ged)
     p_ged.add_argument("--output", "-o", required=True, help="Destination file, separate from the source")
     p_ged.add_argument("--gedcom-version", choices=("5.5.1", "7.0"), required=True)
@@ -535,7 +591,8 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     # export-places-bundle
     p_places = sub.add_parser(
-        "export-places-bundle", allow_abbrev=False,
+        "export-places-bundle",
+        allow_abbrev=False,
         help="Export grounded records, GeoJSON and an anonymous redaction report offline",
     )
     p_places.add_argument("ledger_json", help="Local JSON ledger with reference_year, individuals and records")
@@ -544,7 +601,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_places.add_argument("--strict", action="store_true", help="Write nothing and exit 3 if any record is held back")
 
     # epistemic-check
-    p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False)
+    p_epi = sub.add_parser(
+        "epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False
+    )
     p_epi.add_argument("claim_json", help="Path to JSON file containing a claim (and optional verifier_packet)")
 
     # disambiguate-check
@@ -556,18 +615,24 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_cov.add_argument("coverage_json", help="Path to JSON file containing a list of search coverage entries")
 
     # vault-validate
-    p_vault = sub.add_parser("vault-validate", help="Run deterministic post-edit checks on a Markdown genealogy vault", allow_abbrev=False)
+    p_vault = sub.add_parser(
+        "vault-validate", help="Run deterministic post-edit checks on a Markdown genealogy vault", allow_abbrev=False
+    )
     p_vault.add_argument("vault_dir", help="Path to Markdown vault directory")
     p_vault.add_argument("--reference-year", type=int, default=None)
     p_vault.add_argument("--living-cutoff", type=_living_cutoff, default=111)
 
     # pii-scan
-    p_pii = sub.add_parser("pii-scan", help="Scan a file, directory, .zip/.whl, or .tar.gz for PII and secrets", allow_abbrev=False)
+    p_pii = sub.add_parser(
+        "pii-scan", help="Scan a file, directory, .zip/.whl, or .tar.gz for PII and secrets", allow_abbrev=False
+    )
     p_pii.add_argument("target", help="File, directory, or archive path to scan")
     p_pii.add_argument("--denylist", action="append", default=[], help="Optional denylisted name/term (repeatable)")
 
     # delta-apply
-    p_del = sub.add_parser("delta-apply", help="Apply an atomic JSON delta patch to a snapshot file with SHA-256 OCC", allow_abbrev=False)
+    p_del = sub.add_parser(
+        "delta-apply", help="Apply an atomic JSON delta patch to a snapshot file with SHA-256 OCC", allow_abbrev=False
+    )
     p_del.add_argument("snapshot_json", help="Path to the snapshot JSON file; it is updated unless --dry-run is given")
     p_del.add_argument("delta_json", help="Path to delta operations JSON file")
     p_del.add_argument("--expected-revision", default=None)
@@ -608,7 +673,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         command.add_argument("--reviewer", default="local")
     evidence.add_argument("--claim-type", required=True)
     evidence.add_argument("--value", required=True)
-    evidence.add_argument("--source-citation", required=True, help="Full citation text or inline JSON with source_type and fields")
+    evidence.add_argument(
+        "--source-citation", required=True, help="Full citation text or inline JSON with source_type and fields"
+    )
     evidence.add_argument("--source-type", default="derivative", choices=("original", "derivative", "authored"))
     evidence.add_argument("--information-type", default="undetermined")
     evidence.add_argument("--evidence-type", default="direct")
@@ -652,19 +719,31 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     questions.add_argument("--no-redact", action="store_true", help="Show living people and private search text")
 
     for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
-        command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
+        command.add_argument(
+            "--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)"
+        )
     for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
-        command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format")
+        command.add_argument(
+            "--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format"
+        )
         if command is not questions:
             extra = {p_ahn: ("markdown",), p_al: ("csv",)}.get(command, ())
-            command.add_argument("--format", choices=("json", "text", *extra), dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
+            command.add_argument(
+                "--format",
+                choices=("json", "text", *extra),
+                dest="out_format",
+                default=argparse.SUPPRESS,
+                help="Output format (default: json)",
+            )
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the CLI subcommands and their exit codes together.
     argv = list(sys.argv[1:] if argv is None else argv)
-    options = argv[:argv.index("--")] if "--" in argv else argv
-    json_errors = "--json" in options or "--format=json" in options or ("--format", "json") in zip(options, options[1:])
+    options = argv[: argv.index("--")] if "--" in argv else argv
+    json_errors = (
+        "--json" in options or "--format=json" in options or ("--format", "json") in zip(options, options[1:], strict=False)
+    )
     parser = build_parser(json_errors=json_errors)
     try:
         args = parser.parse_args(argv)
@@ -767,9 +846,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = format_citation(args.source_type, fields_obj)
         elif args.command == "land":
             result = build_land_search_links(
-                surname=args.surname, given_name=args.given_name, state=args.state, county=args.county,
-                township=args.township, range=args.range, section=args.section, meridian=args.meridian,
-                date_from=args.date_from, date_to=args.date_to, nation=args.nation, dawes_roll=args.dawes_roll,
+                surname=args.surname,
+                given_name=args.given_name,
+                state=args.state,
+                county=args.county,
+                township=args.township,
+                range=args.range,
+                section=args.section,
+                meridian=args.meridian,
+                date_from=args.date_from,
+                date_to=args.date_to,
+                nation=args.nation,
+                dawes_roll=args.dawes_roll,
             )
         elif args.command == "archives":
             if args.archives_cmd == "list":
@@ -822,9 +910,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             _require_local_path(args.output)
             trees = [tree := _load_people(args.file)]
             result = export_gedcom_file(
-                tree, args.output, source_path=args.file, overwrite=args.overwrite, gedcom_version=args.gedcom_version,
-                root_xref=args.root, direction=args.direction, max_generations=args.max_generations,
-                redact_living=not args.no_redact, max_lifespan=args.living_cutoff, reference_year=args.reference_year,
+                tree,
+                args.output,
+                source_path=args.file,
+                overwrite=args.overwrite,
+                gedcom_version=args.gedcom_version,
+                root_xref=args.root,
+                direction=args.direction,
+                max_generations=args.max_generations,
+                redact_living=not args.no_redact,
+                max_lifespan=args.living_cutoff,
+                reference_year=args.reference_year,
             )
         elif args.command == "export-places-bundle":
             result = export_places_bundle(args.ledger_json, args.output, force=args.force, strict=args.strict)
@@ -871,7 +967,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"Unknown command: {args.command}")
             return 2
     # RuntimeError: encrypted archives, JSON nested too deeply.
-    except (OSError, ValueError, TypeError, OverflowError, EOFError, RuntimeError, sqlite3.Error, zipfile.BadZipFile, tarfile.TarError, zlib.error) as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        EOFError,
+        RuntimeError,
+        sqlite3.Error,
+        zipfile.BadZipFile,
+        tarfile.TarError,
+        zlib.error,
+    ) as exc:
         message = str(exc)
         if args.command == "export-places-bundle" and isinstance(exc, OSError) and exc.filename:
             # A local folder or file name can itself identify someone who was held back.

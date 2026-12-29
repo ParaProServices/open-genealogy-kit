@@ -24,7 +24,10 @@ MAX_PATH_STEPS_WRITTEN_OUT = 60
 @lru_cache(maxsize=1)
 def _load_shared_cm_dataset() -> dict[str, Any]:
     data_text = resources.files("open_genealogy.data").joinpath("shared_cm_v4.json").read_text(encoding="utf-8")
-    return json.loads(data_text)
+    dataset = json.loads(data_text)
+    if not isinstance(dataset, dict):
+        raise ValueError("The shared cM dataset must be a JSON object")
+    return dataset
 
 
 def _gaussian_density(x: float, mean: float, sd: float) -> float:
@@ -33,7 +36,7 @@ def _gaussian_density(x: float, mean: float, sd: float) -> float:
     return math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
 
 
-def analyze_shared_cm(
+def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same set of matches.
     shared_cm: float,
     segments: int | None = None,
     endogamy_suspected: bool = False,
@@ -107,12 +110,8 @@ def analyze_shared_cm(
                 "mrca_generations_range": [cand["mrca_generations"], cand["mrca_generations"]],
             }
         group_map[g]["relationships"].append(cand["code"])
-        group_map[g]["mrca_generations_range"][0] = min(
-            group_map[g]["mrca_generations_range"][0], cand["mrca_generations"]
-        )
-        group_map[g]["mrca_generations_range"][1] = max(
-            group_map[g]["mrca_generations_range"][1], cand["mrca_generations"]
-        )
+        group_map[g]["mrca_generations_range"][0] = min(group_map[g]["mrca_generations_range"][0], cand["mrca_generations"])
+        group_map[g]["mrca_generations_range"][1] = max(group_map[g]["mrca_generations_range"][1], cand["mrca_generations"])
 
     probability_buckets = sorted(group_map.values(), key=lambda b: -b["probability_pct"])
     half_candidates = [c for c in candidates if c["is_half"]]

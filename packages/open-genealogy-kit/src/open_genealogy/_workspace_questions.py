@@ -39,7 +39,9 @@ def _people(db: sqlite3.Connection, cutoff: int, redact: bool) -> dict[str, str]
 
 
 def _generations(
-    parents: dict[str, set[str]], people: dict[str, str], root: str | None,
+    parents: dict[str, set[str]],
+    people: dict[str, str],
+    root: str | None,
 ) -> dict[str, int]:
     """Like the Ahnentafel frontier, keep only the closest occurrence of a repeated ancestor.
 
@@ -65,13 +67,20 @@ def _generations(
 
 
 _CLAIMS = {
-    "birth_date": "date of birth", "birth_place": "place of birth", "death_date": "date of death",
-    "death_place": "place of death", "marriage_date": "marriage date", "divorce_date": "divorce date",
-    "occupation": "occupation", "residence": "residence", "parentage": "parentage", "name": "name",
+    "birth_date": "date of birth",
+    "birth_place": "place of birth",
+    "death_date": "date of death",
+    "death_place": "place of death",
+    "marriage_date": "marriage date",
+    "divorce_date": "divorce date",
+    "occupation": "occupation",
+    "residence": "residence",
+    "parentage": "parentage",
+    "name": "name",
 }
 
 
-def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bool) -> dict[str, list[str]]:
+def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bool) -> dict[str, list[str]]:  # noqa: C901 - Collect prioritized research questions from one snapshot.
     people = _people(db, cutoff, redact)
     parents: dict[str, set[str]] = defaultdict(set)
     # Follow the Ahnentafel preference for birth links, with adoptive and foster
@@ -95,8 +104,10 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
         label = people[key]
         if len(parents[key]) < 2:
             who = "both parents" if not parents[key] else "the missing parent"
-            walls.append(f"Generation {depths[key]} · {label} — Who can identify {who}? "
-                         "Does anyone have a birth entry, letter or family register naming them?")
+            walls.append(
+                f"Generation {depths[key]} · {label} — Who can identify {who}? "
+                "Does anyone have a birth entry, letter or family register naming them?"
+            )
         ids, entries = coverage(db, key)
         gps = gps_ledger(db, key, entries)
         for conflict in gps["conflicts"]:
@@ -104,13 +115,16 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
                 topic = _CLAIMS.get(conflict["claim_type"], "this claim")
                 conflicts.append(f"{label} — Which independent record could settle the conflicting evidence for {topic}?")
         details = gps["elements"][1]["details"]
-        if not details["total_assertions"] or details["claims_without_original_or_primary"] or (
-            details["cited_assertions"] < details["total_assertions"]
+        if (
+            not details["total_assertions"]
+            or details["claims_without_original_or_primary"]
+            or (details["cited_assertions"] < details["total_assertions"])
         ):
             topics = [_CLAIMS.get(claim, "a recorded fact") for claim in details["claims_without_original_or_primary"]]
             topic = ", ".join(dict.fromkeys(topics)) or "the family record"
-            missing.append(f"{label} — Where can we find an original record with primary information for {topic} "
-                           "and a complete citation?")
+            missing.append(
+                f"{label} — Where can we find an original record with primary information for {topic} and a complete citation?"
+            )
         for gap in summarize_negative_coverage(entries)["open_gaps"]:
             index = gap["index"]
             context = ids[index]
@@ -119,8 +133,10 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
             if not redact:
                 entry = entries[index]
                 context += f" · {entry['archive_id']} · {entry['collection']} · {entry['query']} · {entry['date_range']}"
-            gaps.append(f"{label} — Search {context} is {gap['status'].replace('_', ' ')}. "
-                        "Who can check the remaining years, variant spellings or another archive?")
+            gaps.append(
+                f"{label} — Search {context} is {gap['status'].replace('_', ' ')}. "
+                "Who can check the remaining years, variant spellings or another archive?"
+            )
     for key, a, b in db.execute(
         """SELECT res_id,entity_a,entity_b FROM duplicate_resolutions
            WHERE active=1 AND ruling='pending_review' ORDER BY res_id"""
@@ -128,8 +144,10 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
         if (a in depths or b in depths) and a in people and b in people:
             if not re.fullmatch(r"D[0-9]{6,}", key):
                 raise ValueError("Invalid duplicate ID.")
-            duplicates.append(f"{key} · {people[a]} and {people[b]} — Are these different people? "
-                              "Which two independent facts beyond their names distinguish or connect them?")
+            duplicates.append(
+                f"{key} · {people[a]} and {people[b]} — Are these different people? "
+                "Which two independent facts beyond their names distinguish or connect them?"
+            )
     return {
         "Brick walls for relatives": walls,
         "GPS conflicts for researchers": conflicts,
@@ -140,7 +158,11 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
 
 
 def render_questions(
-    db: sqlite3.Connection, root: str | None, fmt: str, cutoff: int, redact: bool,
+    db: sqlite3.Connection,
+    root: str | None,
+    fmt: str,
+    cutoff: int,
+    redact: bool,
 ) -> str:
     if fmt not in ("markdown", "html"):
         raise ValueError("Choose markdown or html.")
