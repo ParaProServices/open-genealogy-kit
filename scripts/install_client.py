@@ -30,6 +30,7 @@ MCP_ENTRY_ONLINE: dict[str, Any] = {
 }
 
 REPO_URL = "https://github.com/ParaProServices/open-genealogy-kit"
+GROK_SKILL = "skills/genealogy-research-suite/SKILL.md"
 CLAUDE_MARKETPLACE = "paraproservices-open-genealogy"
 # The Windows app from claude.com, and the one from the Microsoft Store
 CLAUDE_DESKTOP_PACKAGES = ("Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t")
@@ -60,6 +61,27 @@ def _claude_desktop_config_path() -> Path:
 
 def _cursor_mcp_path() -> Path:
     return Path.home() / ".cursor" / "mcp.json"
+
+
+def _grok_instructions(entry: dict[str, Any]) -> str:
+    args = [*entry["args"], "--allowed-dir", "/workspace/genealogy"]
+    default = {"type": "stdio", **MCP_ENTRY}
+    restricted = {**default, "args": args}
+    return (
+        "# Grok Build (server only)\n"
+        f"grok mcp add open-genealogy-mcp -- uvx {' '.join(entry['args'])}\n"
+        "Grok Bot: put the synthetic family.ged on the Bot's own computer. Use its absolute path.\n"
+        "Custom MCP: Connect apps > Add a custom connector\n"
+        "Name: genealogy\nType: Command\nCommand: uvx\n"
+        f"Arguments: {' '.join(args)}\n"
+        f"{json.dumps({'mcpServers': {'genealogy': restricted}})}\n"
+        "Alternative plugin default (mcp.json, offline, no directory restriction):\n"
+        f"{json.dumps({'mcpServers': {'genealogy': default}})}\n"
+        "Ask: Audit /workspace/genealogy/family.ged offline. Redact living people, summarize errors and "
+        "warnings, and leave the source unchanged.\n"
+        f"Skill: {REPO_URL}/blob/main/{GROK_SKILL}#grok-bot\n"
+        "MCP resource: skill://genealogy-research-suite/SKILL.md"
+    )
 
 
 def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -206,12 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             f"# Or only the MCP server, without the skills:\n"
             f"hermes mcp add open-genealogy-mcp --command uvx --args open-genealogy-mcp{cli_flags}"
         ),
-        "grok": (
-            f"grok mcp add open-genealogy-mcp -- {mcp_only}\n"
-            f"# Grok Bot: add a custom MCP server of type Command, with command uvx and\n"
-            f"# argument open-genealogy-mcp{cli_flags}. It runs on the Bot's cloud computer, so it\n"
-            f"# cannot read files on this computer."
-        ),
+        "grok": _grok_instructions(entry),
         "openclaw": f"openclaw plugins install {REPO_URL}{offline_note}",
         "muse": (
             f"# Muse Code: add this block to its settings file.\n"
@@ -232,6 +249,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print(instructions[args.client])
+    if args.client == "grok":
+        # Print the same runbook the plugin ships. A standalone copy still has the link above.
+        skill = Path(__file__).resolve().parents[1] / GROK_SKILL
+        if skill.is_file():
+            _, heading, body = skill.read_text(encoding="utf-8").partition("## Grok Bot\n")
+            print(f"\n{heading}{body.rstrip()}")
     return 0
 
 

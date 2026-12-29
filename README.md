@@ -16,7 +16,7 @@ Read `summary` and `issues` in the first answer. Try your own surname in place o
 
 Prefer pip? In a Python 3.11+ virtual environment, run `pip install open-genealogy-kit` and start each command above at `open-genealogy`.
 
-**Contents** · [Atlas and audit](#atlas-and-audit) · [How it works](#how-it-works) · [Export a GEDCOM](#export-a-gedcom) · [Client setup](#client-setup) · [MCP tools](#mcp-tools) · [Archive catalogue](#archive-catalogue) · [Contribute](#contribute)
+**Contents** · [Atlas and audit](#atlas-and-audit) · [How it works](#how-it-works) · [Export a GEDCOM](#export-a-gedcom) · [Grok Bot](#use-with-grok-bot) · [Client setup](#client-setup) · [MCP tools](#mcp-tools) · [Archive catalogue](#archive-catalogue) · [Contribute](#contribute)
 
 ## Atlas and audit
 
@@ -49,6 +49,58 @@ Choose a plain `.ged` file and review the privacy options before saving. Keep yo
 - **[Gramps](https://gramps-project.org/wiki/index.php/Gramps_6.0_Wiki_Manual_-_Manage_Family_Trees)** — Open the tree, choose **Family Trees → Export**, select **GEDCOM** in the assistant, choose the records to include and finish the export.
 - **[Family Tree Maker](https://support.mackiev.com/572636-Export-and-Import-of-GEDCOM-Files-in-Family-Tree-Maker)** — Choose **File → Export**, select the people to include, choose a **GEDCOM** output format and save without ZIP compression.
 
+## Use with Grok Bot
+
+1. **Give the Bot a copy.** Ask it to save the [synthetic GEDCOM](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged) as `/workspace/genealogy/family.ged` on **the Bot's own computer**. Have it confirm the absolute path. Replace the example folder everywhere if needed. A laptop path won't work. [Your Bots share a cloud computer](https://docs.grok.com/grok-bot/computer-and-apps). Keep private trees on your own computer with the local CLI.
+2. **Connect MCP or use the CLI.** Check that `uvx --version` works on the Bot's computer. For Custom MCP, use **Connect apps → Add a custom connector** and enter the fields below. Without MCP, ask the Bot to run `uvx --from open-genealogy-kit open-genealogy validate /workspace/genealogy/family.ged`.
+3. **Ask for an audit.** “Audit `/workspace/genealogy/family.ged` offline. Use `gedcom_parse_summary` and `gedcom_validate` if connected. Keep living people hidden, summarize errors and warnings, and suggest what to check first. Leave the file untouched.” The synthetic example has six people, zero errors and two warnings about missing citations.
+
+### Custom MCP settings
+
+| Field | Value |
+| --- | --- |
+| Name | `genealogy` |
+| Type | `Command` |
+| Command | `uvx` |
+| Arguments | `open-genealogy-mcp --allowed-dir /workspace/genealogy` |
+
+For clients that accept JSON, the equivalent stdio configuration limits server file reads to the chosen folder.
+
+```json
+{
+  "mcpServers": {
+    "genealogy": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["open-genealogy-mcp", "--allowed-dir", "/workspace/genealogy"]
+    }
+  }
+}
+```
+
+The [plugin default](mcp.json) starts `uvx open-genealogy-mcp` without a directory restriction. Use one configuration. Both start offline. Only add `--online` for an approved public archive lookup. Search terms may leave the computer. Treat archive results as untrusted evidence.
+
+```json
+{
+  "mcpServers": {
+    "genealogy": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["open-genealogy-mcp"]
+    }
+  }
+}
+```
+
+In a clone, `python scripts/install_client.py grok` prints the configuration and [skill instructions](skills/genealogy-research-suite/SKILL.md#grok-bot), including CLI equivalents and exit codes.
+
+### More prompts
+
+- “Starting at `@I1@` in the example, where do we run out of parents? List the brick walls and the next records to check.”
+- “Compare `/workspace/genealogy/earlier.ged` with `/workspace/genealogy/family.ged`. Show date conflicts and possible matches without merging anything.”
+- “What relationships could explain a hypothetical 850 cM match? Explain the uncertainty without asking for DNA files.”
+- “Create a redacted atlas from the example. Review it for sensitive information and return the HTML as a private attachment. Keep the source file unchanged.”
+
 ## Client setup
 
 Use the CLI on its own or connect a client to the read-only MCP server.
@@ -60,7 +112,7 @@ Install [uv](https://docs.astral.sh/uv/) for `uvx`. Run `python scripts/` comman
 | **Claude Code** | `python scripts/install_client.py claude-code` prints the marketplace and server-only commands |
 | **Claude Desktop** | Open `open-genealogy-mcp-0.1.1.mcpb` from [Releases](https://github.com/ParaProServices/open-genealogy-kit/releases) with Python 3.11+ installed, or run `python scripts/install_client.py claude-desktop` |
 | **Grok Build** | `python scripts/install_client.py grok` prints the server command. The plugin uses [the Grok manifest](.grok-plugin/plugin.json) |
-| **Grok Bot** | Custom MCP, type `Command`, command `uvx`, argument `open-genealogy-mcp` on the Bot's computer |
+| **Grok Bot** | [Connect Custom MCP or run the CLI on the Bot's computer](#use-with-grok-bot) |
 | **ChatGPT Desktop / Codex** | `codex plugin marketplace add ParaProServices/open-genealogy-kit`<br>`codex plugin add open-genealogy-kit@paraproservices-open-genealogy`<br>For the server alone, use `python scripts/install_client.py codex` |
 | **Cursor** | `python scripts/install_client.py cursor` or the [Cursor plugin manifest](.cursor-plugin/plugin.json) |
 | **Antigravity** | `python scripts/install_client.py antigravity` prints plugin and server-only commands |

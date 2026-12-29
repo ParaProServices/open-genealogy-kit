@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -160,6 +161,45 @@ def test_installer_says_about_the_muse_app_what_meta_says(capsys):
     assert load_script("install_client").main(["muse"]) == 0
     said = capsys.readouterr().out
     assert "https://platform.muse.ai/docs" in said and "public https address" not in said
+
+
+def test_grok_installer_matches_readme_and_plugin(capsys):
+    installer = load_script("install_client")
+    assert installer.main(["grok"]) == 0
+    text = capsys.readouterr().out
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split("## Use with Grok Bot\n")[1].split("\n## ")[0]
+    configs = [json.loads(block) for block in re.findall(r"```json\n(.*?)```", section, re.S)]
+    assert configs == [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    restricted, default = configs
+    assert default["mcpServers"] == json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert restricted["mcpServers"]["genealogy"]["args"] == [NAME, "--allowed-dir", "/workspace/genealogy"]
+    assert f"Arguments: {NAME} --allowed-dir /workspace/genealogy\n" in text
+    assert "gedcom_validate" in text and "html_left_out" in text
+
+    assert installer.main(["grok", "--online"]) == 0
+    online, original = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert online["mcpServers"]["genealogy"]["args"] == [NAME, "--online", "--allowed-dir", "/workspace/genealogy"]
+    assert original == default
+
+
+def test_grok_skill_maps_offline_tools_and_repeats_the_audit(tmp_path, capsys):
+    skill = (ROOT / "skills/genealogy-research-suite/SKILL.md").read_text(encoding="utf-8").split("## Grok Bot\n")[1]
+    rows = re.findall(r"^\| `(\w+)` \| `([^`]+)`", skill, re.M)
+    assert {name for name, _ in rows} == {tool["name"] for tool in build_tool_definitions()}
+    parser = cli.build_parser()
+    for _, command in rows:
+        parser.parse_args(shlex.split(command))
+
+    tree = tmp_path / "family.ged"
+    shutil.copyfile(ROOT / "packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged", tree)
+    args = json.loads(re.search(r'`(\{"gedcom_path":.*?\})`', skill)[1])
+    assert args["redact_living"] is True
+    args["gedcom_path"] = str(tree)
+    audit = GenealogyMCPServer(allowed_dirs=(tmp_path,)).dispatch_tool("gedcom_validate", args)
+    assert cli.main(["validate", str(tree)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert audit["summary"] == result["summary"]
+    assert audit["issues"] == result["issues"]
 
 
 def test_installer_dry_run_writes_nothing(cursor, tmp_path):

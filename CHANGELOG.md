@@ -4,6 +4,7 @@
 
 - Added a three-command quickstart, a synthetic atlas tour and validation examples.
 - Added contributor guidance, issue forms, a pull request checklist and a [roadmap](docs/roadmap.md).
+- Added a Grok Bot walkthrough and CLI alternatives to the research skill and client installer.
 
 ## [0.1.1](https://github.com/ParaProServices/open-genealogy-kit/releases/tag/v0.1.1) — 2026-12-28
 
