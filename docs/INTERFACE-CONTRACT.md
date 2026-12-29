@@ -223,7 +223,7 @@ Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a 
 
 #### Output and status
 
-Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown` or `workspace questions`. Put `--json` before or after the command, including after an `archives` or `workspace` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`; `workspace questions` uses `--format markdown|html`. Help remains text. `--json --version` returns `{"version":"…"}`.
+Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown` or `workspace questions`. Put `--json` before or after the command, including after an `archives` or `workspace` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`, `archives list` accepts `--format csv`, and `workspace questions` uses `--format markdown|html`. Help remains text. `--json --version` returns `{"version":"…"}`.
 
 | Exit | Meaning | Where to read |
 | --- | --- | --- |
