@@ -168,24 +168,29 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - Lists active canonical IDs with workspace URNs, kinds and record counts. One withheld record hides the person's name.
 - `verify_audit_chain(db_path: str | Path) -> dict[str, Any]`
   - Checks all events through the stored head. Returns `ok` and either `event_count` and `head_sha256`, or `error` and `failed_seq`.
-- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0) -> dict[str, Any]`
-  - Verifies the whole chain before returning a page of event metadata. Both paged calls take a limit of 1–1000.
-- `undo_import_batch(db_path: str | Path, batch_id: str, *, reviewer: str) -> dict[str, Any]`
+- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0, include_decisions: bool = False) -> dict[str, Any]`
+  - Verifies the whole chain before returning a page of event metadata. Only `include_decisions=True` returns the private actor and decision payload. Paged calls take a limit of 1–1000.
+- `undo_import_batch(db_path, batch_id, *, reviewer, reasoning=..., evidence_refs=None)`
   - Deactivates one batch and appends a compensating event. A conflict returns `ok=false`, `error="undo_conflict"` and all `blocking_event_ids` in sequence order, with no changes.
+- `record_gps_assertion(db_path, entity_id, *, claim_type, value, source_citation, reasoning, evidence_refs=None, ...)` returns assertion, citation, evaluation and event IDs. `record_negative_search(db_path, entity_id, *, archive_id, collection, query, date_range="", status="partial", hits=0, notes="", ...)` returns search and event IDs.
+- `propose_edit(db_path, delta, *, reasoning, evidence_refs, proposer_id="local", proposer_kind="human", expected_revision=None)` returns a pending `proposal_id` and `dry_run_diff`. `diff_proposal(db_path, proposal_id)` shows the private preview and whether its base revision is stale. `workspace_list_proposals(db_path, *, state=None, limit=100, offset=0)` returns redacted metadata.
+- `approve_proposal` and `reject_proposal` take `(db_path, proposal_id, *, reviewer, reasoning, evidence_refs=None)`. An approval based on stale data returns `error="occ_conflict"`. `undo_event` takes an event ID in place of the proposal ID and reports overlapping writes as `undo_conflict`.
+- `resolve_duplicate(db_path, resolution_id, *, ruling, reviewer, reasoning, evidence_refs, corroborating_facts=None, conflict_explanation="")` records a decision for an active pending pair.
+- `build_questions_report(db_path, root_entity_id=None, fmt="markdown", living_cutoff=110, redact_living=True) -> str` renders Markdown or HTML. See [edit formats and examples](WORKSPACE-AND-INGESTION.md).
 
 ### `ingest.py`
 - `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`
   - Reads a GEDCOM export and commits one batch with its evidence and audit event. The result includes `batch_id`, `event_id`, revision, counts, `parser_warning_count` and `duplicate_candidates_truncated`. See [workspace and ingestion](WORKSPACE-AND-INGESTION.md) for linking rules.
 
 ### `cli.py` (command `open-genealogy`)
-- `workspace init|import|summary|entities|audit|undo-import` uses an explicit database path. A refused undo or failed chain check returns the error object on stderr with exit code 1.
+- All `workspace` commands use an explicit database path. `record-evidence`, `record-negative-search`, `propose`, `list-proposals`, `diff-proposal`, `approve`, `reject`, `resolve-duplicate`, `undo` and `questions` extend `init`, `import`, `summary`, `entities`, `audit` and `undo-import`. A refused approval or undo or failed chain check returns the error object on stderr with exit code 1.
 - Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
 - `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
   - `validate`: `ok` is false (an error, not a mere warning). `vault-validate` and `disambiguate-check`: `valid` is false. `epistemic-check`: `valid` is false, or with a verifier packet `accepted`.
   - `pii-scan`: `clean` is false, or `complete` is false, because a file that was not read may hold anything.
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
-Every tool is read-only (`readOnlyHint: true`):
+Tools 1–21 are read-only (`readOnlyHint: true`). The only write tool requires two explicit startup flags.
 1. `gedcom_parse_summary` (offline; default `redact_living=True`)
 2. `gedcom_validate` (offline; default `redact_living=True`)
 3. `gedcom_trace_lineage` (offline; default `redact_living=True`)
@@ -205,6 +210,9 @@ Every tool is read-only (`readOnlyHint: true`):
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
 18. `archives_query_public` (only registered/enabled when started with `--online`)
 19. `workspace_summary` (offline, stdio only with `--workspace DB`, no arguments, aggregate results only)
+20. `workspace_list_proposals` (same gate, optional `state`, `limit`, `offset`)
+21. `workspace_questions_report` (same gate, optional `root_entity_id`, `format`, `living_cutoff`, always living-redacted)
+22. `workspace_propose_edit` (stdio only with `--workspace DB --enable-workspace-proposals`, requires `delta.operations`, `reasoning` and `evidence_refs`, optional `expected_revision`). Saves a pending proposal only. Human decision tools are never registered.
 
 ## 3. Packaging & Cross-Host Guarantees
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).

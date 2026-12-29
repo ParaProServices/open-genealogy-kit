@@ -135,11 +135,11 @@ python scripts/install_client.py cursor --dry-run
 
 ## Local research workspace
 
-The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps multiple GEDCOM exports, citations and reversible import history together. **It stores living people unredacted.** Choose a private folder outside shared or synced storage. Import leaves your original files untouched.
+The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM exports, cited evidence, search logs and review decisions together. Stage edits, compare the exact changes, then approve, reject or undo them locally. Generate a living-redacted interview checklist in Markdown or HTML. Your original files stay untouched. **The workspace stores living people unredacted.** Keep it outside shared or synced storage.
 
 ## MCP tools
 
-**Tool list (17 Offline Read-Only + 1 Opt-In `--online` + 1 Opt-In `--workspace`)**
+**Tool list (17 Offline Read-Only + 1 Opt-In `--online` + 3 read-only with `--workspace` + 1 separately enabled staging tool)**
 
 | Tool | Offline? | Purpose |
 | --- | :---: | --- |
@@ -161,6 +161,9 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps multiple GE
 | `research_coverage_summary` | Yes | Summarize negative-search coverage logs across archives and detect duplicate queries or unsearched gaps |
 | `vault_validate_markdown` | Yes | Run deterministic post-edit validation checks on a local Markdown genealogy vault (`stdio` only) |
 | `workspace_summary` | Yes | Aggregate counts for one local workspace (stdio only with `--workspace DB`) |
+| `workspace_list_proposals` | Yes | Proposal IDs, states and revision conflicts (stdio only with `--workspace DB`) |
+| `workspace_questions_report` | Yes | Living-redacted research questions (stdio only with `--workspace DB`) |
+| `workspace_propose_edit` | Yes | **Writes a pending proposal only** with both `--workspace DB` and `--enable-workspace-proposals` over stdio. Decisions stay in the local CLI. |
 | `archives_query_public` | `--online` only | Opt-in allowlisted HTTPS queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata) |
 
 All 5 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
