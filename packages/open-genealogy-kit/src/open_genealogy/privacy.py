@@ -1038,6 +1038,8 @@ def _build_scrubber(
     links: _FamilyLinks,
     hidden: set[str],
     cutoff_year: int,
+    *,
+    withheld_names: Iterable[str] = (),
 ) -> _LivingNameScrubber:
     """Collect every name the hidden people go by, including the surnames of their spouses and parents."""
     given = {xref: set(_name_words(str(p.get("given_name") or ""))) for xref, p in individuals.items()}
@@ -1060,6 +1062,8 @@ def _build_scrubber(
             shown_words.update(given_names, others)
             if len(given_names) * len(others) <= _MANY_PAIRS:
                 shown.update(product(given_names or ("",), others))
+    # Earlier names of edited records and private aliases can still appear in a public note.
+    living.extend(_name_parts(name) for name in withheld_names)
     # A living person recorded only as "John" must not blank every John in the tree.
     living = [(given_names, others if given_names else set(others) - shown_words) for given_names, others in living]
     for fxref, spouses in links.spouses.items():

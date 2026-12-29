@@ -37,7 +37,7 @@ flowchart LR
     U[User / Family Researcher] --> B["AI Host: Grok / Muse / Claude / ChatGPT / Gemini / Hermes / OpenClaw / OpenBot / Cursor"]
     B -->|stdio or opt-in Streamable HTTP| M["open-genealogy-mcp (Read-Only MCP Server)"]
     M --> C["open-genealogy-kit (Pure Python Stdlib Core)"]
-    C --> G["gedcom.py + privacy.py (5.5.1/7.0 Parser, Validator, Diff, 110yr Living Redaction)"]
+    C --> G["gedcom.py + gedcom_writer.py + privacy.py (5.5.1/7.0 Parser, Writer, Validator, Diff, 110yr Living Redaction)"]
     C --> P["gps.py + citations.py (Ledger Check for GPS Components 1-4, Conflict Check, Evidence Explained-Style Citations)"]
     C --> D["dna.py (Shared cM v4 Probabilities + X-DNA Inheritance Check)"]
     C --> A["archives.py (Offline Global Archive Registry + Opt-In SSRF-Hardened Public Queries)"]
@@ -63,13 +63,13 @@ stateDiagram-v2
 ## 5. Non-Negotiable Security & Privacy Controls
 
 1. **Zero Private Family Data in OSS Repo:** Only synthetic/historical fixtures (`tests/fixtures/*.ged`) ever enter tests.
-2. **Offline & Read-Only by Default:** All 17 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
-3. **Fail-Closed Living-Person Privacy:** `redact_living=True` is the default on summaries, searches, traces, and diffs.
+2. **Offline & Read-Only by Default** — All 18 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
+3. **Fail-Closed Living-Person Privacy** — `redact_living=True` is the default on summaries, searches, traces, diffs and exports.
 4. **Opt-In `--online` Public Archives Only:** Public archive queries are disabled unless the MCP server is explicitly started with `--online`, enforce HTTPS-only allowlisted hostnames, block loopback/private/link-local/RFC1918/ULA IPs (DNS-rebinding safe), cap response size (`<= 2 MiB`), rate-limit per host, and tag all returned data as untrusted external content.
 
 ## 6. Acceptance Criteria (v0.1.0 Prototype -> Release Gate)
 
 - `open-genealogy-kit` implements all core modules + `open-genealogy` CLI with `>= 90%` unit test coverage (100% offline/mocked tests, zero live network calls in CI).
-- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 17 offline tools + `--online` opt-in guard (18 total).
+- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 18 offline tools + `--online` opt-in guard (19 total).
 - `scripts/validate_plugin.py` passes strict schema validation across all host manifests + `server.json` + `skills/` with zero version/ID drift.
 - Independent adversarial code, security, and full-history PII audits completed, with all correctness and security findings folded before public release.

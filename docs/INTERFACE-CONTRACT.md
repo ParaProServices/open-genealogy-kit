@@ -43,6 +43,17 @@ Section 1 prints every public function with its real signature; arguments after 
 - `soundex(word: str) -> str`
   - American Soundex code of a name (`Q400`); empty for a name without Latin letters.
 
+### `gedcom_writer.py`
+- `export_gedcom_text(tree: GedcomTree, *, gedcom_version: str = "7.0", redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, root_xref: str | None = None, direction: str = "both", max_generations: int = 20) -> dict[str, Any]`
+  - Returns `gedcom` (text ending in `0 TRLR` and a newline), `version`, `redact_living`, `counts`, `redacted_individuals` and `warnings`. Counts cover individuals, families, sources, shared notes, media, repositories and submitters. Each warning has `code`, `xref`, `tag`, `count` and `message`. A blank XREF indicates a general warning or a withheld identifier.
+  - `parse_gedcom` keeps the ordered records, the XREF index and the header in `raw_nodes`, `raw_by_xref` and `raw_header`. They contain private data and stay outside `to_dict()`, equality and the tree's representation. Pass the tree itself to the writer. Treat the retained nodes as read-only.
+  - Use `redact_living=False` only for private transfers. The writer preserves unmodeled tags and citation subtrees and applies edits to normalized records. It writes logical field values, so line wrapping, encoding, invalid identifiers and version-dependent structures can change. Duplicate identifiers raise `ValueError`. Review warnings for omitted or downgraded structures.
+  - The output versions are `5.5.1` and `7.0`. The writer converts headers, calendar prefixes, at-sign quoting, continuations, shared notes and external identifiers. GEDCOM 7.0 keeps existing schema definitions and supplies GitHub URIs for undeclared extension tags. Private 5.5.1 exports carry the schema as `_SCHMA` and external identifiers as `_EXID`. Redacted 5.5.1 exports use the standard `REFN` for retained `EXID` values and report the change.
+  - Redaction uses the whole tree, even for a branch. It renumbers records, keeps minimal family links for living or restricted people, withholds private structures and keeps only cited supporting records. It removes fields outside an allowlist and scrubs surviving text. Review free text before sharing. Someone mentioned only in a note may have no record by which to recognize them.
+  - A `root_xref` selects an individual and their direct `ancestors`, `descendants` or `both`. Each direction starts at the root. The generation limit counts steps from 0 (root alone) to 20. Without a root, the whole tree is eligible. Missing targets and any details below the corresponding pointers are omitted.
+- `export_gedcom_file(tree: GedcomTree, output_path: str | Path, *, overwrite: bool = False, source_path: str | Path | None = None, gedcom_version: str = "7.0", redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, root_xref: str | None = None, direction: str = "both", max_generations: int = 20) -> dict[str, Any]`
+  - Pass `source_path` when reading a file so the writer can reject the same file or an alias even with `overwrite=True`. A string parsed in memory has no path. An existing destination requires explicit overwrite. The writer publishes a complete UTF-8 file atomically and returns the report with `ok`, `output_path` and `bytes_written` in place of `gedcom`.
+
 ### `ahnentafel.py`
 - `build_ahnentafel_tracker(tree: GedcomTree, root_xref: str, *, max_generations: int = 6, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110) -> dict[str, Any]`
   - Ancestors of one person by Ahnentafel number (1 = root, 2k = father, 2k+1 = mother; at most 12 generations), with pedigree collapse, completeness per generation and the ancestors whose parents are missing. An unknown `root_xref` raises `ValueError`, which names the identifier only when it is shaped like an xref.
@@ -164,6 +175,8 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
 ### `cli.py` (command `open-genealogy`)
+- `open-genealogy export-gedcom FILE -o OUTPUT --gedcom-version {5.5.1,7.0} [--root XREF] [--direction {ancestors,descendants,both}] [--max-generations N] [--living-cutoff YEARS] [--reference-year YEAR] [--no-redact] [--overwrite]`
+  - The living cutoff is at least 110 years. Both `--no-redact` and `--overwrite` require their full spelling. The source is always protected. The JSON report goes to standard output.
 - Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
 - `export-places-bundle LEDGER -o DIRECTORY` always redacts. Use `--force` to replace an existing bundle. With `--strict`, any withheld record gives exit code 3 and an anonymous summary without writing files.
 - `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
@@ -189,7 +202,10 @@ Every tool is read-only (`readOnlyHint: true`):
 15. `epistemic_audit_claim` (offline; claim, blind_verify, disambiguate)
 16. `research_coverage_summary` (offline; negative-search coverage & duplicate/gap check)
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
-18. `archives_query_public` (only registered/enabled when started with `--online`)
+18. `gedcom_export_gedcom` (offline, in memory, redacted by default)
+19. `archives_query_public` (only registered/enabled when started with `--online`)
+
+`gedcom_export_gedcom` accepts `gedcom_text` or a local `gedcom_path` (stdio only), plus the options of `export_gedcom_text` and a character `offset` starting at 0. It never writes a file. Repeat with the same input and options, setting `offset` to `next_offset` until it is null. Concatenate the `gedcom` strings without a separator. Pages can end inside a line. `total_chars` and the report describe the entire export. Pages are capped at 70,000 characters and more than 50 warnings are grouped by code with counts preserved.
 
 ## 3. Packaging & Cross-Host Guarantees
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).

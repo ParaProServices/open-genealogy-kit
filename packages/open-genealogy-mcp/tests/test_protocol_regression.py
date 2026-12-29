@@ -36,6 +36,7 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
         "gedcom_trace_lineage": (dict(tree, xref="@I1@"), "direction", "ancestors"),
         "gedcom_ahnentafel": (dict(tree, xref="@I1@"), "known_slot_count", 1),
         "gedcom_export_atlas": (dict(tree, root_xref="@I1@"), "root_xref", "@I1@"),
+        "gedcom_export_gedcom": (tree, "version", "7.0"),
         "gedcom_search_people": (dict(tree, query="Fiction"), "total_matches", 1),
         "gedcom_diff_trees": ({"gedcom_text_a": GED, "gedcom_text_b": GED}, "conflicts", []),
         "genealogy_parse_date": (DATE_CALL["arguments"], "start_year", 1840),

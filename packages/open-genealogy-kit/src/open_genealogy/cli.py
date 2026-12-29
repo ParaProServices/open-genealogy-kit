@@ -41,6 +41,7 @@ from .gedcom import (
     trace_lineage,
     validate_gedcom,
 )
+from .gedcom_writer import export_gedcom_file
 from .gps import evaluate_gps
 from .pii_guard import scan_path_for_pii
 from .places_bundle import export_places_bundle
@@ -202,6 +203,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_atl.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after a birth until which a person counts as living (110 or more)")
     p_atl.add_argument("--no-redact", action="store_true")
     p_atl.add_argument("--reference-year", type=int, default=None)
+
+    # Require the full spelling of --no-redact and --overwrite.
+    p_ged = sub.add_parser("export-gedcom", allow_abbrev=False, help="Write a GEDCOM copy with living people redacted by default")
+    p_ged.add_argument("file", help="Source GEDCOM file")
+    p_ged.add_argument("--output", "-o", required=True, help="Destination file, separate from the source")
+    p_ged.add_argument("--gedcom-version", choices=("5.5.1", "7.0"), required=True)
+    p_ged.add_argument("--root", help="Export a branch starting at this individual XREF")
+    p_ged.add_argument("--direction", choices=("ancestors", "descendants", "both"), default="both")
+    p_ged.add_argument("--max-generations", type=int, default=20, help="Steps from the root (0 to 20)")
+    p_ged.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after birth to protect (at least 110)")
+    p_ged.add_argument("--reference-year", type=int, default=None)
+    p_ged.add_argument("--no-redact", action="store_true", help="Include living and private details (unsafe for sharing)")
+    p_ged.add_argument("--overwrite", action="store_true", help="Replace an existing destination file")
 
     # export-places-bundle
     p_places = sub.add_parser(
@@ -377,6 +391,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_lifespan=args.living_cutoff,
                 max_generations=args.max_generations,
                 title=args.title,
+            )
+        elif args.command == "export-gedcom":
+            trees = [tree := _load_people(args.file)]
+            result = export_gedcom_file(
+                tree, args.output, source_path=args.file, overwrite=args.overwrite, gedcom_version=args.gedcom_version,
+                root_xref=args.root, direction=args.direction, max_generations=args.max_generations,
+                redact_living=not args.no_redact, max_lifespan=args.living_cutoff, reference_year=args.reference_year,
             )
         elif args.command == "export-places-bundle":
             result = export_places_bundle(args.ledger_json, args.output, force=args.force, strict=args.strict)

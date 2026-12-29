@@ -17,10 +17,15 @@ Open the image for a tour of the pedigree, timeline, places and source coverage.
 ```bash
 pip install open-genealogy-kit
 open-genealogy parse family.ged
+open-genealogy export-gedcom family.ged -o shared.ged --gedcom-version 7.0
 open-genealogy dna 850
 open-genealogy xdna M F F M
 open-genealogy archives list --region US
 ```
+
+The export command writes a separate UTF-8 file and prints a JSON report. Choose `5.5.1` for older readers. Add `--root "@I1@" --direction ancestors --max-generations 4` to limit it to four generations above one person. Living and restricted people are hidden by default, and record identifiers change. Review notes and media paths before sharing. Only use `--no-redact` for private transfers. Replacing an existing output requires `--overwrite`. The source file is always protected.
+
+In Python, pass the tree from `parse_gedcom` to `export_gedcom_text` for a report with a `gedcom` string, or to `export_gedcom_file` with a destination and the original `source_path` for an atomic write.
 
 In a script or a CI step, `--strict` makes `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` end with exit code 3 when they report a problem. Without it they end with 0 and only the JSON answer tells:
 
