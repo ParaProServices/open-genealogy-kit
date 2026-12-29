@@ -94,22 +94,23 @@ def _life_year(entry: dict[str, Any], reference_year: int) -> tuple[int, bool]:
 
     Returns ``(seen_alive_year, has_unparseable_yearless_date)``. When a
     residence or workplace has a ``date_text`` that does not parse, take the
-    largest four-digit year up to ``reference_year`` found in the text; if
-    there is none, fail closed as unknown unless death is documented.
+    largest four-digit year (>= 1000) found in the text so a future year still
+    trips ``_may_show()``'s ``seen_alive > reference_year`` fail-closed check;
+    if there is none, fail closed as unknown unless death is documented.
     """
     text = entry.get("date_text")
     if entry.get("place_type") not in ("residence", "workplace") or not _text(text):
         return 0, False
     parsed = parse_genealogy_date(text)
     if parsed["valid"]:
-        if parsed["qualifier"] in ("before", "to"):
+        if parsed["qualifier"] == "before":
             return 0, False
         return max(parsed["gregorian_start_year"] or 0, parsed["gregorian_end_year"] or 0), False
     try:
         return date.fromisoformat(text).year, False
     except ValueError:
         pass
-    years = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", text) if 1000 <= int(y) <= reference_year]
+    years = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", text) if 1000 <= int(y)]
     if years:
         return max(years), False
     return 0, True

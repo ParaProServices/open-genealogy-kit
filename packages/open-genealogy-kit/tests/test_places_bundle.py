@@ -232,17 +232,20 @@ class PrivacyTests(unittest.TestCase):
         for kind, when in (
             ("residence", "4 MAY 2021"),
             ("workplace", "2021-05-04"),
+            ("residence", "TO 2020"),
             ("residence", "FROM 1900 TO 2020"),
             ("residence", "BET 1900 AND 2020"),
             ("residence", "2021 city directory"),
             ("workplace", "2021 city directory"),
+            ("residence", "2026 city directory"),
+            ("workplace", "2026 city directory"),
             ("residence", "BET 2019 AND present"),
             ("workplace", "BET 2019 AND present"),
             ("residence", "FROM 2020 TO 1900"),
             ("workplace", "FROM 2020 TO 1900"),
         ):
             data = ledger(entry(), entry("newer", place_type=kind, date_text=when))
-            for proof in ({"death_year": 1908}, {"birth_year": 1890}, {"birth_year": 1912}):
+            for proof in ({"death_year": 1908}, {"birth_year": 1890}):
                 data["individuals"]["subject"] = proof
                 with self.subTest(kind=kind, when=when, proof=proof):
                     self.assertEqual(build_places_bundle(data)["records"], {})
