@@ -643,3 +643,58 @@ def test_undo_add_person_deactivates_pending_duplicates_referencing_retired_enti
             (new_entity_id, new_entity_id),
         ).fetchone()[0]
     assert active_for_retired == 0
+
+
+def test_resolved_gps_conflict_closes_prior_entries_and_reopens_on_later_conflict(db):
+    def latest_birth_conflict(entity_id: str) -> dict:
+        result = json.loads(
+            rows(
+                db,
+                "SELECT result_json FROM gps_evaluations WHERE subject_entity_id=? ORDER BY eval_id DESC LIMIT 1",
+                entity_id,
+            )[0]["result_json"]
+        )
+        return next(c for c in result["conflicts"] if c["claim_type"] == "birth_date")
+
+    # Imported SUBJECT (E000001) has birth_date 1871; adding 1872 opens a conflict question.
+    ws.record_gps_assertion(
+        db, SUBJECT, claim_type="birth_date", value="1872", source_citation=CITATION,
+        source_type="original", information_type="primary", evidence_type="direct",
+        source_id="register", evidence_refs=REFS, **REVIEW,
+    )
+    assert not latest_birth_conflict(SUBJECT)["resolved"]
+    assert "conflicting evidence for date of birth" in ws.build_questions_report(db, root_entity_id=SUBJECT)
+
+    # Resolving the conflict carries resolution over to older entries (imported + prior recorded) and clears the question.
+    ws.record_gps_assertion(
+        db, SUBJECT, claim_type="birth_date", value="1872",
+        source_citation="Synthetic parish birth register, folio 14, confirming 1872.",
+        source_type="original", information_type="primary", evidence_type="direct",
+        source_id="parish-register", resolved=True,
+        resolution_rationale="The 1871 entry is a copying error.",
+        evidence_refs=REFS, **REVIEW,
+    )
+    assert latest_birth_conflict(SUBJECT)["resolved"] is True
+    assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id=SUBJECT)
+
+    # A new conflicting entry arriving AFTER the resolution re-opens the question.
+    ws.record_gps_assertion(
+        db, SUBJECT, claim_type="birth_date", value="1873",
+        source_citation="Synthetic later directory, page 9, listing birth as 1873.",
+        source_type="derivative", information_type="secondary", evidence_type="direct",
+        source_id="later-directory", evidence_refs=REFS, **REVIEW,
+    )
+    assert latest_birth_conflict(SUBJECT)["resolved"] is False
+    assert latest_birth_conflict(SUBJECT)["values"] == ["1871", "1872", "1873"]
+    assert "conflicting evidence for date of birth" in ws.build_questions_report(db, root_entity_id=SUBJECT)
+
+    # Single-step resolution directly against an imported 1871 date also closes the conflict immediately.
+    ws.record_gps_assertion(
+        db, "E000003", claim_type="birth_date", value="1872", source_citation=CITATION,
+        source_type="original", information_type="primary", evidence_type="direct",
+        source_id="register-2", resolved=True,
+        resolution_rationale="The 1871 entry is a copying error.",
+        evidence_refs=REFS, **REVIEW,
+    )
+    assert latest_birth_conflict("E000003")["resolved"] is True
+    assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id="E000003")

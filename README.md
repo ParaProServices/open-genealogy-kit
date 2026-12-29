@@ -139,7 +139,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 
 ## MCP tools
 
-**Tool list (17 Offline Read-Only + 1 Opt-In `--online` + 3 read-only with `--workspace` + 1 separately enabled staging tool)**
+**Tool list (18 Offline Read-Only + 1 Opt-In `--online` + 3 read-only with `--workspace` + 1 separately enabled staging tool)**
 
 | Tool | Offline? | Purpose |
 | --- | :---: | --- |

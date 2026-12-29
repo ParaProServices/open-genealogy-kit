@@ -16,7 +16,15 @@ from .epistemic import (
     grade_epistemic_claim,
     summarize_negative_coverage,
 )
-from .gps import VALID_EVIDENCE_TYPES, VALID_INFO_TYPES, VALID_SOURCE_TYPES, evaluate_gps
+from .gps import (
+    VALID_EVIDENCE_TYPES,
+    VALID_INFO_TYPES,
+    VALID_SOURCE_TYPES,
+    _is_text,
+    _is_yes,
+    _norm,
+    evaluate_gps,
+)
 from .privacy import _fold_text
 
 
@@ -161,10 +169,11 @@ def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, 
            LEFT JOIN citations c ON c.citation_id=coalesce(ac.citation_id,a.citation_id) AND c.active=1
            WHERE a.active=1 AND a.entity_id=? AND (a.origin_record_id IS NULL
                  OR a.claim_type IN ('birth','death','marriage','divorce'))
-           ORDER BY a.assertion_id,c.citation_id""",
+           ORDER BY a.rowid,c.citation_id""",
         (entity_id,),
     )
-    assertions = []
+    assertions: list[dict[str, Any]] = []
+    seen_by_claim: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         claim = row["claim_type"]
         facts = json.loads(row["value_json"])
@@ -177,11 +186,24 @@ def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, 
             claim += "_date"
         else:
             value = facts["value"]
-        assertions.append({
+        entry = {
             "claim_type": claim, "value": value, "citation": row["formatted_footnote"],
             **{k: row[k] for k in ("source_type", "source_id", "information_type", "evidence_type",
                                     "analysis", "derived_from", "resolved", "resolution_rationale")},
-        })
+        }
+        claim_key = _norm(claim) or "(no claim_type)"
+        prior = seen_by_claim.setdefault(claim_key, [])
+        if (
+            row["origin_record_id"] is None
+            and _is_yes(entry["resolved"])
+            and _is_text(entry["resolution_rationale"], 10)
+        ):
+            for previous in prior:
+                if not (_is_yes(previous["resolved"]) and _is_text(previous["resolution_rationale"], 10)):
+                    previous["resolved"] = True
+                    previous["resolution_rationale"] = entry["resolution_rationale"]
+        prior.append(entry)
+        assertions.append(entry)
     log = [
         {"repository": entry["archive_id"], "collection": entry["collection"], "query": entry["query"],
          "date_range": entry["date_range"], "result": "positive" if entry["hits"] else "negative"}
