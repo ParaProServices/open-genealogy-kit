@@ -54,6 +54,7 @@ class CliWorkflows(unittest.TestCase):
         cases = {
             "parse": ([TREE], "individuals"),
             "validate": ([TREE], "issues"),
+            "audit": ([TREE], "brick_walls"),
             "trace": ([TREE, "@I1@"], "ancestors"),
             "search": ([TREE, "Alder"], "matches"),
             "diff": ([TREE, OTHER], "conflicts"),
@@ -129,7 +130,7 @@ class CliWorkflows(unittest.TestCase):
         Path("directory.ged").mkdir()
         Path("directory.ged/nested.ged").write_bytes(Path(OTHER).read_bytes())
         for command, values in (
-            ("parse", []), ("validate", []), ("trace", ["@I1@"]), ("search", ["Alder"]),
+            ("parse", []), ("validate", []), ("audit", []), ("trace", ["@I1@"]), ("search", ["Alder"]),
             ("diff", [OTHER]), ("ahnentafel", ["@I1@"]), ("export-atlas", ["-o", "atlas.html"]),
         ):
             with self.subTest(command=command):
@@ -160,3 +161,80 @@ class CliWorkflows(unittest.TestCase):
         self.assertEqual(self.invoke("parse", "--gedcom-dir", "."), self.invoke("parse", OTHER))
         self.assertEqual(self.invoke("parse", TREE, "--gedcom-dir", "absent"), self.invoke("parse", TREE))
         self.invoke("parse", "--gedcom-dir", "absent", status=1)
+
+    def test_validate_filters_before_paging_and_strict_checks_the_whole_tree(self):
+        path = str(FIXTURES / "broken_tree.ged")
+        whole = json.loads(self.invoke("validate", path, "--limit", "1000"))
+        warnings = [issue for issue in whole["issues"] if issue["severity"] == "warning"]
+        self.assertGreater(len(warnings), 4)
+        self.assertGreater(whole["summary"]["errors"], 0)
+        for offset in (0, 2, len(warnings) - 1, len(warnings), 999):
+            with self.subTest(offset=offset):
+                args = ["validate", path, "--severity", "warning", "--offset", str(offset), "--limit", "2", "--json"]
+                page = json.loads(self.invoke(*args, "--strict", status=3))
+                self.assertEqual(page, json.loads(self.invoke(*args)))
+                self.assertFalse(page["ok"])
+                self.assertEqual(page["summary"], whole["summary"])
+                self.assertEqual(page["issues"], warnings[offset:offset + 2])
+                self.assertEqual(page["pagination"], {
+                    "severity": "warning", "offset": offset, "limit": 2,
+                    "total": len(whole["issues"]), "matched": len(warnings),
+                    "returned": len(page["issues"]), "omitted": len(warnings) - len(page["issues"]),
+                    "next_offset": offset + 2 if offset + 2 < len(warnings) else None,
+                })
+        empty = json.loads(self.invoke("validate", TREE, "--severity", "error", "--strict"))
+        self.assertEqual(empty["issues"], [])
+        self.assertGreater(empty["summary"]["warnings"], 0)
+        self.assertEqual(empty["pagination"]["matched"], 0)
+        for option, value in (("--severity", "info"), ("--offset", "-1"), ("--limit", "0"), ("--limit", "1001")):
+            with self.subTest(option=option, value=value):
+                self.invoke("validate", TREE, option, value, "--json", status=2)
+
+    def test_audit_counts_the_whole_tree_and_bounds_even_a_single_large_finding(self):
+        rows = (f"0 @I{i}@ INDI\n1 NAME Test /Duplicate/\n1 BIRT\n2 DATE 1840\n1 DEAT Y\n" for i in range(2000))
+        tree = "0 HEAD\n1 GEDC\n2 VERS 7.0\n" + "".join(rows)
+        tree += "0 @L@ INDI\n1 NAME Hidden /Example/\n1 BIRT\n2 DATE 2016\n1 FAMC @F0@\n0 TRLR\n"
+        Path("-sample tree.ged").write_text(tree, encoding="utf-8")
+        output = self.invoke("audit", "--json", "--strict", status=3)
+        self.assertLess(len(output.encode()), 3000)
+        for private in ("Hidden", "2016", "@F0@"):
+            self.assertNotIn(private, output)
+        report = json.loads(output)
+        self.assertEqual(report["summary"], {
+            "individuals": 2001, "families": 0, "sources": 0, "errors": 1, "warnings": 2002, "brick_walls": 2001,
+        })
+        self.assertEqual(report["issues"][0]["code"], "broken_famc_xref")  # error after 2,000 warnings
+        duplicate = report["issues"][1]
+        self.assertEqual(duplicate["code"], "duplicate_candidate")
+        self.assertTrue(duplicate["message_truncated"])
+        self.assertLessEqual(len(duplicate["message"]), 200)
+        self.assertEqual((len(report["issues"]), report["issues_omitted"]), (5, 1998))
+        self.assertEqual((len(report["brick_walls"]), report["brick_walls_omitted"]), (5, 1996))
+        self.assertEqual([argv[1] for argv in report["next_commands"]], ["validate", "ahnentafel"])
+        for program, *args in report["next_commands"]:
+            self.assertEqual(program, "open-genealogy")
+            self.assertNotIn("--no-redact", args)
+            json.loads(self.invoke(*args))
+        page = json.loads(self.invoke("validate", "--json"))
+        self.assertEqual(len(page["issues"]), 25)
+        self.assertEqual(page["pagination"]["total"], 2003)
+
+    def test_audit_prioritizes_cycles_and_distinguishes_one_missing_parent(self):
+        answer = json.loads(self.invoke("audit", str(FIXTURES / "broken_tree.ged")))
+        self.assertFalse(answer["ok"])
+        self.assertEqual(answer["issues"][0]["code"], "ancestry_cycle")
+        self.assertEqual(answer["brick_walls"][0], {"xref": "@I1@", "missing_parents": ["father"]})
+        self.assertEqual(answer["brick_walls"][1], {"xref": "@I2@", "missing_parents": ["mother"]})
+        self.assertEqual(answer["summary"]["brick_walls"], 6)
+        good = json.loads(self.invoke("audit", TREE, "--strict"))
+        self.assertTrue(good["ok"])
+        self.assertEqual(good["issues_omitted"], 0)
+        self.assertEqual(good["brick_walls_omitted"], 0)
+
+    def test_reports_preserve_parser_warning_counts_when_the_list_is_capped(self):
+        Path("cut.ged").write_text("0 HEAD\n" + "invalid\n" * 250 + "0 TRLR\n", encoding="utf-8")
+        for command in ("audit", "validate"):
+            with self.subTest(command=command):
+                result = json.loads(self.invoke(command, "--json", "--strict", status=3))
+                self.assertEqual(result["parser_warning_count"], 250)
+                self.assertEqual(result["summary"]["errors"], 1)

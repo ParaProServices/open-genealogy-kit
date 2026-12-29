@@ -6,6 +6,7 @@ All commands default to offline execution and living-person privacy redaction.
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import os
 import stat
@@ -35,6 +36,7 @@ from .epistemic import (
 from .gedcom import (
     MAX_GEDCOM_BYTES,
     GedcomTree,
+    _build_parent_map,
     decode_gedcom,
     diff_trees,
     parse_gedcom,
@@ -49,6 +51,8 @@ from .privacy import redact_tree
 from .vault_validator import validate_markdown_vault
 
 EXIT_PROBLEM_FOUND = 3  # with --strict; 1 is a command that failed, 2 a wrong option
+AUDIT_LIMIT = 5
+AUDIT_MESSAGE_CHARS = 200
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -118,6 +122,89 @@ def _living_cutoff(raw: str) -> int:
     return years
 
 
+def _page_limit(raw: str) -> int:
+    limit = int(raw)
+    if not 1 <= limit <= 1000:
+        raise argparse.ArgumentTypeError("must be between 1 and 1000")
+    return limit
+
+
+def _page_offset(raw: str) -> int:
+    offset = int(raw)
+    if offset < 0:
+        raise argparse.ArgumentTypeError("must be non-negative")
+    return offset
+
+
+def _validation_page(report: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    """Filter before paging. Keep ok and the full summary even on an empty page."""
+    issues = report["issues"]
+    matches = issues if args.severity == "all" else [i for i in issues if i["severity"] == args.severity]
+    end = args.offset + args.limit
+    page = matches[args.offset:end]
+    return {
+        **report,
+        "issues": page,
+        "pagination": {
+            "severity": args.severity,
+            "limit": args.limit,
+            "offset": args.offset,
+            "total": len(issues),
+            "matched": len(matches),
+            "returned": len(page),
+            "omitted": len(matches) - len(page),
+            "next_offset": end if end < len(matches) else None,
+        },
+    }
+
+
+def _issue_priority(issue: dict[str, Any]) -> int:
+    if issue["severity"] == "error":
+        return 0 if issue["code"] == "ancestry_cycle" else 1
+    return {"parse_warning": 2, "duplicate_candidate": 3}.get(issue["code"], 4)
+
+
+def _audit(tree: GedcomTree, file: str, *, redact_living: bool = True, reference_year: int | None = None) -> dict[str, Any]:
+    """Summarize the entire forest, including disconnected families, without printing profiles."""
+    report = validate_gedcom(tree, redact_living=redact_living, reference_year=reference_year)
+    issues = report["issues"]
+    findings = heapq.nsmallest(AUDIT_LIMIT, issues, key=_issue_priority)
+    for issue in findings:
+        # One duplicate group can name thousands of records in a single message.
+        if len(issue["message"]) > AUDIT_MESSAGE_CHARS:
+            issue["message"] = issue["message"][:AUDIT_MESSAGE_CHARS - 1] + "…"
+            issue["message_truncated"] = True
+
+    parents = _build_parent_map(tree.individuals, tree.families)
+    walls: list[dict[str, Any]] = []
+    wall_count = 0
+    for xref in tree.individuals:
+        pair = parents.get(xref, (None, None))
+        if None in pair:
+            wall_count += 1
+            if len(walls) < AUDIT_LIMIT:
+                missing = [role for role, parent in zip(("father", "mother"), pair) if parent is None]
+                walls.append({"xref": xref, "missing_parents": missing})
+
+    # Supply argv, never shell code. A filename beginning with "-" is still data.
+    path = file if len(file) <= 256 else "FILE"
+    severity = "all" if report["ok"] else "error"
+    commands = [["open-genealogy", "validate", "--json", "--severity", severity, "--", path]]
+    if walls:
+        commands.append(["open-genealogy", "ahnentafel", "--json", "--", path, walls[0]["xref"]])
+    return {
+        "ok": report["ok"],
+        "redact_living": redact_living,
+        "summary": {**report["summary"], "brick_walls": wall_count},
+        "parser_warning_count": tree.warning_count,
+        "issues": findings,
+        "issues_omitted": len(issues) - len(findings),
+        "brick_walls": walls,
+        "brick_walls_omitted": wall_count - len(walls),
+        "next_commands": commands,
+    }
+
+
 def _found_a_problem(command: str, result: dict[str, Any]) -> bool:
     """What ``--strict`` turns into exit code 3."""
     if command == "pii-scan":
@@ -139,6 +226,10 @@ def _text_lines(value: Any, indent: str = "") -> Iterator[str]:
                 yield f"{indent}{label}: {_text_value(item)}"
     elif isinstance(value, list) and value:
         for item in value:
+            if isinstance(item, list):
+                # Keep each suggested argv together, without making it a shell command.
+                yield f"{indent}- {json.dumps(item, ensure_ascii=False)}"
+                continue
             lines = _text_lines(item, indent + "  ")
             yield f"{indent}- {next(lines).lstrip()}"
             yield from lines
@@ -188,6 +279,12 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     # validate
     p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts", allow_abbrev=False)
     _add_gedcom_input(p_val)
+    p_val.add_argument("--severity", choices=("all", "error", "warning"), default="all", help="Filter before paging")
+    p_val.add_argument("--limit", type=_page_limit, default=25, help="Issues to return (1 to 1000, default: 25)")
+    p_val.add_argument("--offset", type=_page_offset, default=0, help="Matching issues to skip (default: 0)")
+
+    p_audit = sub.add_parser("audit", help="Summarize a tree, priority findings, missing parents, and next commands", allow_abbrev=False)
+    _add_gedcom_input(p_audit)
 
     # trace
     p_trace = sub.add_parser("trace", help="Trace ancestors, descendants, or both from an individual XREF", allow_abbrev=False)
@@ -300,7 +397,7 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_del.add_argument("--expected-revision", default=None)
     p_del.add_argument("--dry-run", action="store_true")
 
-    for command in (p_val, p_vault, p_pii, p_epi, p_dis):
+    for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
         command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
     for command in (parser, *sub.choices.values(), *arch_sub.choices.values()):
         formats = ("json", "text", "markdown") if command is p_ahn else ("json", "text")
@@ -340,8 +437,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             tree = _load_tree(args.file)
             result = tree.to_dict() if args.no_redact else redact_tree(tree, reference_year=args.reference_year)
         elif args.command == "validate":
+            trees = [tree := _load_tree(args.file)]
+            report = validate_gedcom(tree, redact_living=not args.no_redact, reference_year=args.reference_year)
+            result = _validation_page(report, args)
+        elif args.command == "audit":
             tree = _load_tree(args.file)
-            result = validate_gedcom(tree, redact_living=not args.no_redact, reference_year=args.reference_year)
+            result = _audit(tree, args.file, redact_living=not args.no_redact, reference_year=args.reference_year)
         elif args.command == "trace":
             trees = [tree := _load_people(args.file)]
             result = trace_lineage(
@@ -362,9 +463,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reference_year=args.reference_year,
             )
         elif args.command == "diff":
-            trees = [_load_people(args.file), _load_people(args.file_b)]
+            left, right = _load_people(args.file), _load_people(args.file_b)
+            trees = [left, right]
             result = diff_trees(
-                *trees,
+                left,
+                right,
                 redact_living=not args.no_redact,
                 reference_year=args.reference_year,
             )

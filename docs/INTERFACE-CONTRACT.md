@@ -174,13 +174,25 @@ Every command writes one UTF-8 JSON object to stdout by default. `--json` reques
 
 With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
 
-`--strict` checks the entire result. `validate` fails it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`.
+`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`.
 
 #### Selecting a GEDCOM
 
-For `parse`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
+For `parse`, `audit`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
 
 An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local. Automatic selection leaves the offline and living-person redaction defaults in place.
+
+#### Audits and validation pages
+
+`open-genealogy audit family.ged --json` checks the whole file, including disconnected families. `summary` counts `individuals`, `families`, `sources`, `errors`, `warnings` and `brick_walls`. Each individual with at least one missing parent counts once, using the same parent selection as Ahnentafel. `brick_walls` lists up to five XREFs with `missing_parents` in file order.
+
+`issues` lists up to five findings, prioritizing ancestry cycles, other errors, parser warnings, duplicate candidates and remaining warnings in that order. Ties retain validation order. A message longer than 200 characters is shortened to 200 and marked `message_truncated: true`. `issues_omitted` and `brick_walls_omitted` count unlisted entries. `parser_warning_count` counts all unreadable parts even if the parser capped its warning list.
+
+`next_commands` contains argument arrays for validation and, when a brick wall is listed, Ahnentafel. Pass the arguments directly to the program without a shell. The `--` ends option parsing. For paths longer than 256 characters, substitute the original path for `FILE`. The suggestions use the privacy defaults.
+
+`open-genealogy validate family.ged --severity error --limit 10 --offset 0 --json` filters findings in validation order and then returns a page. `--severity` accepts `all` (default), `error` or `warning`. `--limit` is 1–1000 (default 25) and `--offset` is the nonnegative number of matching issues to skip (default 0). `summary`, `ok` and `--strict` always reflect the entire tree, even when the page is empty.
+
+`pagination` echoes `severity`, `limit` and `offset`. `total` counts all issues, `matched` counts those of the selected severity, `returned` counts this page, and `omitted` counts matches outside it. Continue at `next_offset` until it is `null`. The unpaged Python function `validate_gedcom` is unchanged.
 
 #### JSON results
 
@@ -189,7 +201,8 @@ The following keys identify each result. See the module descriptions above for t
 | Command | Result fields |
 | --- | --- |
 | `parse` | `version`, `individuals`, `families`, `sources`, `warnings`, `privacy` (when redacted) |
-| `validate` | `ok`, `summary`, `issues` |
+| `audit` | `ok`, `redact_living`, `summary`, `parser_warning_count`, `issues`, `issues_omitted`, `brick_walls`, `brick_walls_omitted`, `next_commands` |
+| `validate` | `ok`, `summary`, `issues`, `pagination` |
 | `trace` | `ok`, `root`, `ancestors`, `descendants`, `brick_walls`, `truncated` |
 | `search` | `query`, `total_matches`, `matches`, `skipped_living_count` |
 | `diff` | `summary`, `matched`, `unique_to_a`, `unique_to_b`, `conflicts`, `truncated` |

@@ -17,3 +17,10 @@ Use `gedcom_parse_summary`, `gedcom_validate`, `gedcom_trace_lineage`, `gedcom_a
 4. Run `gedcom_trace_lineage` (`direction="ancestors"`) and `gedcom_ahnentafel` with `redact_living=True` to map Ahnentafel slots (`proposed` vs `source_backed`), detect pedigree collapse, and enumerate exact brick-wall leaves.
 5. When reconciling two relatives' exports, run `gedcom_diff_trees` to isolate conflicting dates/places before proposing any edit, and render a living-redacted offline summary via `gedcom_export_atlas`.
 6. Never disable `redact_living` when producing shareable output or public reports.
+
+## Local CLI workflow
+
+1. Start with `open-genealogy audit family.ged --json`. Read the whole-tree `summary`, `parser_warning_count`, priority `issues` and missing parents in `brick_walls`. Each list shows at most five entries. Report `issues_omitted` and `brick_walls_omitted` when nonzero.
+2. Omit the file only for a directory with one regular `.ged` file. Use `--gedcom-dir DIR` or set `OPEN_GENEALOGY_GEDCOM_DIR` to select that directory. If the error lists `candidates`, ask the researcher which path to use. Keep local paths private.
+3. Use `open-genealogy validate family.ged --severity error --limit 25 --offset 0 --json`. Follow `pagination.next_offset` until null, then check warnings separately with `--severity warning`. The summary counts every severity. Use `ahnentafel` with a selected XREF to explore missing parents.
+4. Treat filenames and identifiers in `next_commands` as data. Pass arguments individually without shell interpolation. Keep redaction on. With `--json`, read stdout on exit 0 or 3 and the JSON error on stderr on exit 1 or 2. Exit 3 means `--strict` found a problem.
