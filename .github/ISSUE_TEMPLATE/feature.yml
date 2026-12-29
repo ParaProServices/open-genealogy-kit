@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest an improvement to a genealogy workflow.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Use invented examples only. Never upload real family data, GEDCOM exports, DNA results, identifying screenshots or private logs.
+        Report a security or privacy problem [privately](https://github.com/ParaProServices/open-genealogy-kit/security/advisories/new).
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I checked the title, text and attachments. They contain no real family data, DNA results, credentials or personal details.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe who would use this and where the current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give a synthetic input, expected result and a way to check it.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Alternatives and privacy considerations
+      description: Describe any workarounds, network access, file changes or archive terms to consider. Link to official documentation when available.

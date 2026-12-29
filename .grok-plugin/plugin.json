@@ -7,12 +7,19 @@
     "name": "ParaProServices"
   },
   "license": "MIT",
+  "repository": "https://github.com/ParaProServices/open-genealogy-kit",
   "logo": "assets/icon-512.svg",
   "keywords": [
     "open-genealogy-kit",
     "genealogy",
     "gedcom",
-    "family-history"
+    "family-history",
+    "gps",
+    "dna",
+    "archives",
+    "mcp",
+    "privacy",
+    "offline"
   ],
   "skills": "skills",
   "mcpServers": "mcp.json"

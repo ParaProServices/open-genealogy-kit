@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -160,6 +161,45 @@ def test_installer_says_about_the_muse_app_what_meta_says(capsys):
     assert load_script("install_client").main(["muse"]) == 0
     said = capsys.readouterr().out
     assert "https://platform.muse.ai/docs" in said and "public https address" not in said
+
+
+def test_grok_installer_matches_readme_and_plugin(capsys):
+    installer = load_script("install_client")
+    assert installer.main(["grok"]) == 0
+    text = capsys.readouterr().out
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split("## Use with Grok Bot\n")[1].split("\n## ")[0]
+    configs = [json.loads(block) for block in re.findall(r"```json\n(.*?)```", section, re.S)]
+    assert configs == [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    restricted, default = configs
+    assert default["mcpServers"] == json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert restricted["mcpServers"]["genealogy"]["args"] == [NAME, "--allowed-dir", "/workspace/genealogy"]
+    assert f"Arguments: {NAME} --allowed-dir /workspace/genealogy\n" in text
+    assert "gedcom_validate" in text and "html_left_out" in text
+
+    assert installer.main(["grok", "--online"]) == 0
+    online, original = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert online["mcpServers"]["genealogy"]["args"] == [NAME, "--online", "--allowed-dir", "/workspace/genealogy"]
+    assert original == default
+
+
+def test_grok_skill_maps_offline_tools_and_repeats_the_audit(tmp_path, capsys):
+    skill = (ROOT / "skills/genealogy-research-suite/SKILL.md").read_text(encoding="utf-8").split("## Grok Bot\n")[1]
+    rows = re.findall(r"^\| `(\w+)` \| `([^`]+)`", skill, re.M)
+    assert {name for name, _ in rows} == {tool["name"] for tool in build_tool_definitions()}
+    parser = cli.build_parser()
+    for _, command in rows:
+        parser.parse_args(shlex.split(command))
+
+    tree = tmp_path / "family.ged"
+    shutil.copyfile(ROOT / "packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged", tree)
+    args = json.loads(re.search(r'`(\{"gedcom_path":.*?\})`', skill)[1])
+    assert args["redact_living"] is True
+    args["gedcom_path"] = str(tree)
+    audit = GenealogyMCPServer(allowed_dirs=(tmp_path,)).dispatch_tool("gedcom_validate", args)
+    assert cli.main(["validate", str(tree)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert audit["summary"] == result["summary"]
+    assert audit["issues"] == result["issues"]
 
 
 def test_installer_dry_run_writes_nothing(cursor, tmp_path):
@@ -367,16 +407,62 @@ def test_ci_runs_the_packages_that_it_built():
     ids=["powershell-5-refuses-it", "hermes-misreads-it", "open.bot-refuses-it", "uvx-needs-uv", "needs-python"],
 )
 def test_install_table_names_only_what_works_and_what_it_needs(words, expected):
-    install = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## ")[1]
-    assert install.startswith("1-Minute Install")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = readme.split("\n## Client setup\n")[1].split("\n## ")[0]
     assert (words in install) is expected
 
 
-def test_first_line_of_the_readme_names_only_clients_that_work():
+def test_client_setup_keeps_the_supported_clients():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    names = re.split(r", and |, | / ", re.search(r"plugin for \*\*(.+?)\*\*", readme)[1])
+    names = ("Claude Code", "Claude Desktop", "Grok Build", "Grok Bot", "ChatGPT", "Codex", "Cursor",
+             "Antigravity", "Gemini CLI", "Hermes", "OpenClaw", "Muse Code", "openbot.run", "Standalone CLI")
     works = [line.split("|")[1].lower() for line in readme.splitlines() if line.startswith("| **") and "| Not yet" not in line]
     assert [name for name in names if not any(name.lower() in client for client in works)] == []
+
+
+def test_readme_quickstart_runs_on_the_linked_example(tmp_path, monkeypatch, capsys):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quickstart = readme.split("\n## ")[1]
+    assert "#client-setup" in quickstart
+    fixture = ROOT / "packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged"
+    assert fixture.relative_to(ROOT).as_posix() in quickstart
+    shutil.copyfile(fixture, tmp_path / "family.ged")
+    monkeypatch.chdir(tmp_path)
+    commands = re.findall(r"^uvx --from open-genealogy-kit open-genealogy (.+)$", quickstart, re.M)
+    assert [command.split()[0] for command in commands] == ["validate", "search", "export-atlas"]
+    answers = []
+    for command in commands:
+        assert cli.main(command.split()) == 0
+        answers.append(json.loads(capsys.readouterr().out))
+    assert answers[0]["summary"]["warnings"] == 2
+    assert answers[1]["total_matches"] == 2
+    assert answers[2]["summary"]["redacted_living"] == 2
+    assert (tmp_path / "atlas.html").is_file()
+
+
+def test_readme_validation_messages_match_the_cli(capsys):
+    fixture = ROOT / "packages/open-genealogy-kit/tests/fixtures/broken_tree.ged"
+    assert cli.main(["validate", str(fixture)]) == 0
+    report = capsys.readouterr().out
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    excerpt = readme.split("broken_tree.ged", 1)[1].split("```text\n")[1].split("```")[0]
+    lines = excerpt.splitlines()
+    assert len(lines) == 3
+    issues = json.loads(report)["issues"]
+    for line, code in zip(lines, ("broken_source_xref", "birth_after_death", "unsourced_individual")):
+        assert line in report.splitlines()
+        assert json.loads("{" + line + "}")["message"] == next(i["message"] for i in issues if i["code"] == code)
+
+
+def test_atlas_preview_is_above_setup_and_uses_public_urls_in_packages():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name in ("atlas-demo.png", "atlas-demo.gif"):
+        path = f"assets/{name}"
+        assert (ROOT / path).is_file()
+        assert readme.index(path) < readme.index("| Bot / Client |")
+        for package in ("open-genealogy-kit", NAME):
+            description = (ROOT / "packages" / package / "README.md").read_text(encoding="utf-8")
+            assert f"https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/{path}" in description
 
 
 def test_documents_name_files_that_exist():
