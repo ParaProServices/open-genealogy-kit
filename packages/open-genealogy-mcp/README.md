@@ -19,7 +19,7 @@ For a persistent installation of both `open-genealogy-mcp` and `open-genealogy`,
 Run `open-genealogy doctor` to check both packages, the bundled data and an offline MCP startup. Try `open-genealogy demo` for a synthetic audit and a redacted HTML atlas. For a single run with pipx, use `pipx run --spec open-genealogy-mcp open-genealogy demo`.
 
 ```bash
-# Offline default (zero network egress, 18 read-only tools + 6 Agent Skills)
+# Offline default (zero network egress, 19 read-only tools + 6 Agent Skills)
 uvx open-genealogy-mcp
 
 # Opt-in allowlisted public archive queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata)
@@ -50,6 +50,8 @@ uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
 ## Long answers
 
 Chat apps limit the length of an answer (Claude Desktop and claude.ai: about 150,000 characters). So `gedcom_validate`, `vault_validate_markdown` and `gedcom_diff_trees` list 25 entries of each kind and count the others; `limit` (up to 1,000) and `offset` give the rest. `gedcom_export_atlas` leaves out a page of more than 70,000 characters; `open-genealogy export-atlas TREE.ged --output atlas.html`, from the package `open-genealogy-kit`, writes it to a file.
+
+The read-only `gedcom_export_gedcom` tool returns a GEDCOM 5.5.1 or 7.0 copy in memory. Living and restricted people are hidden by default. Give it `gedcom_text` or a local `gedcom_path` (stdio only). Use `root_xref`, `direction` and `max_generations` for a branch. For large exports, keep the input and options unchanged, pass each `next_offset` back as `offset` until it is null, and join the `gedcom` strings without adding separators. Review free text before sharing.
 
 ## Protocol versions
 

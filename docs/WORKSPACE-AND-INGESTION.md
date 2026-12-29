@@ -147,7 +147,7 @@ Each batch keeps a SHA-256 digest of the input bytes. Ordered records keep the o
 
 | Stdio startup | Workspace capabilities |
 | --- | --- |
-| `open-genealogy-mcp` | None. All 18 default tools remain read-only. |
+| `open-genealogy-mcp` | None. All 19 default tools remain read-only. |
 | `open-genealogy-mcp --workspace research.sqlite` | Read-only `workspace_summary`, `workspace_list_proposals` and `workspace_questions_report`. The queue shows IDs, states and revision conflicts. The report always redacts living people. |
 | `open-genealogy-mcp --workspace research.sqlite --enable-workspace-proposals` | Also enables `workspace_propose_edit`. It saves a pending proposal and audit event, then returns a proposal ID and a preview with values withheld. Review exact fields with the private CLI. |
 

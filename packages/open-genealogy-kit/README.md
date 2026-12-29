@@ -32,10 +32,15 @@ open-genealogy doctor
 open-genealogy demo --output-dir example
 open-genealogy audit example/sample.ged --json
 open-genealogy validate --gedcom-dir example --severity warning --limit 10 --format text
+open-genealogy export-gedcom example/sample.ged -o shared.ged --gedcom-version 7.0
 open-genealogy dna 850
 open-genealogy xdna M F F M
 open-genealogy archives list --region US
 ```
+
+The export command writes a separate UTF-8 file and prints a JSON report. Choose `5.5.1` for older readers. Add `--root "@I1@" --direction ancestors --max-generations 4` to limit it to four generations above one person. Living and restricted people are hidden by default, and record identifiers change. Review notes and media paths before sharing. Only use `--no-redact` for private transfers. Replacing an existing output requires `--overwrite`. The source file is always protected.
+
+In Python, pass the tree from `parse_gedcom` to `export_gedcom_text` for a report with a `gedcom` string, or to `export_gedcom_file` with a destination and the original `source_path` for an atomic write.
 
 For your own tree, supply the path or run `open-genealogy audit` in a directory with exactly one `.ged` file. Use `--json` for compact machine-readable output and JSON argument errors. `validate` returns up to 25 issues by default. Continue with `--offset` using `pagination.next_offset`.
 

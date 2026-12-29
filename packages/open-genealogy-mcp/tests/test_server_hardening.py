@@ -719,6 +719,7 @@ def test_a_text_that_is_no_tree_is_refused_and_not_taken_for_an_empty_one(text):
         ("gedcom_validate", {}),
         ("gedcom_parse_summary", {}),
         ("gedcom_export_atlas", {}),
+        ("gedcom_export_gedcom", {}),
         ("gedcom_search_people", {"query": "Example"}),
         ("gedcom_trace_lineage", {"xref": "@I1@"}),
         ("gedcom_ahnentafel", {"xref": "@I1@"}),
@@ -742,7 +743,7 @@ def test_every_tool_has_a_title_for_people():
     # Anthropic's directory asks for it (Software Directory Policy, 5.E), and clients show it in place of the name.
     tools = server.build_tool_definitions(True)
     titles = [tool.get("title", "") for tool in tools]
-    assert all(titles) and len(set(titles)) == len(tools) == 19
+    assert all(titles) and len(set(titles)) == len(tools) == 20
     assert not any("_" in title or len(title) > 40 for title in titles)
     assert [tool["annotations"].get("title") for tool in tools] == titles
 
@@ -768,6 +769,7 @@ def made_up_tree(people, place="Kent"):
         ("gedcom_parse_summary", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_validate", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_export_atlas", {"gedcom_text": made_up_tree(2000)}),
+        ("gedcom_export_gedcom", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_search_people", {"gedcom_text": made_up_tree(2000), "query": "Ann"}),
         ("gedcom_diff_trees", {"gedcom_text_a": made_up_tree(2000), "gedcom_text_b": made_up_tree(2000, "Sussex")}),
         ("archives_list_open", {}),

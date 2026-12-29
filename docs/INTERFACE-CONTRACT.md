@@ -1,7 +1,7 @@
 # Interface Contract: `open_genealogy` Core <-> `open_genealogy_mcp` & Multi-Host Plugins
 
 Version: `0.1.1` (2026-12-28).
-The unreleased [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog and bring the server to 18 offline read-only tools.
+The unreleased [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog and, with GEDCOM export, bring the server to 19 offline read-only tools.
 Every function of `open_genealogy` that builds a result returns JSON-serializable `dict[str, Any]` (or a dataclass providing `.to_dict()`) so both CLI (`--json`) and MCP tools share one deterministic contract with zero duplicate business logic. Small helpers return a plain value, as printed below.
 
 Section 1 prints every public function with its real signature; arguments after `*` must be named. `test_audit_core_contract.py` compares them with the code.
@@ -45,6 +45,17 @@ Section 1 prints every public function with its real signature; arguments after 
   - Names are indexed by sound, so a tree in which very many people sound alike puts very many of them in one entry. `max_candidates` (a positive integer) bounds how many of them one person is compared with, and `truncated` in the answer says whether that happened. Read it: a comparison that was cut may report somebody as unique to one tree who is in fact in both, so the counts of a truncated answer are a floor and not a finding.
 - `soundex(word: str) -> str`
   - American Soundex code of a name (`Q400`); empty for a name without Latin letters.
+
+### `gedcom_writer.py`
+- `export_gedcom_text(tree: GedcomTree, *, gedcom_version: str = "7.0", redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, root_xref: str | None = None, direction: str = "both", max_generations: int = 20) -> dict[str, Any]`
+  - Returns `gedcom` (text ending in `0 TRLR` and a newline), `version`, `redact_living`, `counts`, `redacted_individuals` and `warnings`. Counts cover individuals, families, sources, shared notes, media, repositories and submitters. Each warning has `code`, `xref`, `tag`, `count` and `message`. A blank XREF indicates a general warning or a withheld identifier.
+  - `parse_gedcom` keeps the ordered records, the XREF index and the header in `raw_nodes`, `raw_by_xref` and `raw_header`. They contain private data and stay outside `to_dict()`, equality and the tree's representation. Pass the tree itself to the writer. Treat the retained nodes as read-only.
+  - Use `redact_living=False` only for private transfers. The writer preserves unmodeled tags and citation subtrees and applies edits to normalized records. It writes logical field values, so line wrapping, encoding, invalid identifiers and version-dependent structures can change. Duplicate identifiers raise `ValueError`. Review warnings for omitted or downgraded structures.
+  - The output versions are `5.5.1` and `7.0`. The writer converts headers, calendar prefixes, at-sign quoting, continuations, shared notes and external identifiers. GEDCOM 7.0 keeps existing schema definitions and supplies GitHub URIs for undeclared extension tags. Private 5.5.1 exports carry the schema as `_SCHMA` and external identifiers as `_EXID`. Redacted 5.5.1 exports use the standard `REFN` for retained `EXID` values and report the change.
+  - Redaction uses the whole tree, even for a branch. It renumbers records, keeps minimal family links for living or restricted people, withholds private structures and keeps only cited supporting records. It removes fields outside an allowlist and scrubs surviving text. Review free text before sharing. Someone mentioned only in a note may have no record by which to recognize them.
+  - A `root_xref` selects an individual and their direct `ancestors`, `descendants` or `both`. Each direction starts at the root. The generation limit counts steps from 0 (root alone) to 20. Without a root, the whole tree is eligible. Missing targets and any details below the corresponding pointers are omitted.
+- `export_gedcom_file(tree: GedcomTree, output_path: str | Path, *, overwrite: bool = False, source_path: str | Path | None = None, gedcom_version: str = "7.0", redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, root_xref: str | None = None, direction: str = "both", max_generations: int = 20) -> dict[str, Any]`
+  - Pass `source_path` when reading a file so the writer can reject the same file or an alias even with `overwrite=True`. A string parsed in memory has no path. An existing destination requires explicit overwrite. The writer publishes a complete UTF-8 file atomically and returns the report with `ok`, `output_path` and `bytes_written` in place of `gedcom`.
 
 ### `ahnentafel.py`
 - `build_ahnentafel_tracker(tree: GedcomTree, root_xref: str, *, max_generations: int = 6, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110) -> dict[str, Any]`
@@ -236,15 +247,18 @@ With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":fa
 
 `--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
 
+- `open-genealogy export-gedcom [FILE] -o OUTPUT --gedcom-version {5.5.1,7.0} [--root XREF] [--direction {ancestors,descendants,both}] [--max-generations N] [--living-cutoff YEARS] [--reference-year YEAR] [--no-redact] [--overwrite]`
+  - The living cutoff is at least 110 years. Both `--no-redact` and `--overwrite` require their full spelling. The source is always protected. The JSON report goes to standard output.
+
 All `workspace` commands use an explicit database path: `init`, `import`, `summary`, `entities`, `audit`, `undo-import`, `record-evidence`, `record-negative-search`, `propose`, `list-proposals`, `diff-proposal`, `approve`, `reject`, `resolve-duplicate`, `undo` and `questions`. A refused approval or undo or failed chain check returns the error object on stderr with exit code 1.
 
 #### Selecting a GEDCOM
 
-For `parse`, `audit`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
+For `parse`, `audit`, `validate`, `trace`, `search`, `ahnentafel`, `export-atlas` and `export-gedcom`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
 
 An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Discovery refuses a linked directory, a Windows junction or a Windows network or device path. Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local.
 
-Automatic selection leaves the offline and living-person redaction defaults in place. Spell long options in full. In particular, `--no-redact` and `--online` require explicit opt-in.
+Automatic selection leaves the offline and living-person redaction defaults in place. Spell long options in full. In particular, `--no-redact`, `--overwrite` and `--online` require explicit opt-in.
 
 #### Audits and validation pages
 
@@ -283,6 +297,7 @@ The following keys identify each result. See the module descriptions above for t
 | `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
 | `ahnentafel` | `root_xref`, `slots`, `generation_summary`, `brick_walls`, `pedigree_collapse` |
 | `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
+| `export-gedcom` | `ok`, `output_path`, `bytes_written`, `version`, `redact_living`, `counts`, `redacted_individuals`, `warnings` |
 | `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
 | `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
 | `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
@@ -308,7 +323,7 @@ The following keys identify each result. See the module descriptions above for t
 | `workspace questions` | `ok`, `format`, `redact_living`, `report` (or `output` when `-o` is given; prints raw report unless `--json` is passed) |
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
-18 offline read-only tools by default; tools 1–22 are read-only (`readOnlyHint: true`). Tool 23 (`workspace_propose_edit`) is the only write tool and requires two explicit startup flags.
+19 offline read-only tools by default; tools 1–23 are read-only (`readOnlyHint: true`). Tool 24 (`workspace_propose_edit`) is the only write tool and requires two explicit startup flags.
 1. `gedcom_parse_summary` (offline; default `redact_living=True`)
 2. `gedcom_validate` (offline; default `redact_living=True`)
 3. `gedcom_trace_lineage` (offline; default `redact_living=True`)
@@ -326,12 +341,15 @@ The following keys identify each result. See the module descriptions above for t
 15. `epistemic_audit_claim` (offline; claim, blind_verify, disambiguate)
 16. `research_coverage_summary` (offline; negative-search coverage & duplicate/gap check)
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
-18. `land_search_links` (offline)
-19. `archives_query_public` (only registered/enabled when started with `--online`)
-20. `workspace_summary` (only registered/enabled over stdio with `--workspace DB`; offline, no arguments, aggregate results only)
-21. `workspace_list_proposals` (same gate; optional `state`, `limit`, `offset`)
-22. `workspace_questions_report` (same gate; optional `root_entity_id`, `format`, `living_cutoff`, always living-redacted)
-23. `workspace_propose_edit` (only registered/enabled over stdio with `--workspace DB --enable-workspace-proposals`; requires `delta.operations`, `reasoning` and `evidence_refs`, optional `expected_revision`). Saves a pending proposal only. Human decision tools are never registered.
+18. `gedcom_export_gedcom` (offline, in memory, redacted by default)
+19. `land_search_links` (offline)
+20. `archives_query_public` (only registered/enabled when started with `--online`)
+21. `workspace_summary` (only registered/enabled over stdio with `--workspace DB`; offline, no arguments, aggregate results only)
+22. `workspace_list_proposals` (same gate; optional `state`, `limit`, `offset`)
+23. `workspace_questions_report` (same gate; optional `root_entity_id`, `format`, `living_cutoff`, always living-redacted)
+24. `workspace_propose_edit` (only registered/enabled over stdio with `--workspace DB --enable-workspace-proposals`; requires `delta.operations`, `reasoning` and `evidence_refs`, optional `expected_revision`). Saves a pending proposal only. Human decision tools are never registered.
+
+`gedcom_export_gedcom` accepts `gedcom_text` or a local `gedcom_path` (stdio only), plus the options of `export_gedcom_text` and a character `offset` starting at 0. It never writes a file. Repeat with the same input and options, setting `offset` to `next_offset` until it is null. Concatenate the `gedcom` strings without a separator. Pages can end inside a line. `total_chars` and the report describe the entire export. Pages are capped at 70,000 characters and more than 50 warnings are grouped by code with counts preserved.
 
 ## 3. Packaging & Cross-Host Guarantees
 - For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.

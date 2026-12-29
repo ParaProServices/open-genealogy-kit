@@ -88,6 +88,8 @@ def calls(text, **options):
         yield "gedcom_ahnentafel", {**one, "xref": xref, "format": "markdown"}
         yield "gedcom_export_atlas", {**one, "root_xref": xref, "include_html": True}
     yield "gedcom_export_atlas", {**one, "include_html": False}
+    for version in ("5.5.1", "7.0"):
+        yield "gedcom_export_gedcom", {**one, "gedcom_version": version}
     for words in (ONE, TWO):
         for query in words.values():
             yield "gedcom_search_people", {**one, "query": query}
@@ -145,7 +147,10 @@ def test_no_word_about_the_living_is_in_any_answer():
 
 def test_control_without_redaction_the_same_comparison_finds_the_living():
     found = {name for name, *_ in compare("plain", everything(0), reference_year=2026, redact_living=False)}
-    assert found >= {"gedcom_parse_summary", "gedcom_trace_lineage", "gedcom_ahnentafel", "gedcom_export_atlas", "gedcom_search_people"}
+    assert found >= {
+        "gedcom_parse_summary", "gedcom_trace_lineage", "gedcom_ahnentafel", "gedcom_export_atlas",
+        "gedcom_export_gedcom", "gedcom_search_people",
+    }
 
 
 def test_errors_about_a_file_do_not_quote_it(tmp_path):

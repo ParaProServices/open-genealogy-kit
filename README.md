@@ -49,6 +49,17 @@ Choose a plain `.ged` file and review the privacy options before saving. Keep yo
 - **[Gramps](https://gramps-project.org/wiki/index.php/Gramps_6.0_Wiki_Manual_-_Manage_Family_Trees)** — Open the tree, choose **Family Trees → Export**, select **GEDCOM** in the assistant, choose the records to include and finish the export.
 - **[Family Tree Maker](https://support.mackiev.com/572636-Export-and-Import-of-GEDCOM-Files-in-Family-Tree-Maker)** — Choose **File → Export**, select the people to include, choose a **GEDCOM** output format and save without ZIP compression.
 
+### Write a new copy with Open Genealogy Kit
+
+```bash
+open-genealogy export-gedcom family.ged -o shared.ged --gedcom-version 7.0
+open-genealogy export-gedcom family.ged -o ancestors.ged --gedcom-version 5.5.1 --root "@I1@" --direction ancestors --max-generations 4
+```
+
+Choose `5.5.1` for Gramps. Exports hide living and restricted people by default and assign fresh record identifiers. Check the JSON warnings and review notes and media paths before sharing.
+
+For a private transfer that retains custom fields and living details, use `--no-redact`. The source is protected even with `--overwrite`. See the [writer contract](docs/INTERFACE-CONTRACT.md#gedcom_writerpy) for version conversion and branch selection.
+
 ## Use with Grok Bot
 
 1. **Give the Bot a copy.** Ask it to save the [synthetic GEDCOM](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/packages/open-genealogy-kit/tests/fixtures/synthetic_family_551.ged) as `/workspace/genealogy/family.ged` on **the Bot's own computer**. Have it confirm the absolute path. Replace the example folder everywhere if needed. A laptop path won't work. [Your Bots share a cloud computer](https://docs.grok.com/grok-bot/computer-and-apps). Keep private trees on your own computer with the local CLI.
@@ -139,7 +150,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 
 ## MCP tools
 
-**Tool list (18 Offline Read-Only + 1 Opt-In `--online` + 3 read-only with `--workspace` + 1 separately enabled staging tool)**
+**Tool list (19 Offline Read-Only + 1 Opt-In `--online` + 3 read-only with `--workspace` + 1 separately enabled staging tool)**
 
 | Tool | Offline? | Purpose |
 | --- | :---: | --- |
@@ -148,6 +159,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `gedcom_trace_lineage` | Yes | Trace ancestors (Ahnentafel + brick-wall leaves) or descendants |
 | `gedcom_ahnentafel` | Yes | Backward-only Ahnentafel tracker (`proposed` or `source_backed`; only a person can call a slot verified), pedigree collapse & brick walls |
 | `gedcom_export_atlas` | Yes | Render an offline zero-CDN single-file HTML family atlas in memory (pedigree, timeline, places, source coverage) |
+| `gedcom_export_gedcom` | Yes | Return a GEDCOM 5.5.1 or 7.0 copy of a tree or branch in memory with living details redacted by default |
 | `gedcom_search_people` | Yes | Soundex + diacritic-folding search with living-person oracle protection |
 | `gedcom_diff_trees` | Yes | Compare two GEDCOM exports to find matches, unique branches, and date conflicts |
 | `genealogy_parse_date` | Yes | Parse `ABT`/`BEF`/`AFT`/`BET..AND`/`FROM..TO` and dual Julian/Gregorian dates |
@@ -157,10 +169,10 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
 | `archives_list_open` | Yes | Browse 61 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
 | `archives_build_search_urls` | Yes | Generate search links for a name (or the start page where a site has no linkable search), without a network call |
+| `land_search_links` | Yes | Build offline BLM GLO land patent, NARA land-entry file, Five Tribes allotment, and county deed links with citation stubs |
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
 | `research_coverage_summary` | Yes | Summarize negative-search coverage logs across archives and detect duplicate queries or unsearched gaps |
 | `vault_validate_markdown` | Yes | Run deterministic post-edit validation checks on a local Markdown genealogy vault (`stdio` only) |
-| `land_search_links` | Yes | Build offline BLM GLO, NARA land-entry, and county deed search links without a network call |
 | `workspace_summary` | `--workspace` only | Aggregate counts for one local workspace (offline, stdio only with `--workspace DB`) |
 | `workspace_list_proposals` | `--workspace` only | Proposal IDs, states and revision conflicts (offline, stdio only with `--workspace DB`) |
 | `workspace_questions_report` | `--workspace` only | Living-redacted research questions (offline, stdio only with `--workspace DB`) |

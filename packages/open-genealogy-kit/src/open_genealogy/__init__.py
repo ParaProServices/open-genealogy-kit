@@ -34,6 +34,7 @@ from .gedcom import (
     trace_lineage,
     validate_gedcom,
 )
+from .gedcom_writer import export_gedcom_file, export_gedcom_text
 from .gps import evaluate_gps
 from .land_records import build_land_search_links
 from .pii_guard import check_zero_name_outbound, scan_path_for_pii, scan_text_for_pii, strip_image_metadata_bytes
@@ -70,6 +71,8 @@ __all__ = [
     "evaluate_gps",
     "evaluate_subscription_headroom",
     "export_atlas_html",
+    "export_gedcom_file",
+    "export_gedcom_text",
     "export_places_bundle",
     "format_citation",
     "grade_epistemic_claim",

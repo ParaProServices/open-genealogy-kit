@@ -2,7 +2,7 @@
 
 Pure Python 3.11+ stdlib implementation of MCP JSON-RPC 2.0. Protocol versions 2025-11-25, 2025-06-18,
 2025-03-26 and 2024-11-05 (with an `initialize` handshake) and 2026-07-28 (without one):
-- 18 offline read-only tools (zero network I/O, living-person redaction enabled by default).
+- 19 offline read-only tools (zero network I/O, living-person redaction enabled by default).
 - Three read tools for one operator-selected database with `--workspace` over stdio.
 - Proposal staging only with the additional `--enable-workspace-proposals` flag. No review tools.
 - 1 opt-in public-archive query tool (`archives_query_public`) registered ONLY when `--online`
@@ -279,10 +279,11 @@ def _to_wire(message: Any) -> bytes:
 def _load_core() -> dict[str, Any]:
     """Import open_genealogy core modules lazily so schema inspection works cleanly."""
     import open_genealogy
-    from open_genealogy import ahnentafel, archives, atlas, citations, dna, epistemic, gedcom, gps, privacy, vault_validator
+    from open_genealogy import ahnentafel, archives, atlas, citations, dna, epistemic, gedcom, gedcom_writer, gps, privacy, vault_validator
 
     return {
         "gedcom": gedcom,
+        "gedcom_writer": gedcom_writer,
         "privacy": privacy,
         "gps": gps,
         "dna": dna,
@@ -356,6 +357,42 @@ def _shorten_issues(report: dict[str, Any], part: slice) -> dict[str, Any]:
 def _reference_year(args: dict[str, Any]) -> int | None:
     year = args.get("reference_year")
     return None if year is None else _require_int(year, "reference_year", 1800, 2200)
+
+
+def _export_page(report: dict[str, Any], offset: int) -> dict[str, Any]:
+    """Keep JSON escaping and warnings inside the page budget. Offsets always count Unicode characters."""
+    text = report.pop("gedcom")
+    if offset > len(text):
+        raise ValueError("offset is beyond the end of the export.")
+    if len(report["warnings"]) > 50:
+        # A file can have a separate warning for each individual. Preserve every count.
+        grouped: dict[str, dict[str, Any]] = {}
+        for warning in report["warnings"]:
+            total = grouped.setdefault(warning["code"], {**warning, "xref": "", "count": 0})
+            total["count"] += warning["count"]
+        report["warnings"] = list(grouped.values())
+    # MCP embeds the pretty-printed JSON as a string, escaping quotes and
+    # backslashes a second time. Bound that copy, which is larger than the
+    # structured one. Reserve space for the longest possible offset.
+    report.update(offset=offset, total_chars=len(text), next_offset=None, gedcom="")
+    budget = MAX_PAGE_CHARS - len(json.dumps(json.dumps(report, indent=2))) - len(str(len(text)))
+
+    def fits(end: int) -> bool:
+        return len(json.dumps(json.dumps(text[offset:end]))) <= budget
+
+    end = min(len(text), offset + budget)
+    if not fits(end):
+        low, high = offset, end - 1
+        while low < high:
+            mid = (low + high + 1) // 2
+            if fits(mid):
+                low = mid
+            else:
+                high = mid - 1
+        end = low
+    if end <= offset and offset < len(text):
+        raise ValueError("The export report exceeds the page limit.")
+    return {**report, "gedcom": text[offset:end], "next_offset": end if end < len(text) else None}
 
 
 def _require_number(val: Any, field: str, minimum: float | None = None, maximum: float | None = None) -> float:
@@ -692,6 +729,27 @@ def build_tool_definitions(
                 },
                 "additionalProperties": False,
             },
+            "annotations": _offline_annotations(),
+        },
+        {
+            "name": "gedcom_export_gedcom",
+            "title": "Export a family tree as GEDCOM",
+            "description": (
+                "Return GEDCOM 5.5.1 or 7.0 text offline, redacted by default. No files are written. "
+                "For larger exports repeat with offset=next_offset and concatenate the gedcom strings until next_offset is null."
+            ),
+            "inputSchema": _object({
+                "gedcom_text": {"type": "string", "description": "Raw GEDCOM content."},
+                "gedcom_path": {"type": "string", "description": "Local GEDCOM input file (stdio only)."},
+                "gedcom_version": _one_of("5.5.1", "7.0", default="7.0"),
+                "root_xref": {"type": "string", "description": "Optional individual XREF at the root of the branch."},
+                "direction": _one_of("ancestors", "descendants", "both", default="both"),
+                "max_generations": {"type": "integer", "minimum": 0, "maximum": 20, "default": 20},
+                "redact_living": {"type": "boolean", "default": True, "description": "False includes private data."},
+                "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
+                "max_lifespan": {"type": "integer", "minimum": 110, "default": 110},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Characters already received."},
+            }),
             "annotations": _offline_annotations(),
         },
         {
@@ -1305,6 +1363,31 @@ class GenealogyMCPServer:
                     "include_html=true puts it into the answer all the same."
                 )
             return result
+
+        if name == "gedcom_export_gedcom":
+            _check_allowed_keys(args, {
+                "gedcom_text", "gedcom_path", "gedcom_version", "root_xref", "direction", "max_generations",
+                "redact_living", "reference_year", "max_lifespan", "offset",
+            })
+            version = _require_str(args.get("gedcom_version", "7.0"), "gedcom_version")
+            if version not in ("5.5.1", "7.0"):
+                raise InvalidToolParamsError("'gedcom_version' must be '5.5.1' or '7.0'.")
+            direction = _require_str(args.get("direction", "both"), "direction")
+            if direction not in ("ancestors", "descendants", "both"):
+                raise InvalidToolParamsError("'direction' must be 'ancestors', 'descendants', or 'both'.")
+            root = _require_str(args["root_xref"], "root_xref") if args.get("root_xref") is not None else None
+            max_gen = _require_int(args.get("max_generations", 20), "max_generations", 0, 20)
+            redact = _require_bool(args.get("redact_living", True), "redact_living")
+            lifespan = _require_int(args.get("max_lifespan", 110), "max_lifespan", 110)
+            ref_year = _reference_year(args)
+            offset = _require_int(args.get("offset", 0), "offset", 0)
+            text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
+            tree = self.core["gedcom"].parse_gedcom(text)
+            report = self.core["gedcom_writer"].export_gedcom_text(
+                tree, gedcom_version=version, root_xref=root, direction=direction, max_generations=max_gen,
+                redact_living=redact, max_lifespan=lifespan, reference_year=ref_year,
+            )
+            return _export_page(report, offset)
 
         if name == "gedcom_search_people":
             _check_allowed_keys(args, {"gedcom_text", "gedcom_path", "query", "limit", "redact_living", "reference_year"})

@@ -93,6 +93,8 @@ _PRIVATE_FLAG_TAGS = frozenset({"_PRIVATE", "__PRIVATE"})
 _PRIVATE_MARK_RE = re.compile("RESN|_PRIVATE", re.IGNORECASE)
 
 _CALENDAR_551_RE = re.compile(r"^@#([^@]*)@\s*")
+_CALENDAR_ESCAPE_551 = r"@#D(?:JULIAN|FRENCH R|HEBREW|GREGORIAN|ROMAN|UNKNOWN)@"
+_ESCAPED_AT_551_RE = re.compile(_CALENDAR_ESCAPE_551 + r"|@@", re.I)
 _CALENDAR_70_RE = re.compile(r"^(GREGORIAN|JULIAN|FRENCH_R|HEBREW)\s+", re.IGNORECASE)
 # Only CR and LF end a line. str.splitlines() also breaks at U+2028, U+0085, VT and FF, which are plain text.
 _LINE_BREAK_RE = re.compile(r"\r\n|\n\r|\r|\n")
@@ -133,6 +135,11 @@ class GedcomTree:
     warnings: list[str] = field(default_factory=list)
     warning_count: int = 0
     renamed_xrefs: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    # The writer needs the ordered records, including fields omitted from the public view.
+    # All three point into the same tree. None belongs in reports, repr or equality.
+    raw_nodes: list[_Node] = field(default_factory=list, repr=False, compare=False)
+    raw_by_xref: dict[str, _Node] = field(default_factory=dict, repr=False, compare=False)
+    raw_header: _Node | None = field(default=None, repr=False, compare=False)
 
     def warn(self, message: str) -> None:
         """Record that a part of the file could not be read.
@@ -437,10 +444,10 @@ def _parse_name(raw_name: str, name_node: _Node) -> tuple[str, str, str]:
     givn = ""
     surn = ""
     for child in name_node.children:
-        if child.tag == "GIVN" and child.value.strip():
-            givn = child.value.strip()
-        elif child.tag == "SURN" and child.value.strip():
-            surn = child.value.strip()
+        if child.tag == "GIVN":
+            givn = _extract_text_with_cont(child) or givn
+        elif child.tag == "SURN":
+            surn = _extract_text_with_cont(child) or surn
 
     slash_m = re.search(r"/([^/]*)/", raw_name)
     if slash_m:
@@ -578,7 +585,7 @@ def _first_year(events: list[dict[str, Any]], *tags: str) -> int | None:
 
 def _pointers(node: _Node, tag: str) -> list[str]:
     """Distinct pointers of all ``tag`` lines directly under ``node``, in file order."""
-    values = (child.value.strip() for child in node.children if child.tag == tag)
+    values = (child.value.strip() for child in node.children if child.tag == tag and not child.escaped_at)
     return list(dict.fromkeys(v for v in values if _POINTER_RE.fullmatch(v) and v != "@VOID@"))
 
 
@@ -778,6 +785,8 @@ def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list
     for node in nodes:
         if node.xref and not _NAMEABLE_XREF_RE.fullmatch(node.xref):
             node.xref = neutral(node.xref, node.line)
+        if node.escaped_at:  # a literal "@..." remains text even if it spells a declared identifier
+            continue
         value = node.value.strip()
         # Two cheap tests first, so that the common line -- a tag read as text, holding prose -- costs
         # a set lookup and no regex. A member of "declared" is already known not to be nameable, so the
@@ -817,7 +826,7 @@ def _parse_nodes(text: str, max_bytes: int) -> tuple[GedcomTree, list[_Node]]:
         if m:
             value = m.group("value") or ""
             escaped_at = value.startswith("@@")
-            node = _Node(int(m.group("level")), m.group("tag").upper(), value[1:] if escaped_at else value, m.group("xref") or "", escaped_at, line_no)
+            node = _Node(int(m.group("level")), m.group("tag").upper(), value, m.group("xref") or "", escaped_at, line_no)
         else:
             tree.warn(f"Line {line_no}: could not parse GEDCOM line")
             broken = _BROKEN_LINE_RE.match(line)
@@ -854,11 +863,21 @@ def _parse_nodes(text: str, max_bytes: int) -> tuple[GedcomTree, list[_Node]]:
                         if sub.tag == "VERS" and sub.value.strip():
                             tree.version = sub.value.strip()
 
-    if "@@" in text and not tree.version.startswith("7"):  # 5.5.1 doubles every "@", 7.0 only a leading one
+    if "@@" in text:  # Decode just once. 5.5.1 doubles every "@", 7.0 only a leading one.
+        version7 = tree.version.startswith("7")
         pending = list(root_nodes)
         while pending:
             node = pending.pop()
-            node.value = node.value.replace("@@", "@")
+            if version7:
+                if node.escaped_at:
+                    node.value = node.value[1:]
+            elif "@@" in node.value:
+                # Two adjacent calendar escapes share a boundary spelled "@@".
+                # Read each complete escape before interpreting literal at-signs.
+                if "@#" in node.value:
+                    node.value = _ESCAPED_AT_551_RE.sub(lambda m: "@" if m[0] == "@@" else m[0], node.value)
+                else:
+                    node.value = node.value.replace("@@", "@")
             pending.extend(node.children)
 
     return tree, root_nodes
@@ -874,6 +893,10 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
         tree.warn(warning)
 
     _read_records(tree, root_nodes)
+    # _read_records also assigns identifiers to anonymous records.
+    tree.raw_nodes = root_nodes
+    tree.raw_by_xref = {node.xref: node for node in root_nodes if node.xref}
+    tree.raw_header = next((node for node in root_nodes if node.tag == "HEAD"), None)
     if _PRIVATE_MARK_RE.search(text):
         public = GedcomTree(version=tree.version)
         _read_records(public, list(map(_public_part, root_nodes)))
@@ -967,8 +990,8 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
                 elif child.tag == "OBJE":
                     files = [child] if child.value.strip() else [sub for sub in child.children if sub.tag == "FILE"]
                     person["media"] += [ref for ref in map(_extract_text_with_cont, files) if ref and ref != "@VOID@"]
-                elif child.tag == "EXID":
-                    person["external_ids"].append(child.value.strip())
+                elif child.tag in ("EXID", "_EXID"):
+                    person["external_ids"].append(_extract_text_with_cont(child))
                 elif child.tag in _OTHER_EVENT_TAGS:
                     person["events"].append(_parse_event(child))
             names += _name_variants(node, person["given_name"], person["surname"])
@@ -1029,7 +1052,7 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
                 elif child.tag == "PUBL":
                     sour["publication"] = _extract_text_with_cont(child)
                 elif child.tag == "REPO":
-                    sour["repository"] = child.value.strip()
+                    sour["repository"] = _extract_text_with_cont(child)
                 elif child.tag in ("NOTE", "SNOTE"):
                     sour["notes"].append(_extract_text_with_cont(child))
             tree.sources[node.xref] = sour
@@ -1041,7 +1064,7 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
             obje: dict[str, Any] = {"xref": node.xref, "file": "", "title": ""}
             for child in node.children:
                 if child.tag == "FILE":
-                    obje["file"] = child.value.strip()
+                    obje["file"] = _extract_text_with_cont(child)
                     for sub in child.children:
                         if sub.tag == "TITL":
                             obje["title"] = _extract_text_with_cont(sub)

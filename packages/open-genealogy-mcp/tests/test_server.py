@@ -52,6 +52,7 @@ def _fake_core() -> dict[str, Any]:
             diff_trees=lambda a, b, **kw: {"matched": [], "conflicts": [], "reference_year": kw.get("reference_year")},
             parse_genealogy_date=lambda raw: {"raw": raw, "year": 1850, "qualifier": "exact"},
         ),
+        "gedcom_writer": SimpleNamespace(export_gedcom_text=lambda tree, **kw: {"gedcom": tree.text, "warnings": []}),
         "privacy": SimpleNamespace(redact_tree=lambda tree, reference_year=None: tree.to_dict()),
         "gps": SimpleNamespace(evaluate_gps=lambda **kw: {"subject": kw["subject"], "gps_ready": True, "score_pct": 100}),
         "dna": SimpleNamespace(
@@ -98,8 +99,8 @@ def _fake_core() -> dict[str, Any]:
 def test_offline_tool_count_and_annotations() -> None:
     offline = build_tool_definitions(allow_online=False)
     online = build_tool_definitions(allow_online=True)
-    assert len(offline) == 18
-    assert len(online) == 19
+    assert len(offline) == 19
+    assert len(online) == 20
     assert all(t["annotations"]["readOnlyHint"] is True for t in offline)
     assert all(t["annotations"]["openWorldHint"] is False for t in offline)
     assert online[-1]["name"] == "archives_query_public"
@@ -261,6 +262,7 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
         ("gedcom_ahnentafel", {"gedcom_text": "0 HEAD\n0 TRLR\n", "xref": "@I1@", "format": "markdown"}),
         ("gedcom_export_atlas", {"gedcom_text": "0 HEAD\n0 TRLR\n", "root_xref": "@I1@"}),
         ("gedcom_export_atlas", {"gedcom_text": "0 HEAD\n0 TRLR\n", "include_html": False}),
+        ("gedcom_export_gedcom", {"gedcom_text": "0 HEAD\n0 TRLR\n"}),
         ("gedcom_search_people", {"gedcom_text": "0 HEAD\n0 TRLR\n", "query": "Doe", "reference_year": 2026}),
         ("gedcom_diff_trees", {"gedcom_text_a": "0 HEAD\n0 TRLR\n", "gedcom_text_b": "0 HEAD\n0 TRLR\n", "reference_year": 2026}),
         ("genealogy_parse_date", {"raw_date": "1850"}),
@@ -296,6 +298,7 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
     for name, payload in (
         ("gedcom_ahnentafel", {"gedcom_path": str(ged), "xref": "@I1@"}),
         ("gedcom_export_atlas", {"gedcom_path": str(ged)}),
+        ("gedcom_export_gedcom", {"gedcom_path": str(ged)}),
         ("vault_validate_markdown", {"vault_path": str(vault)}),
     ):
         r = srv_http.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": payload}})
@@ -406,7 +409,7 @@ def test_stdio_and_hardened_streamable_http(monkeypatch: pytest.MonkeyPatch) -> 
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read())
             assert body["id"] == 9
-            assert len(body["result"]["tools"]) == 18
+            assert len(body["result"]["tools"]) == 19
     finally:
         httpd.shutdown()
         httpd.server_close()

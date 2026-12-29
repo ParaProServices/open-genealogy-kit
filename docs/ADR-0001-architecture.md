@@ -31,7 +31,7 @@ We need an open-source genealogy toolkit that is:
 - Single CI validator (`scripts/validate_plugin.py`) verifies version parity, JSON schema compliance, skill frontmatter, and zero cross-host manifest collisions.
 
 ### 3. Read-Only & Offline by Default
-- All 17 core MCP tools are marked `readOnlyHint: true` and make zero network calls.
+- All 19 core MCP tools are marked `readOnlyHint: true` and make zero network calls. The GEDCOM writer returns text in memory through MCP. Only the CLI and Python file API publish a copy on disk.
 - [ADR-0002](ADR-0002-workspace.md) extends the local CLI with an optional private SQLite workspace. Stdio can read one operator-selected workspace. A second startup flag enables staging proposals only. The human decision commands have no MCP bindings.
 - Public archive queries (`archives_query_public`) are registered only when `--online` is passed at server startup and enforce strict HTTPS hostname allowlists + DNS-level private-IP blocking + response size/rate caps.
 

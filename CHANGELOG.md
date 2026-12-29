@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added [GEDCOM export](https://github.com/ParaProServices/open-genealogy-kit/issues/5) for a tree or branch in 5.5.1 and 7.0. The Python API, CLI and read-only MCP tool hide living and restricted people by default. Private transfers can retain vendor fields and citation details.
 - Added a three-command quickstart, a synthetic atlas tour and validation examples.
 - Added contributor guidance, issue forms, a pull request checklist and a [roadmap](docs/roadmap.md).
 - Added a Grok Bot walkthrough and CLI alternatives to the research skill and client installer.
