@@ -2,8 +2,8 @@
 
 All people are invented. A limit in seconds fails on a busy machine and passes on a fast one. So these tests compare
 an input with four times as much of the same kind: sound code needs about four times as much time or memory, and code
-that looks at every pair needs sixteen times as much. Every case failed before its fix, with the published code or
-with a first version of the fix.
+that looks at every pair needs sixteen times as much. The large export case also checks that both operations process the
+whole file.
 """
 
 from __future__ import annotations
@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import tempfile
 import time
+import timeit
 import tracemalloc
 import unittest
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -21,7 +23,7 @@ from unittest.mock import patch
 from open_genealogy import gedcom as gedcom_module
 from open_genealogy.atlas import build_atlas_payload
 from open_genealogy.epistemic import apply_atomic_delta
-from open_genealogy.gedcom import GedcomTree, diff_trees, parse_gedcom, validate_gedcom
+from open_genealogy.gedcom import GedcomTree, decode_gedcom, diff_trees, parse_gedcom, validate_gedcom
 from open_genealogy.pii_guard import check_zero_name_outbound, scan_text_for_pii
 from open_genealogy.privacy import redact_tree
 from open_genealogy.vault_validator import validate_markdown_vault
@@ -51,6 +53,11 @@ def seconds(work: Work) -> float:
     return min(runs)
 
 
+def cpu_seconds(work: Work) -> float:
+    """Large exports take long enough to measure CPU time. Exclude scheduling delays and cyclic GC pauses."""
+    return min(timeit.repeat(work, timer=time.process_time, repeat=3, number=1))
+
+
 def memory(work: Work) -> int:
     """The most memory that ``work`` held at one time, in bytes."""
     tracemalloc.start()
@@ -66,7 +73,7 @@ def answer(work: Work) -> int:
     return len(json.dumps(work()))
 
 
-NOISE = {seconds: 0.05, memory: 100_000, answer: 0}  # what a busy machine or a cache may add
+NOISE = {seconds: 0.05, cpu_seconds: 0.05, memory: 100_000, answer: 0}  # what a busy machine or a cache may add
 
 
 def word(i: int) -> str:
@@ -131,6 +138,49 @@ class GrowthTests(unittest.TestCase):
         small, large = measure(work_for(size)), measure(work_for(4 * size))
         limit = 8 * small + NOISE[measure]
         self.assertLess(large, limit, f"{measure.__name__}: {small} for {size}, {large} for {4 * size}")
+
+    def test_large_linked_exports(self) -> None:
+        """Measure validation and comparison separately, with file I/O and parsing outside both timers."""
+
+        @cache
+        def exports(size: int) -> tuple[GedcomTree, GedcomTree]:
+            lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "0 @S1@ SOUR", "1 TITL Synthetic register"]
+            for i in range(size // 2):
+                surname = f"/{word(i)}branch/"
+                lines.extend(person(2 * i, f"First {surname}", f"1 FAMS @F{i}@", "1 SOUR @S1@", born=1800, died=1860))
+                lines.extend(person(2 * i + 1, f"Second {surname}", f"1 FAMC @F{i}@", "1 SOUR @S1@", born=1830, died=1890))
+                lines.extend([f"0 @F{i}@ FAM", f"1 HUSB @I{2 * i}@", f"1 CHIL @I{2 * i + 1}@"])
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, "synthetic.ged")
+                path.write_text("\n".join([*lines, "0 TRLR"]), encoding="utf-8", newline="\n")
+                text = decode_gedcom(path.read_bytes())
+            # Identifiers belong to one export. Match the people even when every family and person is rekeyed.
+            return parse_gedcom(text), parse_gedcom(text.replace("@I", "@P").replace("@F", "@G"))
+
+        def validate(size: int) -> Work:
+            left, _ = exports(size)
+
+            def run() -> None:
+                report = validate_gedcom(left, reference_year=2026)
+                self.assertEqual(report["summary"]["individuals"], size)
+                self.assertEqual(report["summary"]["families"], size // 2)
+                self.assertFalse(report["issues"], report["summary"])
+
+            return run
+
+        def compare(size: int) -> Work:
+            left, right = exports(size)
+
+            def run() -> None:
+                result = diff_trees(left, right, reference_year=2026)
+                self.assertFalse(result["truncated"])
+                self.assertEqual(result["summary"]["matched_count"], size)
+
+            return run
+
+        for operation in (validate, compare):
+            with self.subTest(operation=operation.__name__):
+                self.assert_linear(cpu_seconds, operation, 2_500)  # 2,500 and 10,000 people
 
     def test_validation_of_namesakes(self) -> None:
         """1,000 people called John Smith made 499,500 issues."""
