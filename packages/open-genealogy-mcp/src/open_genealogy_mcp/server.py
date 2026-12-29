@@ -1041,7 +1041,7 @@ class GenealogyMCPServer:
             part = _part_of_lists(args)
         elif name == "workspace_questions_report":
             _check_allowed_keys(args, ("root_entity_id", "format", "living_cutoff"))
-            if "root_entity_id" in args:
+            if args.get("root_entity_id") is not None:
                 _require_str(args["root_entity_id"], "root_entity_id")
             cutoff = _require_int(args.get("living_cutoff", 110), "living_cutoff", 110)
             fmt = args.get("format", "markdown")
@@ -1054,7 +1054,7 @@ class GenealogyMCPServer:
             _require_str(args.get("reasoning"), "reasoning")
             if not isinstance(args.get("evidence_refs"), list) or not args["evidence_refs"]:
                 raise InvalidToolParamsError("Provide a non-empty list of evidence_refs.")
-            if "expected_revision" in args and not re.fullmatch(r"[a-f0-9]{16}", _require_str(
+            if args.get("expected_revision") is not None and not re.fullmatch(r"[a-f0-9]{16}", _require_str(
                 args["expected_revision"], "expected_revision"
             )):
                 raise InvalidToolParamsError("Use a workspace revision from workspace_summary.")

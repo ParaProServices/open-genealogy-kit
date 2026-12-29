@@ -191,3 +191,11 @@ def test_http_disables_both_registration_and_calls_even_after_construction(db):
         with pytest.raises(SystemExit) as exc:
             server.main([*args, "--enable-workspace-proposals"])
         assert exc.value.code == 2
+
+
+def test_optional_null_arguments_are_accepted(db):
+    srv = server.GenealogyMCPServer(workspace_path=db, enable_workspace_proposals=True)
+    report = srv.dispatch_tool("workspace_questions_report", {"root_entity_id": None, "format": "markdown"})
+    assert report["ok"] and report["redact_living"]
+    staged = srv.dispatch_tool("workspace_propose_edit", {**REQUEST, "expected_revision": None})
+    assert staged["ok"] and staged["proposal_id"] == "P000001"

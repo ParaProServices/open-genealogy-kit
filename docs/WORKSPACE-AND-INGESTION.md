@@ -4,7 +4,7 @@
 
 - On POSIX, initialization creates the file with mode `0600` and new directories with `0700`.
 - On Windows, `os.chmod(0o600)` cannot make the file owner-only. Use your private NTFS profile ACLs and BitLocker. Check who has access to the folder.
-- `init` returns a `privacy_notice` and, on Windows, a `windows_acl_note`. It refuses existing files. Workspace paths and SQLite sidecars must be free of symlinks and Windows junctions.
+- `init` returns a `privacy_notice` and, on Windows, a `windows_acl_note`. It refuses existing files. Existing linked parent directories (such as `/tmp` on macOS) are allowed and resolved before confirming the target stays local (outside Windows UNC/device paths), while linked workspace leaf files, newly created subdirectories and SQLite sidecars (`-wal`, `-shm`, `-journal`) are refused.
 
 ## Work alongside Gramps and webtrees
 
@@ -36,7 +36,9 @@ A verified external ID here means an offline check of a recognized identifier fo
 
 A linked record adds assertions to the same entity and keeps its own citations. The original canonical fields stay unchanged. Imported assertions start as candidates. `assertion_citations` links only direct evidence. An assertion without a direct citation points to the first record-level citation if one exists. The full set stays with the import record. No source is invented.
 
-Matching names or similar-sounding names with birth or death years within two years create `pending_review` pairs in `duplicate_resolutions`. Common placeholders such as `Living` are excluded. If `duplicate_candidates_truncated` is true, the comparison reached its 500-candidate limit for a record. The pending count may be incomplete.
+Matching names or similar-sounding names with birth or death years within two years create `pending_review` pairs in `duplicate_resolutions`. Common placeholders such as `Living` (including complete given-name placeholders like `Living /Smith/`, while preserving multi-word given names like `Private John /Smith/`) are excluded. If `duplicate_candidates_truncated` is true, the comparison reached either its 500-distinct-candidate limit for a record or the 5,000-pair per-import cap. The pending count may be incomplete.
+
+To protect against pathological parent-child explosions, a single import allows at most `max(50,000, 8 * individuals)` parent-child relationship edges and fails closed without committing if a file exceeds that cap.
 
 ## Record evidence and search coverage
 
@@ -137,7 +139,7 @@ Schema v1 uses Python's standard `sqlite3`, WAL mode, foreign keys and one `BEGI
 
 Each batch keeps a SHA-256 digest of the input bytes. Ordered records keep the original XREF, decoded text, nested nodes and record digest, including vendor tags. Assertions, citations and relationships reference their origins. [ADR-0002](ADR-0002-workspace.md) explains ledger compatibility, approval transactions and undo.
 
-`audit` verifies the entire SHA-256 chain even when showing only one page. SQLite triggers abort updates and deletes on `audit_events`. The chain detects accidental mutations or naive tampering with audit history. **Anyone with write access to the database file can rewrite the entire file and chain.** This provides no cryptographic non-repudiation or independent verification of the underlying facts.
+`audit` verifies the entire append-only `audit_events` SHA-256 hash chain and revision links before listing events, even when showing only one page. SQLite triggers abort updates and deletes on `audit_events`. The chain detects accidental mutations or naive tampering with audit history. **Anyone with write access to the database file can rewrite the entire file and chain.** This provides no cryptographic non-repudiation or independent verification of the underlying facts.
 
 `summary` returns counts and workspace metadata. `entities` withholds the name if any active record for that person is likely living or restricted. SQLite may create WAL sidecars when reading.
 

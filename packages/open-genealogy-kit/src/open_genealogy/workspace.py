@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import sqlite3
@@ -16,7 +17,7 @@ import tempfile
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from . import _workspace_research as research
@@ -38,6 +39,7 @@ WINDOWS_ACL_NOTE = (
     "profile ACLs and BitLocker. Keep the workspace outside shared or synced folders."
 )
 _GENESIS = "0" * 64
+_WINDOWS = os.name == "nt"
 
 # Records and facts belong to the batch that supplied them. A later import
 # can refer to an older entity without taking ownership of its canonical data.
@@ -204,14 +206,21 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _check_windows_path(raw: str, error_message: str) -> None:
+    """Reject Windows network/device paths and NTFS streams before Path() touches the OS."""
+    if not _WINDOWS:
+        return
+    norm = ntpath.normpath(raw)
+    if norm.startswith(("\\\\", "\\??\\")) or ":" in PureWindowsPath(raw).name:
+        raise ValueError(error_message)
+
+
 def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
     raw = str(db_path)
     if "\0" in raw or raw.replace("/", "\\").startswith(("\\\\", "\\??\\")):
         raise ValueError("Choose a local workspace file outside network and device paths.")
+    _check_windows_path(raw, "Choose a local workspace file outside network and device paths.")
     candidate_input = Path(db_path).expanduser()
-    norm_input = os.path.normpath(candidate_input)
-    if os.name == "nt" and (norm_input.startswith(("\\\\", "\\??\\")) or ":" in candidate_input.name):
-        raise ValueError("Choose a local workspace file outside network and device paths.")
     if candidate_input.suffix.lower() in (".ged", ".gedcom") or candidate_input.name == ":memory:":
         raise ValueError("Choose a separate SQLite workspace file.")
     if _is_link(candidate_input):
@@ -228,6 +237,10 @@ def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
     if missing and not create:
         raise ValueError("Workspace not found. Run workspace init first.")
     resolved_parent = cur.resolve(strict=True)
+    _check_windows_path(
+        str(resolved_parent),
+        "Choose a local workspace file outside network and device paths.",
+    )
     if not resolved_parent.is_dir():
         raise ValueError("The workspace and its sidecars must be regular files with a single link.")
     for segment in reversed(missing):
@@ -237,6 +250,10 @@ def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
         if create:
             resolved_parent.mkdir(mode=0o700, exist_ok=True)
     path = resolved_parent / candidate_input.name
+    _check_windows_path(
+        str(path),
+        "Choose a local workspace file outside network and device paths.",
+    )
     for suffix in ("", "-wal", "-shm", "-journal"):
         candidate = Path(str(path) + suffix)
         if _is_link(candidate):
@@ -271,11 +288,14 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
     raw = str(output)
     if "\0" in raw or raw.replace("/", "\\").startswith(("\\\\", "\\??\\")):
         raise ValueError("Choose a local report file.")
+    _check_windows_path(raw, "Choose a local report file.")
     path = Path(output).expanduser()
     if not path.name or ":" in path.name or path.name.rstrip(" .").lower().endswith((".ged", ".gedcom")):
         raise ValueError("Choose a separate local report file outside GEDCOM and device paths.")
     parent = path.parent.resolve(strict=True)
+    _check_windows_path(str(parent), "Choose a local report file.")
     target = parent / path.name
+    _check_windows_path(str(target), "Choose a local report file.")
     protected = {Path(str(workspace) + suffix) for suffix in ("", "-wal", "-shm", "-journal")}
     if target in protected or _is_link(target):
         raise ValueError("The report cannot replace the workspace, a sidecar, or a symlink.")
@@ -1017,6 +1037,17 @@ def undo_event(
             if row["state"] != "approved":
                 raise ValueError("The approval does not match its audit event.")
             apply_changes(db, inverse["changes"], event)
+            retired_entities = sorted({
+                c["entity_id"] for c in inverse["changes"]
+                if c["kind"] == "entity" and c["after"] is None
+            })
+            if retired_entities:
+                placeholders = ",".join("?" for _ in retired_entities)
+                db.execute(
+                    f"""UPDATE duplicate_resolutions SET active=0 WHERE active=1 AND ruling='pending_review'
+                       AND (entity_a IN ({placeholders}) OR entity_b IN ({placeholders}))""",
+                    (*retired_entities, *retired_entities),
+                )
             notes = [*json.loads(row["review_notes"]), note]
             db.execute(
                 "UPDATE proposals SET state='superseded',review_notes=? WHERE proposal_id=?", (_json(notes), proposal_id)

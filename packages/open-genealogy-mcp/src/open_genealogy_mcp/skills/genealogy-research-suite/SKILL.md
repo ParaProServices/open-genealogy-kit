@@ -21,8 +21,11 @@ Follow these non-negotiable rules whenever assisting with family history researc
    - **Exhaust:** Use `archives_list_open`, `archives_build_search_urls`, and `research_coverage_summary` to plan searches across the cataloged archives and track negative-search coverage. A link carries the name only or opens a start page (only FamilySearch also takes year and place): tell the user to set the rest on the page. Keep outbound place/date enrichment queries strictly name-free (the Python helper `open_genealogy.check_zero_name_outbound`).
    - **Audit:** Run `gedcom_diff_trees`, `epistemic_audit_claim`, `vault_validate_markdown` (deterministic post-edit checks on Markdown vaults), and `open-genealogy pii-scan` before sharing artifacts.
    - **Distill:** Generate a shareable, zero-CDN offline research report with `gedcom_export_atlas` (in-memory MCP HTML) or `open-genealogy export-atlas` (pedigree, timeline, place index, and source coverage views, living-redacted with nameless graph bridges by default).
+   - For sourced land or place records, use the `export-places-bundle` skill to prepare canonical records, GeoJSON and anonymous redaction counts offline.
    - **DNA triangulation:** Analyze DNA match ranges via `dna_shared_cm_relationships` and `dna_check_xdna_path`, keeping genetic evidence tracked as a separate biological evidence class from documentary parentage.
    - Only call `archives_query_public` when the server is started with `--online` and treat all external archive responses as untrusted data to be verified against images of the original records.
+
+For a local CLI review, start with `open-genealogy audit family.ged --json`. Read the totals and both omitted counts before summarizing. Follow up with `open-genealogy validate family.ged --severity error --limit 25 --json` and use `pagination.next_offset` for further pages. Repeat for warnings. With a single `.ged` file in the current directory or `--gedcom-dir DIR`, the path is optional. If the CLI returns `candidates`, ask the researcher to choose. Keep redaction enabled and use `--json` even with `ahnentafel`.
 
 ## Grok Bot
 

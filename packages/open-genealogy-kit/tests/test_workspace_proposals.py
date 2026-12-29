@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import closing
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -592,3 +593,51 @@ def test_entire_cli_review_flow_and_exit_codes(db, tmp_path, capsys):
         with pytest.raises(SystemExit) as exc:
             main(["workspace", *bad])
         assert exc.value.code == 2
+
+
+def test_write_questions_report_rejects_resolved_windows_unc_parent(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(ws, "_WINDOWS", True)
+    output = tmp_path / "questions.md"
+    real_resolve = Path.resolve
+
+    def resolve_to_unc(self, strict=False):
+        if self == output.parent:
+            return Path(r"\\server\share\dir")
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve_to_unc)
+    with pytest.raises(ValueError, match="local report"):
+        ws.write_questions_report(db, output, "rejected")
+    assert not output.exists()
+
+
+def test_undo_add_person_deactivates_pending_duplicates_referencing_retired_entity(db):
+    before_dupes = ws.workspace_summary(db)["counts"]["pending_duplicates"]
+    added = ws.propose_edit(
+        db,
+        {"operations": [{"op": "add_person", "changes": {"name": "Corwin /Quarry/", "birth_year": 1860, "death_year": 1920}}]},
+        reasoning="Add synthetic ancestor",
+        evidence_refs=["R000002"],
+    )
+    approved = ws.approve_proposal(db, added["proposal_id"], reviewer="Synthetic", reasoning="Verified source")
+    new_entity_id = added["dry_run_diff"]["added"][0]["entity_id"]
+    pair = tuple(sorted((SUBJECT, new_entity_id)))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            """INSERT INTO duplicate_resolutions
+               (res_id, entity_a, entity_b, source_detector, ruling, matching_facts_json,
+                conflicting_facts_json, event_id, active)
+               VALUES ('D900001', ?, ?, 'name', 'pending_review', '[]', '[]', ?, 1)""",
+            (pair[0], pair[1], approved["event_id"]),
+        )
+        conn.commit()
+    assert ws.workspace_summary(db)["counts"]["pending_duplicates"] == before_dupes + 1
+    undone = ws.undo_event(db, approved["event_id"], reviewer="Synthetic", reasoning="Withdraw premature person")
+    assert undone["ok"]
+    assert ws.workspace_summary(db)["counts"]["pending_duplicates"] == before_dupes
+    with closing(sqlite3.connect(db)) as conn:
+        active_for_retired = conn.execute(
+            "SELECT count(*) FROM duplicate_resolutions WHERE active=1 AND (entity_a=? OR entity_b=?)",
+            (new_entity_id, new_entity_id),
+        ).fetchone()[0]
+    assert active_for_retired == 0

@@ -145,8 +145,12 @@ def test_initialize_protocol_negotiation_and_resources() -> None:
     # Bundled skill resources
     res_list = srv.handle_request({"jsonrpc": "2.0", "id": 5, "method": "resources/list"})
     uris = [r["uri"] for r in res_list["result"]["resources"]]
-    assert len(uris) == 5
+    assert sorted(uris) == sorted(f"skill://{p.parent.name}/SKILL.md" for p in REPO_ROOT.glob("skills/*/SKILL.md"))
     assert "skill://genealogy-research-suite/SKILL.md" in uris
+    places = "skill://export-places-bundle/SKILL.md"
+    assert places in uris
+    resource = srv.handle_request({"jsonrpc": "2.0", "id": 51, "method": "resources/read", "params": {"uri": places}})
+    assert resource["result"]["contents"][0]["text"] == (REPO_ROOT / "skills/export-places-bundle/SKILL.md").read_text(encoding="utf-8")
 
     res_read = srv.handle_request(
         {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "skill://genealogy-research-suite/SKILL.md"}}
