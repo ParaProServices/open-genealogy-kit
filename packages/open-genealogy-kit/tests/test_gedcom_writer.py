@@ -797,6 +797,37 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("2 PLAC Fort Smith, Arkansas\n", text)
         self.assertIn("1 NOTE Mary Smith kept the Smith farm.\n", text)
 
+    def test_confidential_surname_keeps_open_given_name_and_renamed_given_matching_surname_redacts(self):
+        # A: Dead Mary /Jones/ with confidential alternate surname Mary /Smith/ keeps Mary open elsewhere.
+        raw_a = document(
+            "0 @I1@ INDI\n1 NAME Mary /Jones/\n1 NAME Mary /Smith/\n2 RESN confidential\n1 DEAT Y\n"
+            "0 @I2@ INDI\n1 NAME Arthur /Pendleton/\n1 DEAT Y\n"
+            "1 NOTE His wife Mary died in 1890.\n1 NOTE His daughter Mary married in 1880."
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(case="A", version=version):
+                text = export_gedcom_text(parse_gedcom(raw_a), gedcom_version=version)["gedcom"]
+                self.assertIn("1 NOTE His wife Mary died in 1890.\n", text)
+                self.assertIn("1 NOTE His daughter Mary married in 1880.\n", text)
+                self.assertNotIn("Smith", text)
+
+        # B: Living son Thomas renamed to Tomasz /Quill/ with dead John /Thomas/ elsewhere still redacts after kin word.
+        tree_b = parse_gedcom(document(
+            "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+            "1 NOTE His son Thomas lives at 12 Elm Street, Tulsa.\n"
+            "0 @I2@ INDI\n1 NAME Thomas /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+            "0 @I3@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1870\n1 DEAT Y\n"
+            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@"
+        ))
+        tree_b.individuals["@I2@"]["name"] = "Tomasz /Quill/"
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(case="B", version=version):
+                text = export_gedcom_text(tree_b, gedcom_version=version)["gedcom"]
+                self.assertNotIn("12 Elm Street", text)
+                self.assertNotIn("Tulsa", text)
+                self.assertNotIn("His son Thomas", text)
+                self.assertIn("1 NAME John /Thomas/", text)
+
     def test_withheld_alias_and_renamed_or_deleted_living_names_scrubbed_when_used_alone(self):
         raw_alias = document(
             "0 @D@ INDI\n1 NAME Public /Fable/\n1 NAME Willow /Fable/\n2 RESN confidential\n1 DEAT Y\n"

@@ -232,7 +232,7 @@ class _Redaction:
 
     def __init__(
         self, tree: GedcomTree, records: list[_Node], links: _FamilyLinks, year: int, lifespan: int, report: _Report,
-        withheld_names: set[str],
+        withheld_names: dict[str, set[str]],
     ) -> None:
         self.report = report
         self.links = links
@@ -273,7 +273,8 @@ class _Redaction:
                 public = GedcomTree(version=tree.version)
                 _read_records(public, [_public_part(node)])
                 shown = public.individuals[node.xref]
-                withheld_names.update(_names(people[node.xref]) - _names(shown))
+                for name in _names(people[node.xref]) - _names(shown):
+                    withheld_names.setdefault(name, set()).add(node.xref)
                 people[node.xref] = shown
         self.tree_scrubber = _TreeScrubber(
             people, links, set(self.stubs), year, lifespan, withheld_names=withheld_names
@@ -879,7 +880,7 @@ def export_gedcom_text(
 
     report = _Report()
     report.warn("parse_warnings", count=tree.warning_count)
-    withheld_names: set[str] = set()
+    withheld_names: dict[str, set[str]] = {}
     records = [_logical(node, report, redact_living) for node in _records(tree, withheld_names if redact_living else None)]
     branch = None
     privacy = None

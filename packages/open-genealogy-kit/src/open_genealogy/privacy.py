@@ -1132,9 +1132,11 @@ class _TreeScrubber:
                     shown_surnames.update(_name_parts(str(alt))[1])
         self.withheld_givens: set[str] = set()
         for name in withheld_names:
-            given_part = _name_parts(str(name))[0] or _name_words(str(name))
+            given_part = _name_parts(str(name))[0] or [w for w in _name_words(str(name)) if w not in shown_surnames]
+            owners = withheld_names[name] if isinstance(withheld_names, dict) else ()
             for word in given_part:
-                if word not in shown_surnames:
+                # A corrected surname does not withhold the given name that its owner still has.
+                if not owners or any(word not in self.given_names(xref) for xref in owners):
                     self.withheld_givens.update(_given_forms(word))
         self.all_hidden_givens.update(self.withheld_givens)
         self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens - shown_surnames
@@ -1188,7 +1190,7 @@ class _TreeScrubber:
         def is_near(word: str) -> bool:
             return word in self.withheld_givens or is_near_family(word)
 
-        shared_withheld = self.withheld_givens & self.shown_givens
+        shared_withheld = self.withheld_givens - self.unique_withheld_givens
         relatives = _LivingRelatives(
             is_near,
             lambda: {word for xref in subjects - self.hidden for word in self.given_names(xref)}

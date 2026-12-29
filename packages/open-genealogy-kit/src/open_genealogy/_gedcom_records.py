@@ -363,7 +363,7 @@ def _names(person: dict[str, Any]) -> set[str]:
     return {person.get("name") or "", *(person.get("alt_names") or [])} - {""}
 
 
-def _records(tree: GedcomTree, withheld_names: set[str] | None = None) -> Iterator[_Node]:
+def _records(tree: GedcomTree, withheld_names: dict[str, set[str]] | None = None) -> Iterator[_Node]:
     """Read one original projection at a time so edits require no second permanent copy of the tree."""
     known: set[str] = set()
     for name in set(_TABLES.values()):
@@ -392,7 +392,8 @@ def _records(tree: GedcomTree, withheld_names: set[str] | None = None) -> Iterat
         _read_records(baseline, [raw])
         old = getattr(baseline, table)[raw.xref]
         if withheld_names is not None and raw.tag == "INDI":
-            withheld_names.update(_names(old) - _names(records.get(raw.xref, {})))
+            for name in _names(old) - _names(records.get(raw.xref, {})):
+                withheld_names.setdefault(name, set()).add(raw.xref)
         if raw.xref not in records:
             continue
         current = records[raw.xref]
