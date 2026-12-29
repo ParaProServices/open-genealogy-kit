@@ -538,9 +538,32 @@ def test_every_command_of_the_kit_quickstart_runs(tmp_path, monkeypatch):
     assert [command for command in commands if cli.main(command.split()) != 0] == []
 
 
+def test_places_skill_example_exports_its_unlocated_record(tmp_path, monkeypatch):
+    text = (ROOT / "skills/export-places-bundle/SKILL.md").read_text(encoding="utf-8")
+    ledger = re.search(r"```json\n(.*?)\n```", text, re.S)[1]
+    command = re.search(r"^open-genealogy (export-places-bundle .+)$", text, re.M)[1]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ledger.json").write_text(ledger, encoding="utf-8")
+    assert cli.main(command.split()) == 0
+    bundle = tmp_path / "places-bundle"
+    (feature,) = json.loads((bundle / "places.geojson").read_bytes())["features"]
+    assert feature["geometry"] is None and feature["properties"]["geometry_origin"] is None
+    original = json.loads(ledger)["records"][0]
+    assert feature["properties"]["record_id"] == original["record_id"]
+    assert json.loads((bundle / "records.json").read_bytes()) == {original["record_id"]: original["record"]}
+    assert json.loads((bundle / "redaction_report.json").read_bytes())["held_back_count"] == 0
+
+
 def test_documents_give_the_real_numbers():
     listing = GenealogyMCPServer().handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    tools = len(listing["result"]["tools"])
+    tools = [tool["name"] for tool in listing["result"]["tools"]]
+    contract = (ROOT / "docs/INTERFACE-CONTRACT.md").read_text(encoding="utf-8")
+    assert f"{len(tools)} offline read-only tools" in contract
+    assert sorted(re.findall(r"^\d+\. `(\w+)` \(offline", contract, re.M)) == sorted(tools)
+    # Check the released tool table and both of its counts separately from unreleased tools.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"({tools} Offline Read-Only + 1 Opt-In" in readme
-    assert f"{tools} read-only tools" in (ROOT / "packages" / NAME / "README.md").read_text(encoding="utf-8")
+    released = re.findall(r"^\| `(\w+)` \| Yes \|", readme, re.M)
+    additions = re.findall(r"^\d+\. `(\w+)` \(offline, new since 0\.1\.1\)", contract, re.M)
+    assert sorted(released + additions) == sorted(tools)
+    assert f"({len(released)} Offline Read-Only + 1 Opt-In" in readme
+    assert f"{len(released)} read-only tools" in (ROOT / "packages" / NAME / "README.md").read_text(encoding="utf-8")

@@ -771,6 +771,7 @@ def test_a_text_that_is_no_tree_is_refused_and_not_taken_for_an_empty_one(text):
         ("gedcom_validate", {}),
         ("gedcom_parse_summary", {}),
         ("gedcom_export_atlas", {}),
+        ("gedcom_export_gedcom", {}),
         ("gedcom_search_people", {"query": "Example"}),
         ("gedcom_trace_lineage", {"xref": "@I1@"}),
         ("gedcom_ahnentafel", {"xref": "@I1@"}),
@@ -796,7 +797,7 @@ def test_every_tool_has_a_title_for_people():
     # Anthropic's directory asks for it (Software Directory Policy, 5.E), and clients show it in place of the name.
     tools = server.build_tool_definitions(True)
     titles = [tool.get("title", "") for tool in tools]
-    assert all(titles) and len(set(titles)) == len(tools) == 18
+    assert all(titles) and len(set(titles)) == len(tools) == 20
     assert not any("_" in title or len(title) > 40 for title in titles)
     assert [tool["annotations"].get("title") for tool in tools] == titles
 
@@ -822,8 +823,10 @@ def made_up_tree(people, place="Kent"):
         ("gedcom_parse_summary", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_validate", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_export_atlas", {"gedcom_text": made_up_tree(2000)}),
+        ("gedcom_export_gedcom", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_search_people", {"gedcom_text": made_up_tree(2000), "query": "Ann"}),
         ("gedcom_diff_trees", {"gedcom_text_a": made_up_tree(2000), "gedcom_text_b": made_up_tree(2000, "Sussex")}),
+        ("archives_list_open", {}),
         ("vault_validate_markdown", {}),
     ],
 )
@@ -837,6 +840,20 @@ def test_an_answer_about_an_ordinary_tree_fits_into_a_chat_app(name, arguments, 
     result = srv.handle_request(tool(name, arguments))["result"]
     assert result["isError"] is False
     assert len(json.dumps(result)) < CHAT_APP_LIMIT
+
+
+def test_a_long_land_transcription_does_not_crowd_out_the_audit():
+    srv = server.GenealogyMCPServer()
+    srv.negotiated_protocol = "2025-11-25"
+    parcel = "1 PROP PLSS: T10N R3E Sec 7\n" + "2 CONT More text in the transcription.\n" * 2500
+    tree = made_up_tree(2).replace("0 TRLR", parcel + "0 TRLR")
+    result = srv.handle_request(tool("gedcom_validate", {"gedcom_text": tree}))["result"]
+    assert len(json.dumps(result)) < CHAT_APP_LIMIT
+    report = result["structuredContent"]
+    assert report["issues"][0]["code"] == "birth_after_death"
+    desc = report["land_events"][0]["legal_land_description"]
+    assert desc["section"] == 7 and "raw" not in desc
+    assert "open-genealogy validate" in desc["raw_left_out"]
 
 
 def test_long_lists_can_be_read_part_by_part():

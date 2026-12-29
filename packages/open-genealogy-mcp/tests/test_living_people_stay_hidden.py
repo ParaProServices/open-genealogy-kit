@@ -111,6 +111,8 @@ def calls(text, **options):
         yield "gedcom_ahnentafel", {**one, "xref": xref, "format": "markdown"}
         yield "gedcom_export_atlas", {**one, "root_xref": xref, "include_html": True}
     yield "gedcom_export_atlas", {**one, "include_html": False}
+    for version in ("5.5.1", "7.0"):
+        yield "gedcom_export_gedcom", {**one, "gedcom_version": version}
     for words in (ONE, TWO):
         for query in words.values():
             yield "gedcom_search_people", {**one, "query": query}
@@ -175,6 +177,7 @@ def test_control_without_redaction_the_same_comparison_finds_the_living():
         "gedcom_trace_lineage",
         "gedcom_ahnentafel",
         "gedcom_export_atlas",
+        "gedcom_export_gedcom",
         "gedcom_search_people",
     }
 

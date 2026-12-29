@@ -1,0 +1,19 @@
+0 HEAD
+1 SOUR FamilySearch
+1 GEDC
+2 VERS 7.0
+0 @I90@ INDI
+1 NAME Rune /Other/
+1 EXID ZZZZ-ZZ1
+2 TYPE https://www.familysearch.org/ark:/61903/4:1:ZZZZ-ZZ1
+1 BIRT
+2 DATE 1882
+2 SOUR @S9@
+3 PAGE Fictional folio 1
+0 @I91@ INDI
+1 NAME Echo /Example/
+1 EXID https://familysearch.org/ark:/61903/4:1:ZZZZ-ZZ2
+1 DEAT Y
+0 @S9@ SOUR
+1 TITL Example volume
+0 TRLR

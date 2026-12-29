@@ -19,6 +19,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .land_records import _legal_land_description
 from .privacy import (
     _cited_sources,
     _effective_reference_year,
@@ -89,7 +90,7 @@ _NEGATIVE_MARKERS = frozenset({"N", "NO", "FALSE"})
 # Kind of family, then rank within the kind. A family whose kind the file does not state counts as a birth family.
 _PEDI_RANK = {"birth": (0, 0), "": (0, 1), "sealing": (1, 0), "adopted": (2, 0), "foster": (3, 0)}
 _VITAL_TAGS = frozenset({"BIRT", "CHR", "BAPM", "DEAT", "BURI", "CREM"})
-_OTHER_EVENT_TAGS = frozenset({"RESI", "OCCU", "CENS", "IMMI", "EMIG", "NATU", "PROB", "WILL", "EVEN", "NO"})
+_OTHER_EVENT_TAGS = frozenset({"PROP", "RESI", "OCCU", "CENS", "IMMI", "EMIG", "NATU", "PROB", "WILL", "EVEN", "NO"})
 # Tags for other names of a person: 5.5.1, 7.0, PAF, Ancestral Quest and Brother's Keeper. A single word is a surname
 # in the first set (married, birth, adopted, farm, soldier, census name) and a given name in the second.
 _SURNAME_VARIANT_TAGS = frozenset({"_MARNM", "_MARN", "_BIRN", "_ADPN", "_FARN", "_SLDN", "_CENN"})
@@ -125,6 +126,8 @@ _PRIVATE_FLAG_TAGS = frozenset({"_PRIVATE", "__PRIVATE"})
 _PRIVATE_MARK_RE = re.compile("RESN|_PRIVATE", re.IGNORECASE)
 
 _CALENDAR_551_RE = re.compile(r"^@#([^@]*)@\s*")
+_CALENDAR_ESCAPE_551 = r"@#D(?:JULIAN|FRENCH R|HEBREW|GREGORIAN|ROMAN|UNKNOWN)@"
+_ESCAPED_AT_551_RE = re.compile(_CALENDAR_ESCAPE_551 + r"|@@", re.I)
 _CALENDAR_70_RE = re.compile(r"^(GREGORIAN|JULIAN|FRENCH_R|HEBREW)\s+", re.IGNORECASE)
 # Only CR and LF end a line. str.splitlines() also breaks at U+2028, U+0085, VT and FF, which are plain text.
 _LINE_BREAK_RE = re.compile(r"\r\n|\n\r|\r|\n")
@@ -165,6 +168,11 @@ class GedcomTree:
     warnings: list[str] = field(default_factory=list)
     warning_count: int = 0
     renamed_xrefs: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    # The writer needs the ordered records, including fields omitted from the public view.
+    # All three point into the same tree. None belongs in reports, repr or equality.
+    raw_nodes: list[_Node] = field(default_factory=list, repr=False, compare=False)
+    raw_by_xref: dict[str, _Node] = field(default_factory=dict, repr=False, compare=False)
+    raw_header: _Node | None = field(default=None, repr=False, compare=False)
 
     def warn(self, message: str) -> None:
         """Record that a part of the file could not be read.
@@ -492,10 +500,10 @@ def _parse_name(raw_name: str, name_node: _Node) -> tuple[str, str, str]:
     givn = ""
     surn = ""
     for child in name_node.children:
-        if child.tag == "GIVN" and child.value.strip():
-            givn = child.value.strip()
-        elif child.tag == "SURN" and child.value.strip():
-            surn = child.value.strip()
+        if child.tag == "GIVN":
+            givn = _extract_text_with_cont(child) or givn
+        elif child.tag == "SURN":
+            surn = _extract_text_with_cont(child) or surn
 
     slash_m = re.search(r"/([^/]*)/", raw_name)
     if slash_m:
@@ -601,7 +609,7 @@ def _parse_event(node: _Node) -> dict[str, Any]:
     val_upper = val_clean.upper()
     # A source or note alone does not say that the event happened (5.5.1 EVENT_DETAIL, 7.0 section 3.3.1).
     substantiated = node.tag != "NO" and (val_upper == "Y" or bool(date_raw) or bool(place))
-    return {
+    event = {
         "tag": node.tag,
         "value": val_clean,
         "date": date_raw,
@@ -613,6 +621,11 @@ def _parse_event(node: _Node) -> dict[str, Any]:
         "restriction": _restriction(node),
         "occurred": substantiated and val_upper not in _NEGATIVE_MARKERS,
     }
+    if node.tag in ("PROP", "RESI"):
+        description = _legal_land_description(val_clean, notes)
+        if description:
+            event["legal_land_description"] = description
+    return event
 
 
 def _keep_preferred(record: dict[str, Any], key: str, event: dict[str, Any]) -> None:
@@ -630,7 +643,7 @@ def _first_year(events: list[dict[str, Any]], *tags: str) -> int | None:
 
 def _pointers(node: _Node, tag: str) -> list[str]:
     """Distinct pointers of all ``tag`` lines directly under ``node``, in file order."""
-    values = (child.value.strip() for child in node.children if child.tag == tag)
+    values = (child.value.strip() for child in node.children if child.tag == tag and not child.escaped_at)
     return list(dict.fromkeys(v for v in values if _POINTER_RE.fullmatch(v) and v != "@VOID@"))
 
 
@@ -832,6 +845,8 @@ def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list
     for node in nodes:
         if node.xref and not _NAMEABLE_XREF_RE.fullmatch(node.xref):
             node.xref = neutral(node.xref, node.line)
+        if node.escaped_at:  # a literal "@..." remains text even if it spells a declared identifier
+            continue
         value = node.value.strip()
         # Two cheap tests first, so that the common line -- a tag read as text, holding prose -- costs
         # a set lookup and no regex. A member of "declared" is already known not to be nameable, so the
@@ -852,12 +867,8 @@ def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list
     return warnings, {_xref_key(old): new for old, new in renamed.items()}
 
 
-def parse_gedcom(  # noqa: C901 - Keep level recovery and private records in sync.
-    text: str,
-    *,
-    max_bytes: int = MAX_GEDCOM_BYTES,
-) -> GedcomTree:
-    """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
+def _parse_nodes(text: str, max_bytes: int) -> tuple[GedcomTree, list[_Node]]:  # noqa: C901 - Keep level recovery and private records in sync.
+    """Read ordered nodes with their original identifiers, before preparing a public tree."""
     if not isinstance(text, str):
         raise TypeError("GEDCOM input must be a string")
     if len(text.encode("utf-8")) > max_bytes:
@@ -875,14 +886,7 @@ def parse_gedcom(  # noqa: C901 - Keep level recovery and private records in syn
         if m:
             value = m.group("value") or ""
             escaped_at = value.startswith("@@")
-            node = _Node(
-                int(m.group("level")),
-                m.group("tag").upper(),
-                value[1:] if escaped_at else value,
-                m.group("xref") or "",
-                escaped_at,
-                line_no,
-            )
+            node = _Node(int(m.group("level")), m.group("tag").upper(), value, m.group("xref") or "", escaped_at, line_no)
         else:
             tree.warn(f"Line {line_no}: could not parse GEDCOM line")
             broken = _BROKEN_LINE_RE.match(line)
@@ -919,13 +923,29 @@ def parse_gedcom(  # noqa: C901 - Keep level recovery and private records in syn
                         if sub.tag == "VERS" and sub.value.strip():
                             tree.version = sub.value.strip()
 
-    if "@@" in text and not tree.version.startswith("7"):  # 5.5.1 doubles every "@", 7.0 only a leading one
+    if "@@" in text:  # Decode just once. 5.5.1 doubles every "@", 7.0 only a leading one.
+        version7 = tree.version.startswith("7")
         pending = list(root_nodes)
         while pending:
             node = pending.pop()
-            node.value = node.value.replace("@@", "@")
+            if version7:
+                if node.escaped_at:
+                    node.value = node.value[1:]
+            elif "@@" in node.value:
+                # Two adjacent calendar escapes share a boundary spelled "@@".
+                # Read each complete escape before interpreting literal at-signs.
+                if "@#" in node.value:
+                    node.value = _ESCAPED_AT_551_RE.sub(lambda m: "@" if m[0] == "@@" else m[0], node.value)
+                else:
+                    node.value = node.value.replace("@@", "@")
             pending.extend(node.children)
 
+    return tree, root_nodes
+
+
+def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
+    """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
+    tree, root_nodes = _parse_nodes(text, max_bytes)
     # Before any record is read, so that every reader of these nodes -- this one and the public
     # re-read below -- files each record under the same name.
     warnings, tree.renamed_xrefs = _rename_odd_identifiers(root_nodes, tree.version)
@@ -933,6 +953,10 @@ def parse_gedcom(  # noqa: C901 - Keep level recovery and private records in syn
         tree.warn(warning)
 
     _read_records(tree, root_nodes)
+    # _read_records also assigns identifiers to anonymous records.
+    tree.raw_nodes = root_nodes
+    tree.raw_by_xref = {node.xref: node for node in root_nodes if node.xref}
+    tree.raw_header = next((node for node in root_nodes if node.tag == "HEAD"), None)
     if _PRIVATE_MARK_RE.search(text):
         public = GedcomTree(version=tree.version)
         _read_records(public, list(map(_public_part, root_nodes)))
@@ -1029,8 +1053,8 @@ def _read_records(  # noqa: C901 - The tag dispatch is shared by the full and pu
                 elif child.tag == "OBJE":
                     files = [child] if child.value.strip() else [sub for sub in child.children if sub.tag == "FILE"]
                     person["media"] += [ref for ref in map(_extract_text_with_cont, files) if ref and ref != "@VOID@"]
-                elif child.tag == "EXID":
-                    person["external_ids"].append(child.value.strip())
+                elif child.tag in ("EXID", "_EXID"):
+                    person["external_ids"].append(_extract_text_with_cont(child))
                 elif child.tag in _OTHER_EVENT_TAGS:
                     person["events"].append(_parse_event(child))
             names += _name_variants(node, person["given_name"], person["surname"])
@@ -1065,10 +1089,12 @@ def _read_records(  # noqa: C901 - The tag dispatch is shared by the full and pu
                     fam_events.append(ev)
                     if ev["value"].upper() not in _NEGATIVE_MARKERS:
                         _keep_preferred(fam, "marriage" if child.tag == "MARR" else "divorce", ev)
+                elif child.tag == "RESI":
+                    fam.setdefault("events", []).append(_parse_event(child))
                 elif child.tag in ("NOTE", "SNOTE"):
                     fam["notes"].append(_extract_text_with_cont(child))
             unused_events = [ev for ev in fam_events if ev is not fam["marriage"] and ev is not fam["divorce"]]
-            fam["sources"] = _record_sources(node, ("MARR", "DIV"), unused_events)
+            fam["sources"] = _record_sources(node, ("MARR", "DIV", "RESI"), unused_events)
             tree.families[node.xref] = fam
 
         elif node.tag == "SOUR":
@@ -1089,7 +1115,7 @@ def _read_records(  # noqa: C901 - The tag dispatch is shared by the full and pu
                 elif child.tag == "PUBL":
                     sour["publication"] = _extract_text_with_cont(child)
                 elif child.tag == "REPO":
-                    sour["repository"] = child.value.strip()
+                    sour["repository"] = _extract_text_with_cont(child)
                 elif child.tag in ("NOTE", "SNOTE"):
                     sour["notes"].append(_extract_text_with_cont(child))
             tree.sources[node.xref] = sour
@@ -1101,7 +1127,7 @@ def _read_records(  # noqa: C901 - The tag dispatch is shared by the full and pu
             obje: dict[str, Any] = {"xref": node.xref, "file": "", "title": ""}
             for child in node.children:
                 if child.tag == "FILE":
-                    obje["file"] = child.value.strip()
+                    obje["file"] = _extract_text_with_cont(child)
                     for sub in child.children:
                         if sub.tag == "TITL":
                             obje["title"] = _extract_text_with_cont(sub)
@@ -1210,6 +1236,18 @@ def _year_range(value: Any) -> tuple[float, float] | None:
     return int(years[0]) if years and _PLAIN_DATE_RE.fullmatch(text) else -math.inf, latest
 
 
+def _land_events(records: dict[str, dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for xref, record in records.items():
+        for event in record.get("events") or []:
+            if isinstance(event, dict) and event.get("tag") in ("PROP", "RESI") and event.get("legal_land_description"):
+                yield {
+                    "xref": xref,
+                    "tag": event["tag"],
+                    "legal_land_description": dict(event["legal_land_description"]),
+                    "source_count": len(event.get("sources") or []),
+                }
+
+
 def validate_gedcom(  # noqa: C901 - Run relationship and date checks against the same privacy view.
     tree: GedcomTree,
     *,
@@ -1226,6 +1264,7 @@ def validate_gedcom(  # noqa: C901 - Run relationship and date checks against th
     """
     redact_living = redact_living is not False
     ref_year = _effective_reference_year(reference_year)
+    original = tree
     hidden: set[str] = set()
     undated: set[str] = set()  # people whose years must not be named
     private_families: set[str] = set()
@@ -1446,7 +1485,7 @@ def validate_gedcom(  # noqa: C901 - Run relationship and date checks against th
 
     errors = sum(1 for item in issues if item["severity"] == "error")
     warnings = sum(1 for item in issues if item["severity"] == "warning")
-    return {
+    report = {
         "ok": errors == 0,
         "summary": {
             "individuals": len(tree.individuals),
@@ -1457,6 +1496,14 @@ def validate_gedcom(  # noqa: C901 - Run relationship and date checks against th
         },
         "issues": issues,
     }
+    # Unlike issue messages, land descriptions contain free text. Use the same
+    # cross-person scrub as parse, only when there are descriptions to report.
+    if any(_land_events(tree.individuals)) or any(_land_events(tree.families)):
+        view = redact_tree(original, ref_year, max_lifespan) if redact_living else tree.to_dict()
+        events = [*_land_events(view["individuals"]), *_land_events(view["families"])]
+        if events:
+            report["land_events"] = events
+    return report
 
 
 def _summary(view: dict[str, Any]) -> dict[str, Any]:

@@ -58,6 +58,7 @@ def _fake_core() -> dict[str, Any]:
             diff_trees=lambda a, b, **kw: {"matched": [], "conflicts": [], "reference_year": kw.get("reference_year")},
             parse_genealogy_date=lambda raw: {"raw": raw, "year": 1850, "qualifier": "exact"},
         ),
+        "gedcom_writer": SimpleNamespace(export_gedcom_text=lambda tree, **kw: {"gedcom": tree.text, "warnings": []}),
         "privacy": SimpleNamespace(redact_tree=lambda tree, reference_year=None: tree.to_dict()),
         "gps": SimpleNamespace(evaluate_gps=lambda **kw: {"subject": kw["subject"], "gps_ready": True, "score_pct": 100}),
         "dna": SimpleNamespace(
@@ -67,6 +68,7 @@ def _fake_core() -> dict[str, Any]:
         "citations": SimpleNamespace(
             format_citation=lambda source_type, fields: {"source_type": source_type, "footnote": "1900 U.S. census"}
         ),
+        "land_records": SimpleNamespace(build_land_search_links=lambda **kw: {"query": kw, "urls": []}),
         "archives": SimpleNamespace(
             list_open_archives=lambda **kw: {"archives": [{"id": "nara_catalog"}]},
             build_archive_search_urls=lambda **kw: {"surname": kw["surname"], "urls": ["https://catalog.archives.gov"]},
@@ -120,8 +122,8 @@ def _fake_core() -> dict[str, Any]:
 def test_offline_tool_count_and_annotations() -> None:
     offline = build_tool_definitions(allow_online=False)
     online = build_tool_definitions(allow_online=True)
-    assert len(offline) == 17
-    assert len(online) == 18
+    assert len(offline) == 19
+    assert len(online) == 20
     assert all(t["annotations"]["readOnlyHint"] is True for t in offline)
     assert all(t["annotations"]["openWorldHint"] is False for t in offline)
     assert online[-1]["name"] == "archives_query_public"
@@ -178,8 +180,14 @@ def test_initialize_protocol_negotiation_and_resources() -> None:
     # Bundled skill resources
     res_list = srv.handle_request({"jsonrpc": "2.0", "id": 5, "method": "resources/list"})
     uris = [r["uri"] for r in res_list["result"]["resources"]]
-    assert len(uris) == 5
+    assert sorted(uris) == sorted(f"skill://{p.parent.name}/SKILL.md" for p in REPO_ROOT.glob("skills/*/SKILL.md"))
     assert "skill://genealogy-research-suite/SKILL.md" in uris
+    places = "skill://export-places-bundle/SKILL.md"
+    assert places in uris
+    resource = srv.handle_request({"jsonrpc": "2.0", "id": 51, "method": "resources/read", "params": {"uri": places}})
+    assert resource["result"]["contents"][0]["text"] == (REPO_ROOT / "skills/export-places-bundle/SKILL.md").read_text(
+        encoding="utf-8"
+    )
 
     res_read = srv.handle_request(
         {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "skill://genealogy-research-suite/SKILL.md"}}
@@ -339,7 +347,7 @@ def test_gedcom_path_security_guards(tmp_path: Path) -> None:
     assert res_http["error"]["code"] == -32602
 
 
-def test_all_18_tools_dispatch(tmp_path: Path) -> None:
+def test_all_tools_dispatch(tmp_path: Path) -> None:
     ged = tmp_path / "sample.ged"
     ged.write_text("0 HEAD\n0 TRLR\n", encoding="utf-8")
     vault = tmp_path / "vault"
@@ -354,6 +362,7 @@ def test_all_18_tools_dispatch(tmp_path: Path) -> None:
         ("gedcom_ahnentafel", {"gedcom_text": "0 HEAD\n0 TRLR\n", "xref": "@I1@", "format": "markdown"}),
         ("gedcom_export_atlas", {"gedcom_text": "0 HEAD\n0 TRLR\n", "root_xref": "@I1@"}),
         ("gedcom_export_atlas", {"gedcom_text": "0 HEAD\n0 TRLR\n", "include_html": False}),
+        ("gedcom_export_gedcom", {"gedcom_text": "0 HEAD\n0 TRLR\n"}),
         ("gedcom_search_people", {"gedcom_text": "0 HEAD\n0 TRLR\n", "query": "Doe", "reference_year": 2026}),
         (
             "gedcom_diff_trees",
@@ -364,6 +373,7 @@ def test_all_18_tools_dispatch(tmp_path: Path) -> None:
         ("dna_shared_cm_relationships", {"shared_cm": 850}),
         ("dna_check_xdna_path", {"path": ["F", "M", "F"]}),
         ("citation_format", {"source_type": "census", "fields": {"year": 1900}}),
+        ("land_search_links", {"surname": "Doe", "state": "OK"}),
         ("archives_list_open", {"region": "US"}),
         ("archives_build_search_urls", {"surname": "Doe"}),
         (
@@ -419,6 +429,7 @@ def test_all_18_tools_dispatch(tmp_path: Path) -> None:
     for name, payload in (
         ("gedcom_ahnentafel", {"gedcom_path": str(ged), "xref": "@I1@"}),
         ("gedcom_export_atlas", {"gedcom_path": str(ged)}),
+        ("gedcom_export_gedcom", {"gedcom_path": str(ged)}),
         ("vault_validate_markdown", {"vault_path": str(vault)}),
     ):
         r = srv_http.handle_request(
@@ -542,7 +553,7 @@ def test_stdio_and_hardened_streamable_http(monkeypatch: pytest.MonkeyPatch) -> 
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read())
             assert body["id"] == 9
-            assert len(body["result"]["tools"]) == 17
+            assert len(body["result"]["tools"]) == 19
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -104,6 +104,7 @@ jobs:
       - name: Run the installed wheels outside the source tree
         run: |
           python -m pip install --force-reinstall --no-index --find-links dist open-genealogy-mcp
+          python -m pip check
           cd "$RUNNER_TEMP"
           python - <<'PY'
           from importlib.resources import files
@@ -115,4 +116,23 @@ jobs:
           PY
           open-genealogy archives list | grep -c wikitree_api
           echo '{"jsonrpc":"2.0","id":1,"method":"resources/list"}' | open-genealogy-mcp | grep -c skill://gps-proof-argument/SKILL.md
+          open-genealogy demo --output-dir example --json > demo.json
+          open-genealogy doctor --json > doctor.json
+          open-genealogy audit --gedcom-dir example --json > audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          demo, doctor, audit = (json.loads(Path(name).read_text(encoding="utf-8")) for name in ("demo.json", "doctor.json", "audit.json"))
+          assert doctor["ok"] and doctor["mcp_startup"] == "ok", doctor
+          assert doctor["data"]["open_archives.json"] and doctor["data"]["shared_cm_v4.json"]
+          assert demo["ok"] and demo["redact_living"] and Path(demo["sample_path"]).is_file()
+          assert audit["summary"] == demo["audit"]["summary"]
+          assert audit["summary"]["individuals"] == doctor["data"]["sample.ged"] == 6
+          atlas = Path(demo["output_path"]).read_text(encoding="utf-8")
+          assert "Living-Person Redaction: ON" in atlas and "Clara" not in atlas
+          PY
+          # An overlapping console script would disappear when either wheel is removed.
+          python -m pip uninstall -y open-genealogy-mcp
+          open-genealogy doctor --json | python -c 'import json, sys; assert json.load(sys.stdin)["mcp_startup"] == "not_installed"'
         shell: bash

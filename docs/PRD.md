@@ -1,4 +1,4 @@
-# PRD: `open-genealogy-kit` — Open-Source Genealogy Research Toolkit, Read-Only MCP Server & Universal Multi-Bot Plugin
+# PRD: `open-genealogy-kit` — Open-Source Genealogy Research Toolkit, MCP Server & Universal Multi-Bot Plugin
 
 - **Status:** v0.1.0
 - **Maintainers:** ParaProServices Open Source Engineering
@@ -13,7 +13,7 @@ Genealogists and everyday families increasingly ask AI assistants (Grok Bot, Mus
 3. **Living-person PII leaks** (users paste raw GEDCOMs containing living relatives into cloud chats without redaction).
 4. **Fragmented paywalled lock-in & plugin friction** (users lack a single, one-click open-source toolkit that connects them to free global public archives across every major AI assistant).
 
-**Goal:** Build and verify an enterprise-grade, privacy-first, pure-Python stdlib genealogy toolkit (`open-genealogy-kit`), thin read-only MCP server (`open-genealogy-mcp`), and universal multi-host plugin layer installable in minutes across all 9+ major AI platforms.
+**Goal** — Build a privacy-first Python standard-library toolkit (`open-genealogy-kit`), a thin MCP server that is read-only by default (`open-genealogy-mcp`), and a universal multi-host plugin layer.
 
 ## 2. Target Platforms & Packaging Strategy
 
@@ -35,13 +35,15 @@ Genealogists and everyday families increasingly ask AI assistants (Grok Bot, Mus
 ```mermaid
 flowchart LR
     U[User / Family Researcher] --> B["AI Host: Grok / Muse / Claude / ChatGPT / Gemini / Hermes / OpenClaw / OpenBot / Cursor"]
-    B -->|stdio or opt-in Streamable HTTP| M["open-genealogy-mcp (Read-Only MCP Server)"]
+    B -->|stdio or opt-in Streamable HTTP| M["open-genealogy-mcp (read-only by default)"]
     M --> C["open-genealogy-kit (Pure Python Stdlib Core)"]
-    C --> G["gedcom.py + privacy.py (5.5.1/7.0 Parser, Validator, Diff, 110yr Living Redaction)"]
+    C --> G["gedcom.py + gedcom_writer.py + privacy.py (5.5.1/7.0 Parser, Writer, Validator, Diff, 110yr Living Redaction)"]
     C --> P["gps.py + citations.py (Ledger Check for GPS Components 1-4, Conflict Check, Evidence Explained-Style Citations)"]
     C --> D["dna.py (Shared cM v4 Probabilities + X-DNA Inheritance Check)"]
     C --> A["archives.py (Offline Global Archive Registry + Opt-In SSRF-Hardened Public Queries)"]
     C --> V["ahnentafel.py + atlas.py + epistemic.py + vault_validator.py + pii_guard.py (Ancestor Slots, HTML Atlas, Claim Grading, Vault and Privacy Checks)"]
+    U -->|local CLI review| W["Optional private SQLite workspace"]
+    M -.->|stdio with workspace flag| W
     A -. "--online opt-in + HTTPS allowlist + private-IP block" .-> PUB["Verified Free Global Public Archives (LoC, Open Archives NL, WikiTree, Wikidata)"]
 ```
 
@@ -60,16 +62,25 @@ stateDiagram-v2
     HumanVerified --> [*]
 ```
 
+### Optional persistent research workflow
+
+Researchers keep Gramps or webtrees as their tree editor. They import GEDCOM copies and accumulate GPS assertions, complete citations, negative searches and review decisions under stable workspace IDs. Original GEDCOMs are always read-only. Reviewed changes apply to the local database. Researchers can enter the conclusions in their editor manually. GEDCOM export and synchronization are separate work.
+
+- A proposal for a person, event, relationship or citation shows an exact dry-run diff. Staging and rejection leave canonical records unchanged. Human approval rechecks the research revision and commits the whole change with its inverse. Undo lists any later active blockers or appends a compensating event.
+- Every proposal and human decision records a rationale and evidence IDs in a hash-chained audit log. Identity rulings require a reviewer. A same-person ruling needs at least two independent facts beyond the name and an explanation for any conflicts.
+- The offline questions report prioritizes missing parents by generation, GPS conflicts, missing primary citations, coverage gaps and pending duplicates. Markdown and HTML redact living people by default.
+- Only stdio with `--workspace DB` enables redacted workspace reads. Adding `--enable-workspace-proposals` enables staging alone. Approval, rejection, duplicate decisions and undo stay outside MCP. See [ADR-0002](ADR-0002-workspace.md) and the [workflow](WORKSPACE-AND-INGESTION.md).
+
 ## 5. Non-Negotiable Security & Privacy Controls
 
 1. **Zero Private Family Data in OSS Repo:** Only synthetic/historical fixtures (`tests/fixtures/*.ged`) ever enter tests.
-2. **Offline & Read-Only by Default:** All 17 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
-3. **Fail-Closed Living-Person Privacy:** `redact_living=True` is the default on summaries, searches, traces, and diffs.
+2. **Offline & Read-Only by Default** — All 19 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
+3. **Fail-Closed Living-Person Privacy** — `redact_living=True` is the default on summaries, searches, traces, diffs and exports.
 4. **Opt-In `--online` Public Archives Only:** Public archive queries are disabled unless the MCP server is explicitly started with `--online`, enforce HTTPS-only allowlisted hostnames, block loopback/private/link-local/RFC1918/ULA IPs (DNS-rebinding safe), cap response size (`<= 2 MiB`), rate-limit per host, and tag all returned data as untrusted external content.
 
 ## 6. Acceptance Criteria (v0.1.0 Prototype -> Release Gate)
 
 - `open-genealogy-kit` implements all core modules + `open-genealogy` CLI with `>= 90%` unit test coverage (100% offline/mocked tests, zero live network calls in CI).
-- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 17 offline tools + `--online` opt-in guard (18 total).
+- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 19 offline tools + `--online` opt-in guard (20 total).
 - `scripts/validate_plugin.py` passes strict schema validation across all host manifests + `server.json` + `skills/` with zero version/ID drift.
 - Independent adversarial code, security, and full-history PII audits completed, with all correctness and security findings folded before public release.

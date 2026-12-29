@@ -16,6 +16,12 @@ build/
 *.ged
 !tests/fixtures/*.ged
 *.dna
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*-journal
 *.txt
 !tests/fixtures/*.txt
 .env

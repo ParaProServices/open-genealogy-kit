@@ -32,6 +32,10 @@ Issues = "https://github.com/ParaProServices/open-genealogy-kit/issues"
 [project.scripts]
 open-genealogy-mcp = "open_genealogy_mcp.server:main"
 
+# Only the kit owns the console script. A second owner would remove it on uninstall.
+[project.entry-points."pipx.run"]
+open-genealogy = "open_genealogy.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

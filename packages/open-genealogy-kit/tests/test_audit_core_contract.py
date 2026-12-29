@@ -25,7 +25,9 @@ class ContractTests(unittest.TestCase):
     def test_every_public_function_is_printed_with_its_real_signature(self) -> None:
         text = CONTRACT.read_text(encoding="utf-8")
         sections = dict(re.findall(r"^### `(\w+)\.py`\n(.*?)(?=^##)", text, flags=re.MULTILINE | re.DOTALL))
-        for module_name in sorted({info.name for info in pkgutil.iter_modules(open_genealogy.__path__)} - {"cli"}):
+        for module_name in sorted(
+            {info.name for info in pkgutil.iter_modules(open_genealogy.__path__) if not info.name.startswith("_")} - {"cli"}
+        ):
             with self.subTest(module=module_name):
                 module = importlib.import_module(f"open_genealogy.{module_name}")
                 real = {
