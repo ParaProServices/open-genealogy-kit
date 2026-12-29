@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.ParaProServices/open-genealogy-mcp -->
 
-Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealogy-kit`](https://github.com/ParaProServices/open-genealogy-kit) (listed on [Glama](https://glama.ai/mcp/servers/ParaProServices/open-genealogy-kit)).
+Offline-first Model Context Protocol (MCP) server for [`open-genealogy-kit`](https://github.com/ParaProServices/open-genealogy-kit) (listed on [Glama](https://glama.ai/mcp/servers/ParaProServices/open-genealogy-kit)). Read-only by default.
 
 [![Three generations of the synthetic Alder family in the offline atlas, with the root person marked Living](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.png)](https://raw.githubusercontent.com/ParaProServices/open-genealogy-kit/main/assets/atlas-demo.gif)
 
@@ -28,16 +28,18 @@ uvx open-genealogy-mcp --online
 # Restrict local .ged file reads to an explicit directory
 uvx open-genealogy-mcp --allowed-dir /path/to/gedcoms
 
-# Enable workspace_summary for one existing database over stdio
+# Read the summary, proposal queue and redacted research questions over stdio
 uvx open-genealogy-mcp --workspace /private/research.sqlite
 
+# Separately opt in to saving pending proposals and their audit events
+uvx open-genealogy-mcp --workspace /private/research.sqlite --enable-workspace-proposals
 # Stateless Streamable HTTP transport (loopback only by default; gedcom_path disabled in HTTP mode)
 uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
 ```
 
 ## Security & Privacy Defaults
 
-- **Workspace access**. `--workspace DB` enables only aggregate counts and workspace metadata. The tool takes no arguments and respects `--allowed-dir`. HTTP mode refuses this option. The underlying database stores living people unredacted.
+- **Workspace access**. `--workspace DB` adds the read-only `workspace_summary`, `workspace_list_proposals` and `workspace_questions_report` tools. The additional `--enable-workspace-proposals` flag allows `workspace_propose_edit` to save a proposal with reasoning and local evidence IDs. Reviewers approve, reject, resolve duplicates and undo through the local CLI only. Both flags respect `--allowed-dir` and are refused over HTTP. The underlying database stores living people unredacted. See the [private workspace guide](https://github.com/ParaProServices/open-genealogy-kit/blob/main/docs/WORKSPACE-AND-INGESTION.md).
 - **Offline by default**: `archives_query_public` is not even registered unless `--online` is passed.
 - **110-year living-person redaction**: enabled by default across all GEDCOM tools (`redact_living=True`).
 - **Strict file boundary**: `gedcom_path` is disabled in `--http` mode; in `stdio` mode only regular `.ged`/`.gedcom` files with a valid `0 HEAD` header (no symlinks, bounded 10 MiB read, optional `--allowed-dir` allowlist) are accepted.

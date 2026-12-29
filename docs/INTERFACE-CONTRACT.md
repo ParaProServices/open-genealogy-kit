@@ -193,10 +193,32 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - Lists active canonical IDs with workspace URNs, kinds and record counts. One withheld record hides the person's name.
 - `verify_audit_chain(db_path: str | Path) -> dict[str, Any]`
   - Checks all events through the stored head. Returns `ok` and either `event_count` and `head_sha256`, or `error` and `failed_seq`.
-- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0) -> dict[str, Any]`
-  - Verifies the whole chain before returning a page of event metadata. Both paged calls take a limit of 1–1000.
-- `undo_import_batch(db_path: str | Path, batch_id: str, *, reviewer: str) -> dict[str, Any]`
+- `workspace_audit(db_path: str | Path, *, limit: int = 100, offset: int = 0, include_decisions: bool = False) -> dict[str, Any]`
+  - Verifies the whole chain before returning a page of event metadata. Only `include_decisions=True` returns the private actor and decision payload. Paged calls take a limit of 1–1000.
+- `undo_import_batch(db_path: str | Path, batch_id: str, *, reviewer: str, reasoning: str = "Withdraw the selected GEDCOM import as a whole.", evidence_refs: list[str] | None = None) -> dict[str, Any]`
   - Deactivates one batch and appends a compensating event. A conflict returns `ok=false`, `error="undo_conflict"` and all `blocking_event_ids` in sequence order, with no changes.
+- `record_gps_assertion(db_path: str | Path, entity_id: str, *, claim_type: str, value: str, source_citation: str | dict[str, Any], reasoning: str, evidence_refs: list[str] | None = None, source_type: str = "derivative", information_type: str = "undetermined", evidence_type: str = "direct", source_id: str | None = None, derived_from: str | None = None, analysis: str | None = None, status: str = "candidate", basis: str = "unverified", resolved: bool = False, resolution_rationale: str | None = None, reviewer: str = "local") -> dict[str, Any]`
+  - Records cited GPS evidence and a GPS snapshot without changing canonical person fields; returns assertion, citation, evaluation and event IDs.
+- `record_negative_search(db_path: str | Path, entity_id: str, *, archive_id: str, collection: str, query: str, date_range: str = "", status: str = "partial", hits: int = 0, notes: str = "", reviewer: str = "local", reasoning: str | None = None, evidence_refs: list[str] | None = None) -> dict[str, Any]`
+  - Logs search coverage and negative-search gaps; returns search and event IDs.
+- `propose_edit(db_path: str | Path, delta: dict[str, Any] | None = None, *, reasoning: str, evidence_refs: list[str], proposer_id: str = "local", proposer_kind: str = "human", expected_revision: str | None = None, entity_id: str | None = None, changes: dict[str, Any] | None = None) -> dict[str, Any]`
+  - Stages a validated delta without mutating research tables and returns a pending `proposal_id` and `dry_run_diff`.
+- `diff_proposal(db_path: str | Path, proposal_id: str) -> dict[str, Any]`
+  - Returns the private preview for a staged proposal and whether its base revision is stale.
+- `workspace_list_proposals(db_path: str | Path, *, state: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]`
+  - Returns metadata-only proposal IDs, states and revision conflict flags without names or notes.
+- `approve_proposal(db_path: str | Path, proposal_id: str, *, reviewer: str, reasoning: str, evidence_refs: list[str] | None = None) -> dict[str, Any]`
+  - Rechecks the exact delta and OCC revision under one write lock; stale data returns `error="occ_conflict"`.
+- `reject_proposal(db_path: str | Path, proposal_id: str, *, reviewer: str, reasoning: str, evidence_refs: list[str] | None = None) -> dict[str, Any]`
+  - Records a human refusal for a pending proposal (including stale proposals).
+- `undo_event(db_path: str | Path, event_id: str, *, reviewer: str, reasoning: str, evidence_refs: list[str] | None = None) -> dict[str, Any]`
+  - Compensates an uncompensated event by ID, reporting overlapping writes as `undo_conflict` with `blocking_event_ids`.
+- `resolve_duplicate(db_path: str | Path, resolution_id: str, *, ruling: str, reviewer: str, reasoning: str, evidence_refs: list[str], corroborating_facts: list[Any] | None = None, conflict_explanation: str = "") -> dict[str, Any]`
+  - Records a human identity ruling for an active pending pair; refuses `same_person` without at least 2 independent non-name facts.
+- `build_questions_report(db_path: str | Path, root_entity_id: str | None = None, fmt: str = "markdown", living_cutoff: int = 110, redact_living: bool = True) -> str`
+  - Renders prioritized research questions in Markdown or HTML from one read-only snapshot. See [edit formats and examples](WORKSPACE-AND-INGESTION.md).
+- `write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None`
+  - Publishes a UTF-8 questions report atomically to a separate local file, refusing workspace, sidecar, GEDCOM, SQLite, symlink and network paths.
 
 ### `ingest.py`
 - `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`
@@ -212,12 +234,12 @@ Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a 
 
 #### Output and status
 
-Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` or `workspace` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`, and `archives list` accepts `--format csv`. Help remains text. `--json --version` returns `{"version":"…"}`.
+Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown` or `workspace questions`. Put `--json` before or after the command, including after an `archives` or `workspace` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`, `archives list` accepts `--format csv`, and `workspace questions` uses `--format markdown|html`. Help remains text. `--json --version` returns `{"version":"…"}`.
 
 | Exit | Meaning | Where to read |
 | --- | --- | --- |
 | 0 | Command completed. Check the result for findings. | stdout |
-| 1 | Command failed, for example an unreadable file, unknown individual, refused workspace undo or failed audit chain check. | stderr, empty stdout |
+| 1 | Command failed, for example an unreadable file, unknown individual, refused workspace approval/undo or failed audit chain check. | stderr, empty stdout |
 | 2 | Invalid arguments. | stderr, empty stdout |
 | 3 | A completed `--strict` check found a problem. | Same stdout result as without `--strict` |
 
@@ -228,7 +250,7 @@ With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":fa
 - `open-genealogy export-gedcom [FILE] -o OUTPUT --gedcom-version {5.5.1,7.0} [--root XREF] [--direction {ancestors,descendants,both}] [--max-generations N] [--living-cutoff YEARS] [--reference-year YEAR] [--no-redact] [--overwrite]`
   - The living cutoff is at least 110 years. Both `--no-redact` and `--overwrite` require their full spelling. The source is always protected. The JSON report goes to standard output.
 
-`workspace init|import|summary|entities|audit|undo-import` uses an explicit database path. A refused undo or failed chain check returns the error object on stderr with exit code 1.
+All `workspace` commands use an explicit database path: `init`, `import`, `summary`, `entities`, `audit`, `undo-import`, `record-evidence`, `record-negative-search`, `propose`, `list-proposals`, `diff-proposal`, `approve`, `reject`, `resolve-duplicate`, `undo` and `questions`. A refused approval or undo or failed chain check returns the error object on stderr with exit code 1.
 
 #### Selecting a GEDCOM
 
@@ -289,9 +311,19 @@ The following keys identify each result. See the module descriptions above for t
 | `workspace entities` | `ok`, `workspace_id`, `entities` |
 | `workspace audit` | `ok`, `event_count`, `head_sha256`, `events` (or `error`, `failed_seq` on stderr with exit 1) |
 | `workspace undo-import` | `ok`, `batch_id`, `undo_of_event_id`, `deactivated_entities`, `event_id`, `current_revision`, `event_sha256` (or `error`, `blocking_event_ids` on stderr with exit 1) |
+| `workspace record-evidence` | `ok`, `entity_id`, `assertion_id`, `citation_id`, `eval_id`, `event_id`, `current_revision`, `event_sha256` |
+| `workspace record-negative-search` | `ok`, `entity_id`, `search_id`, `event_id`, `current_revision`, `event_sha256` |
+| `workspace propose` | `ok`, `proposal_id`, `base_revision`, `state`, `dry_run_diff`, `event_id`, `current_revision`, `event_sha256` |
+| `workspace list-proposals` | `ok`, `current_revision`, `redact_living`, `proposals` |
+| `workspace diff-proposal` | `ok`, `dry_run`, `proposal_id`, `state`, `base_revision`, `current_revision`, `conflict`, `conflicts`, `added`, `modified`, `removed` |
+| `workspace approve` | `ok`, `proposal_id`, `state`, `event_id`, `current_revision`, `event_sha256` (or `error="occ_conflict"` on stderr with exit 1) |
+| `workspace reject` | `ok`, `proposal_id`, `state`, `event_id`, `current_revision`, `event_sha256` |
+| `workspace resolve-duplicate` | `ok`, `resolution_id`, `ruling`, `event_id`, `current_revision`, `event_sha256` |
+| `workspace undo` | `ok`, `undo_of_event_id`, `event_id`, `current_revision`, `event_sha256` (or `error="undo_conflict"`, `blocking_event_ids` on stderr with exit 1) |
+| `workspace questions` | `ok`, `format`, `redact_living`, `report` (or `output` when `-o` is given; prints raw report unless `--json` is passed) |
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
-Every tool is read-only (`readOnlyHint: true`):
+19 offline read-only tools by default; tools 1–23 are read-only (`readOnlyHint: true`). Tool 24 (`workspace_propose_edit`) is the only write tool and requires two explicit startup flags.
 1. `gedcom_parse_summary` (offline; default `redact_living=True`)
 2. `gedcom_validate` (offline; default `redact_living=True`)
 3. `gedcom_trace_lineage` (offline; default `redact_living=True`)
@@ -313,6 +345,9 @@ Every tool is read-only (`readOnlyHint: true`):
 19. `land_search_links` (offline)
 20. `archives_query_public` (only registered/enabled when started with `--online`)
 21. `workspace_summary` (only registered/enabled over stdio with `--workspace DB`; offline, no arguments, aggregate results only)
+22. `workspace_list_proposals` (same gate; optional `state`, `limit`, `offset`)
+23. `workspace_questions_report` (same gate; optional `root_entity_id`, `format`, `living_cutoff`, always living-redacted)
+24. `workspace_propose_edit` (only registered/enabled over stdio with `--workspace DB --enable-workspace-proposals`; requires `delta.operations`, `reasoning` and `evidence_refs`, optional `expected_revision`). Saves a pending proposal only. Human decision tools are never registered.
 
 `gedcom_export_gedcom` accepts `gedcom_text` or a local `gedcom_path` (stdio only), plus the options of `export_gedcom_text` and a character `offset` starting at 0. It never writes a file. Repeat with the same input and options, setting `offset` to `next_offset` until it is null. Concatenate the `gedcom` strings without a separator. Pages can end inside a line. `total_chars` and the report describe the entire export. Pages are capped at 70,000 characters and more than 50 warnings are grouped by code with counts preserved.
 
