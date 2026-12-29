@@ -7,6 +7,7 @@ import io
 import json
 import re
 import socket
+import tempfile
 import unittest
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
@@ -418,28 +419,31 @@ class TestCliEndToEnd(unittest.TestCase):
     def test_cli_rejects_abbreviated_flags_with_exit_code_2(self) -> None:
         ged = str(FIXTURES / "synthetic_family_551.ged")
         ged70 = str(FIXTURES / "synthetic_family_70.ged")
-        abbreviated_invocations = [
-            ["parse", ged, "--no"],
-            ["parse", ged, "--n"],
-            ["validate", ged, "--no"],
-            ["trace", ged, "@I1@", "--no"],
-            ["search", ged, "Byrch", "--no"],
-            ["diff", ged, ged70, "--no"],
-            ["ahnentafel", ged, "@I1@", "--no"],
-            ["export-atlas", ged, "-o", "out.html", "--no"],
-            ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--on"],
-            ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--o"],
-            ["--ver", "date", "1850"],
-            ["--js", "date", "1850"],
-        ]
-        for argv in abbreviated_invocations:
-            with self.subTest(argv=argv):
-                out, err = io.StringIO(), io.StringIO()
-                with redirect_stdout(out), redirect_stderr(err):
-                    with self.assertRaises(SystemExit) as stop:
-                        cli_main(argv)
-                self.assertEqual(stop.exception.code, 2, f"{argv} exited with {stop.exception.code}")
-                self.assertIn("unrecognized arguments", err.getvalue())
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            atlas_out = str(Path(td) / "out.html")
+            abbreviated_invocations = [
+                ["parse", ged, "--no"],
+                ["parse", ged, "--n"],
+                ["validate", ged, "--no"],
+                ["trace", ged, "@I1@", "--no"],
+                ["search", ged, "Byrch", "--no"],
+                ["diff", ged, ged70, "--no"],
+                ["ahnentafel", ged, "@I1@", "--no"],
+                ["export-atlas", ged, "-o", atlas_out, "--no"],
+                ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--on"],
+                ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--o"],
+                ["--ver", "date", "1850"],
+                ["--js", "date", "1850"],
+            ]
+            for argv in abbreviated_invocations:
+                with self.subTest(argv=argv):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as stop:
+                            parser.parse_args(argv)
+                    self.assertEqual(stop.exception.code, 2, f"{argv} exited with {stop.exception.code}")
+                    self.assertIn("unrecognized arguments", err.getvalue())
 
 
 if __name__ == "__main__":

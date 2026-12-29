@@ -639,12 +639,17 @@ def test_wrong_options_end_with_a_clear_message(monkeypatch, capsys, argv, hint)
         ["--ho", "127.0.0.1"],
         ["--po", "8765"],
         ["--allow-non"],
-        ["--allow-d", "."],
+        ["--allowed-d", "."],
         ["--ver"],
     ],
 )
 def test_abbreviated_flags_are_rejected(monkeypatch, capsys, argv):
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(
+        server,
+        "make_http_server",
+        Mock(side_effect=AssertionError("HTTP server must never start on abbreviated flags")),
+    )
     with pytest.raises(SystemExit) as stop:
         server.main(argv)
     assert stop.value.code == 2
