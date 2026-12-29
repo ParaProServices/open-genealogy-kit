@@ -111,6 +111,13 @@ def test_bad_parameters_rejected_before_loading_core(field, value):
     loader.assert_not_called()
 
 
+def test_null_root_xref_matches_omitted_root_xref():
+    srv = server.GenealogyMCPServer()
+    omitted = srv.dispatch_tool(TOOL, {"gedcom_text": SYNTHETIC})
+    explicit_null = srv.dispatch_tool(TOOL, {"gedcom_text": SYNTHETIC, "root_xref": None})
+    assert explicit_null == omitted
+
+
 def test_unknown_root_is_a_generic_error_and_never_echoes_an_identifier():
     result = call(server.GenealogyMCPServer(), gedcom_text=SYNTHETIC, root_xref="@PrivateUnknown@")
     assert result["isError"] is True and "root_xref" in json.dumps(result)

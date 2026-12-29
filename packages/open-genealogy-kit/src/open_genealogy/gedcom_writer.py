@@ -629,6 +629,26 @@ def export_gedcom_text(
     }
 
 
+def _check_local_path_str(value: str | Path) -> str:
+    raw = os.fspath(value)
+    if not isinstance(raw, str):
+        raise TypeError("Path must be a string or Path.")
+    if "\x00" in raw:
+        raise ValueError("Use a local path without NUL bytes.")
+    slashed = raw.replace("\\", "/")
+    if slashed.startswith(("//", "/??/")) or os.path.normpath(raw).replace("\\", "/").startswith(("//", "/??/")):
+        raise ValueError("Use a local path for GEDCOM input and output.")
+    return raw
+
+
+def _require_local_path(value: str | Path) -> tuple[Path, Path]:
+    """Reject Windows UNC and NT device paths before touching the filesystem, and again after resolution."""
+    path = Path(_check_local_path_str(value))
+    resolved = path.resolve()
+    _check_local_path_str(resolved)
+    return path, resolved
+
+
 def export_gedcom_file(
     tree: GedcomTree,
     output_path: str | Path,
@@ -646,13 +666,22 @@ def export_gedcom_file(
     """Publish one complete UTF-8 file. Pass source_path when the tree came from a file."""
     if not isinstance(overwrite, bool):
         raise TypeError("overwrite must be a boolean")
-    output = Path(output_path)
+    _check_local_path_str(output_path)
     if source_path is not None:
-        source = Path(source_path)
-        if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
+        _check_local_path_str(source_path)
+    output, output_resolved = _require_local_path(output_path)
+    if not output.name or output.name in (".", ".."):
+        raise ValueError("Output path must name a file.")
+    if source_path is not None:
+        source, source_resolved = _require_local_path(source_path)
+        if output_resolved == source_resolved or (
+            output.exists() and source.exists() and output.samefile(source)
+        ):
             raise ValueError("The output is the GEDCOM source file itself. Choose a different path.")
     if not overwrite and os.path.lexists(output):
         raise FileExistsError("Output already exists. Use overwrite=True or --overwrite to replace it.")
+    if output.is_dir():
+        raise IsADirectoryError("Output path is a directory. Choose a file path.")
     result = export_gedcom_text(
         tree, gedcom_version=gedcom_version, redact_living=redact_living, reference_year=reference_year,
         max_lifespan=max_lifespan, root_xref=root_xref, direction=direction, max_generations=max_generations,

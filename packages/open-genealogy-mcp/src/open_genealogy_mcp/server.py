@@ -1205,7 +1205,7 @@ class GenealogyMCPServer:
             direction = _require_str(args.get("direction", "both"), "direction")
             if direction not in ("ancestors", "descendants", "both"):
                 raise InvalidToolParamsError("'direction' must be 'ancestors', 'descendants', or 'both'.")
-            root = _require_str(args["root_xref"], "root_xref") if "root_xref" in args else None
+            root = _require_str(args["root_xref"], "root_xref") if args.get("root_xref") is not None else None
             max_gen = _require_int(args.get("max_generations", 20), "max_generations", 0, 20)
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             lifespan = _require_int(args.get("max_lifespan", 110), "max_lifespan", 110)

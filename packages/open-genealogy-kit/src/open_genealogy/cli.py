@@ -41,7 +41,7 @@ from .gedcom import (
     trace_lineage,
     validate_gedcom,
 )
-from .gedcom_writer import export_gedcom_file
+from .gedcom_writer import _require_local_path, export_gedcom_file
 from .gps import evaluate_gps
 from .pii_guard import scan_path_for_pii
 from .places_bundle import export_places_bundle
@@ -393,6 +393,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 title=args.title,
             )
         elif args.command == "export-gedcom":
+            _require_local_path(args.file)
+            _require_local_path(args.output)
             trees = [tree := _load_people(args.file)]
             result = export_gedcom_file(
                 tree, args.output, source_path=args.file, overwrite=args.overwrite, gedcom_version=args.gedcom_version,

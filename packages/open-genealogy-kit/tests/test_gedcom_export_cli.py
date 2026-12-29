@@ -198,6 +198,66 @@ class FileTests(unittest.TestCase):
         self.assertNotIn("PrivateMissing", stderr)
         self.assertEqual(self.output.read_bytes(), before)
 
+    def test_rejects_unc_and_nt_device_paths_before_touching_filesystem(self):
+        remote_or_device = (
+            r"\\server\share\out.ged",
+            "//server/share/out.ged",
+            r"\\?\C:\out.ged",
+            r"\\.\NUL",
+            r"\??\C:\out.ged",
+            "bad\x00.ged",
+        )
+        for bad in remote_or_device:
+            with self.subTest(bad=bad):
+                with (
+                    patch("pathlib.Path.resolve", side_effect=AssertionError("should not resolve")),
+                    patch("open_genealogy.gedcom_writer.os.path.lexists", side_effect=AssertionError("should not stat")),
+                    patch("open_genealogy.gedcom_writer.os.open", side_effect=AssertionError("should not open")),
+                ):
+                    with self.assertRaisesRegex(ValueError, "local path"):
+                        export_gedcom_file(self.tree, bad)
+                    with self.assertRaisesRegex(ValueError, "local path"):
+                        export_gedcom_file(self.tree, self.output, source_path=bad)
+                with patch("open_genealogy.cli._load_people", side_effect=AssertionError("should not load")):
+                    status, _, stderr = self.command(destination=bad)
+                    self.assertEqual(status, 1)
+                    self.assertIn("local path", stderr)
+                    stdout, err = io.StringIO(), io.StringIO()
+                    args = ["export-gedcom", bad, "-o", str(self.output), "--gedcom-version", "5.5.1"]
+                    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(err):
+                        status = main(args)
+                    self.assertEqual(status, 1)
+                    self.assertIn("local path", err.getvalue())
+        with patch("pathlib.Path.resolve", return_value=Path("//server/share/out.ged")):
+            with self.assertRaisesRegex(ValueError, "local path"):
+                export_gedcom_file(self.tree, self.output)
+        with patch(
+            "pathlib.Path.resolve",
+            side_effect=[(self.root / "other.ged").resolve(), Path("//server/share/source.ged")],
+        ):
+            with self.assertRaisesRegex(ValueError, "local path"):
+                export_gedcom_file(self.tree, self.root / "other.ged", source_path=self.source)
+
+    def test_missing_source_path_and_directory_or_nameless_output_paths(self):
+        self.output.write_bytes(b"old")
+        report = export_gedcom_file(
+            self.tree, self.output, source_path=self.root / "missing.ged", overwrite=True
+        )
+        self.assertTrue(report["ok"])
+        self.assertTrue(self.output.read_bytes().startswith(b"0 HEAD\n"))
+        subdir = self.root / "folder"
+        subdir.mkdir()
+        with (
+            patch("open_genealogy.gedcom_writer.export_gedcom_text", side_effect=AssertionError),
+            patch("open_genealogy.gedcom_writer._when_free", side_effect=AssertionError),
+        ):
+            with self.assertRaises(IsADirectoryError):
+                export_gedcom_file(self.tree, subdir, overwrite=True)
+            for nameless in ("", ".", str(self.root / "sub" / "..")):
+                with self.subTest(nameless=nameless):
+                    with self.assertRaisesRegex(ValueError, "name a file"):
+                        export_gedcom_file(self.tree, nameless, overwrite=True)
+
     def test_cli_rejects_abbreviations_unsafe_cutoff_and_missing_or_invalid_version(self):
         for args in (
             ["--no-red"], ["--over"], ["--living-cutoff", "109"], ["--direction", "sideways"], ["--gedcom-version", "7"],
