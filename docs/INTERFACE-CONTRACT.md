@@ -122,6 +122,10 @@ Section 1 prints every public function with its real signature; arguments after 
 - `build_ahnentafel_tracker(tree: GedcomTree, root_xref: str, *, max_generations: int = 6, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110) -> dict[str, Any]` — ancestor slots (1 = root, 2k = father, 2k+1 = mother), brick walls and pedigree collapse. `render_ahnentafel_markdown(tracker: dict[str, Any]) -> str` prints it.
 - `build_atlas_payload(tree: GedcomTree, *, root_xref: str | None = None, redact_living: bool = True, reference_year: int | None = None, max_lifespan: int = 110, max_generations: int = 6, title: str = "Genealogy Research Atlas") -> dict[str, Any]` — data of the family atlas. `render_atlas_html(payload: dict[str, Any]) -> str` makes one HTML page of it. `export_atlas_html(tree, output_path, ...)` also writes the page to a file.
 
+### `places_bundle.py`
+- `build_places_bundle(ledger: dict[str, Any]) -> dict[str, Any]` returns `records` keyed by stable ID, `places` as a GeoJSON FeatureCollection and `redaction_report` with aggregate counts. The [places ledger and bundle contract](PLACES-BUNDLE.md) describes the private evidence, canonical records and official geometry.
+- `export_places_bundle(ledger: dict[str, Any] | str | Path, output_dir: str | Path, *, force: bool = False, strict: bool = False) -> dict[str, Any]` accepts a dictionary or a ledger path and writes `records.json`, `places.geojson` and `redaction_report.json` together. The result contains `ok`, `written`, `exported_count`, `held_back_count` and `reasons`. Strict mode leaves the destination untouched if any record is withheld.
+
 ### `archives.py`
 - `list_open_archives(region: str | None = None, category: str | None = None, api_only: bool = False) -> dict[str, Any]`
   - Offline registry of genealogy archives and directories: address, access mode, terms and licence, date last read, auth, rate limit. Five entries are paid sites (tier D, never queried).
@@ -180,6 +184,7 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
 ### `cli.py` (command `open-genealogy`)
 - `workspace init|import|summary|entities|audit|undo-import` uses an explicit database path. A refused undo or failed chain check returns the error object on stderr with exit code 1.
 - Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
+- `export-places-bundle LEDGER -o DIRECTORY` always redacts. Use `--force` to replace an existing bundle. With `--strict`, any withheld record gives exit code 3 and an anonymous summary without writing files.
 - `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
   - `validate`: `ok` is false (an error, not a mere warning). `vault-validate` and `disambiguate-check`: `valid` is false. `epistemic-check`: `valid` is false, or with a verifier packet `accepted`.
   - `pii-scan`: `clean` is false, or `complete` is false, because a file that was not read may hold anything.

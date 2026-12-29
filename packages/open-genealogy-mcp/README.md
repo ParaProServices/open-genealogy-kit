@@ -11,7 +11,7 @@ Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealog
 ## Quickstart
 
 ```bash
-# Offline default (zero network egress, 17 read-only tools + 5 Agent Skills)
+# Offline default (zero network egress, 17 read-only tools + 6 Agent Skills)
 uvx open-genealogy-mcp
 
 # Opt-in allowlisted public archive queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata)
