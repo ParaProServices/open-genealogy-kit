@@ -1,0 +1,42 @@
+0 HEAD
+1 SOUR Ancestry.com Family Trees
+2 _TREE @T0@
+3 RIN 0
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @I100000000001@ INDI
+1 NAME Álpha /Testleaf/
+2 GIVN Álpha
+2 SURN Testleaf
+1 BIRT
+2 DATE 1 JAN 1800
+2 PLAC Example Vale
+2 SOUR @S100@
+3 PAGE 1
+3 _APID 1,0::0
+1 DEAT
+2 DATE 1870
+1 FAMS @F100@
+1 OBJE @O100@
+0 @I100000000002@ INDI
+1 NAME Béta /Testleaf/
+1 NAME Béta /Testbud/
+2 TYPE married
+1 BIRT
+2 DATE 1830
+1 DEAT
+2 DATE 1890
+1 FAMC @F100@
+1 SOUR @S100@
+0 @F100@ FAM
+1 HUSB @I100000000001@
+1 CHIL @I100000000002@
+0 @S100@ SOUR
+1 TITL Synthetic register
+0 @O100@ OBJE
+1 FILE https://example.invalid/media/fixture.jpg
+2 FORM jpg
+2 TITL Synthetic scan
+0 TRLR
