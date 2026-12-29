@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import re
 import socket
+import tempfile
 import unittest
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
@@ -24,7 +26,7 @@ from open_genealogy.archives import (
     list_open_archives,
     query_open_archive,
 )
-from open_genealogy.cli import main as cli_main
+from open_genealogy.cli import build_parser, main as cli_main
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -92,6 +94,9 @@ class TestArchivesOfflineAndSsrf(unittest.TestCase):
             "scotlandspeople_uk",
             "matricula_online_eu",
             "archion_de",
+            "ancestry",
+            "myheritage",
+            "findagrave",
         ):
             res_ban = query_open_archive(banned_id, {"q": "Alder"}, allow_online=True)
             self.assertEqual(res_ban["error"]["code"], "automation_prohibited", f"{banned_id} must be blocked")
@@ -180,7 +185,15 @@ class TestCatalogueFacts(unittest.TestCase):
     def test_sites_whose_terms_forbid_programs_get_no_search_link(self) -> None:
         linked = {item["archive_id"] for item in build_archive_search_urls(surname="Alder", given_name="Samuel")["urls"]}
         # FreeBMD: "The use of front end programs or sites to enter search parameters is strictly forbidden".
-        for archive_id in ("freebmd_uk", "freecen_uk", "freereg_uk", "ellis_island_passengers"):
+        for archive_id in (
+            "freebmd_uk",
+            "freecen_uk",
+            "freereg_uk",
+            "ellis_island_passengers",
+            "ancestry",
+            "myheritage",
+            "findagrave",
+        ):
             self.assertEqual(self.by_id[archive_id]["automation_decision"], "prohibited", archive_id)
             self.assertNotIn(archive_id, linked)
 
@@ -224,8 +237,8 @@ class TestCatalogueFacts(unittest.TestCase):
         paid = [entry for entry in self.by_id.values() if entry["auth"] in {"subscription", "account_credits"}]
         self.assertEqual({entry["automation_decision"] for entry in paid}, {"prohibited"})
         self.assertEqual({entry["tier"] for entry in paid}, {"D"})
-        self.assertEqual(len(paid), 3)
-        self.assertIn("Three are paid sites", _load_archive_catalog()["description"])
+        self.assertEqual(len(paid), 5)
+        self.assertIn("Five are paid sites", _load_archive_catalog()["description"])
 
     def test_each_link_says_which_details_it_contains(self) -> None:
         given = {"surname": "Alder", "given_name": "Samuel", "birth_year": 1871, "location": "Springfield"}
@@ -388,6 +401,49 @@ class TestCliEndToEnd(unittest.TestCase):
         rc, out, _ = self._run_cli(["--json", "archives", "query", "loc_chronicling_america", "--query", "Alder"])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["error"]["code"], "online_disabled")
+
+    def test_argparse_disables_flag_abbreviation_on_root_and_every_subparser(self) -> None:
+        def walk_parsers(p: argparse.ArgumentParser) -> list[argparse.ArgumentParser]:
+            found = [p]
+            for action in p._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    for child in action.choices.values():
+                        found.extend(walk_parsers(child))
+            return found
+
+        all_parsers = walk_parsers(build_parser())
+        self.assertGreaterEqual(len(all_parsers), 20)
+        for p in all_parsers:
+            self.assertFalse(p.allow_abbrev, f"allow_abbrev must be False on {p.prog}")
+
+    def test_cli_rejects_abbreviated_flags_with_exit_code_2(self) -> None:
+        ged = str(FIXTURES / "synthetic_family_551.ged")
+        ged70 = str(FIXTURES / "synthetic_family_70.ged")
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            atlas_out = str(Path(td) / "out.html")
+            abbreviated_invocations = [
+                ["parse", ged, "--no"],
+                ["parse", ged, "--n"],
+                ["validate", ged, "--no"],
+                ["trace", ged, "@I1@", "--no"],
+                ["search", ged, "Byrch", "--no"],
+                ["diff", ged, ged70, "--no"],
+                ["ahnentafel", ged, "@I1@", "--no"],
+                ["export-atlas", ged, "-o", atlas_out, "--no"],
+                ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--on"],
+                ["archives", "query", "loc_chronicling_america", "--query", "Alder", "--o"],
+                ["--ver", "date", "1850"],
+                ["--js", "date", "1850"],
+            ]
+            for argv in abbreviated_invocations:
+                with self.subTest(argv=argv):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as stop:
+                            parser.parse_args(argv)
+                    self.assertEqual(stop.exception.code, 2, f"{argv} exited with {stop.exception.code}")
+                    self.assertIn("unrecognized arguments", err.getvalue())
 
 
 if __name__ == "__main__":

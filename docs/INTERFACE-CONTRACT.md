@@ -124,7 +124,7 @@ Section 1 prints every public function with its real signature; arguments after 
 
 ### `archives.py`
 - `list_open_archives(region: str | None = None, category: str | None = None, api_only: bool = False) -> dict[str, Any]`
-  - Offline registry of genealogy archives and directories: address, access mode, terms and licence, date last read, auth, rate limit. Three entries are paid sites (tier D, never queried).
+  - Offline registry of genealogy archives and directories: address, access mode, terms and licence, date last read, auth, rate limit. Five entries are paid sites (tier D, never queried).
   - `automation_decision` says what the owner's terms allow: `allow` (programs may use the source within the stated limits), `live-only` (programs may ask; the owner's published terms limit storing the answers or ask not to, in the words of `license_tos`), `manual-only` (a person opens the link), `prohibited` (programs are forbidden or refused: `automation_prohibited` is `true` and no link is built), `hold` (a maintainer must decide first). The terms are between each user, with the user's own key, and the owner; the kit quotes them and stores no answers itself.
 - `build_archive_search_urls(surname: str, given_name: str = "", birth_year: int | None = None, location: str = "", region: str | None = None) -> dict[str, Any]`
   - Builds links for a person to open, without a network call. Prohibited archives get none.
