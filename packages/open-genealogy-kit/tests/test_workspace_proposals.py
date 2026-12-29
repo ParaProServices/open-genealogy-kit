@@ -597,11 +597,13 @@ def test_entire_cli_review_flow_and_exit_codes(db, tmp_path, capsys):
 
 def test_write_questions_report_rejects_resolved_windows_unc_parent(db, tmp_path, monkeypatch):
     monkeypatch.setattr(ws, "_WINDOWS", True)
-    output = tmp_path / "questions.md"
+    report_dir = tmp_path / "reports"
+    report_dir.mkdir()
+    output = report_dir / "questions.md"
     real_resolve = Path.resolve
 
     def resolve_to_unc(self, strict=False):
-        if self == output.parent:
+        if self == report_dir:
             return Path(r"\\server\share\dir")
         return real_resolve(self, strict=strict)
 
