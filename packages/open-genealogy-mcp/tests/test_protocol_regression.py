@@ -78,6 +78,19 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
             assert data[key] == expected, name
 
 
+def test_injected_modules_are_loaded_once_and_only_for_valid_calls():
+    tree = {"version": "7.0", "individuals": {"@I1@": {"name": "Fixture /One/"}}}
+    loader = Mock(return_value={"gedcom": Mock(parse_gedcom=Mock(return_value=tree))})
+    srv = server.GenealogyMCPServer(core_loader=loader)
+    srv.handle_request(rpc("tools/list"))
+    loader.assert_not_called()
+    for _ in range(2):
+        result = srv.dispatch_tool("gedcom_parse_summary", {"gedcom_text": GED, "redact_living": False})
+        assert result["counts"]["individuals"] == 1
+        assert result["sample_overview"][0]["name"] == "Fixture /One/"
+    loader.assert_called_once_with()
+
+
 def test_schema_required_fields():
     loader = Mock(side_effect=AssertionError)
     srv = server.GenealogyMCPServer(allow_online=True, core_loader=loader)

@@ -36,7 +36,7 @@ open-genealogy-mcp = "open_genealogy_mcp.server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-open_genealogy_mcp = ["skills/*/SKILL.md"]
+open_genealogy_mcp = ["py.typed", "skills/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

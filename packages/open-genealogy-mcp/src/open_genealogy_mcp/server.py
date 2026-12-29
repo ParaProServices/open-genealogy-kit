@@ -34,11 +34,11 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from open_genealogy_mcp import __version__
 
@@ -267,6 +267,10 @@ def _decode_header(value: str | None) -> str | None:
         return None
 
 
+def _object_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _versions_named_in(payload: Any) -> list[str]:
     """Every protocol version the body itself names: of a lone message, or of each entry of a batch.
 
@@ -277,8 +281,8 @@ def _versions_named_in(payload: Any) -> list[str]:
     for item in payload if isinstance(payload, list) else [payload]:
         if not isinstance(item, dict):
             continue
-        params = item.get("params") if isinstance(item.get("params"), dict) else {}
-        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        params = _object_or_empty(item.get("params"))
+        meta = _object_or_empty(params.get("_meta"))
         stated = meta.get(META_VERSION)
         if isinstance(stated, str):
             named.append(stated)
@@ -993,6 +997,21 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
     return tools
 
 
+class _PrivacyOptions(TypedDict, total=False):
+    redact_living: bool
+    reference_year: int
+
+
+class _CoreModules:
+    """Resolve injected modules only after a tool has validated its arguments."""
+
+    def __init__(self, server: GenealogyMCPServer) -> None:
+        self._server = server
+
+    def __getattr__(self, name: str) -> object:
+        return self._server.core[name]
+
+
 class GenealogyMCPServer:
     """Transport-agnostic JSON-RPC 2.0 MCP server wrapping open_genealogy."""
 
@@ -1026,17 +1045,23 @@ class GenealogyMCPServer:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
+        # Check the calls below against the installed kit's signatures. At runtime the
+        # same module names come from the lazy loader, which callers can substitute.
+        if TYPE_CHECKING:
+            import open_genealogy as kit
+        else:
+            kit = _CoreModules(self)
 
         if name == "gedcom_parse_summary":
             _check_allowed_keys(args, {"gedcom_text", "gedcom_path", "redact_living", "reference_year"})
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
-            tree = self.core["gedcom"].parse_gedcom(text)
+            tree = kit.gedcom.parse_gedcom(text)
             if redact:
-                data = self.core["privacy"].redact_tree(tree, reference_year=ref_year)
+                data = kit.privacy.redact_tree(tree, reference_year=ref_year)
             else:
-                data = tree.to_dict() if hasattr(tree, "to_dict") else dict(tree)
+                data = dict(tree) if isinstance(tree, Mapping) else tree.to_dict()
             indis = data.get("individuals", {})
             fams = data.get("families", {})
             sours = data.get("sources", {})
@@ -1079,10 +1104,10 @@ class GenealogyMCPServer:
             ref_year = _reference_year(args)
             part = _part_of_lists(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            fn = self.core["gedcom"].validate_gedcom
+            tree = kit.gedcom.parse_gedcom(text)
+            fn = kit.gedcom.validate_gedcom
             params = inspect.signature(fn).parameters
-            kwargs: dict[str, Any] = {}
+            kwargs: _PrivacyOptions = {}
             if "redact_living" in params:
                 kwargs["redact_living"] = redact
             if "reference_year" in params and ref_year is not None:
@@ -1104,8 +1129,8 @@ class GenealogyMCPServer:
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            return self.core["gedcom"].trace_lineage(
+            tree = kit.gedcom.parse_gedcom(text)
+            return kit.gedcom.trace_lineage(
                 tree,
                 xref=xref,
                 direction=direction,
@@ -1129,8 +1154,8 @@ class GenealogyMCPServer:
             if fmt not in {"json", "markdown"}:
                 raise InvalidToolParamsError("'format' must be 'json' or 'markdown'.")
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            tracker = self.core["ahnentafel"].build_ahnentafel_tracker(
+            tree = kit.gedcom.parse_gedcom(text)
+            tracker = kit.ahnentafel.build_ahnentafel_tracker(
                 tree,
                 root_xref=xref,
                 max_generations=max_gen,
@@ -1143,7 +1168,7 @@ class GenealogyMCPServer:
                     "root_xref": tracker.get("root_xref", xref),
                     "redact_living": tracker.get("redact_living", redact),
                     "known_slot_count": tracker.get("known_slot_count", 0),
-                    "markdown": self.core["ahnentafel"].render_ahnentafel_markdown(tracker),
+                    "markdown": kit.ahnentafel.render_ahnentafel_markdown(tracker),
                 }
             return tracker
 
@@ -1168,8 +1193,8 @@ class GenealogyMCPServer:
             ref_year = _reference_year(args)
             include_html = _require_bool(args["include_html"], "include_html") if args.get("include_html") is not None else None
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            payload = self.core["atlas"].build_atlas_payload(
+            tree = kit.gedcom.parse_gedcom(text)
+            payload = kit.atlas.build_atlas_payload(
                 tree,
                 root_xref=root_xref,
                 title=title,
@@ -1177,7 +1202,7 @@ class GenealogyMCPServer:
                 redact_living=redact,
                 reference_year=ref_year,
             )
-            html_text = self.core["atlas"].render_atlas_html(payload)
+            html_text = kit.atlas.render_atlas_html(payload)
             result: dict[str, Any] = {
                 "ok": True,
                 "redact_living": redact,
@@ -1206,11 +1231,11 @@ class GenealogyMCPServer:
             redact = _require_bool(args.get("redact_living", True), "redact_living")
             ref_year = _reference_year(args)
             text = _read_gedcom_input(args, allow_file_paths=self.allow_file_paths, allowed_dirs=self.allowed_dirs)
-            tree = self.core["gedcom"].parse_gedcom(text)
-            kwargs: dict[str, Any] = {"query": query, "limit": limit, "redact_living": redact}
+            tree = kit.gedcom.parse_gedcom(text)
+            search_options: _PrivacyOptions = {"redact_living": redact}
             if ref_year is not None:
-                kwargs["reference_year"] = ref_year
-            return self.core["gedcom"].search_people(tree, **kwargs)
+                search_options["reference_year"] = ref_year
+            return kit.gedcom.search_people(tree, query=query, limit=limit, **search_options)
 
         if name == "gedcom_diff_trees":
             _check_allowed_keys(
@@ -1243,12 +1268,12 @@ class GenealogyMCPServer:
                 allow_file_paths=self.allow_file_paths,
                 allowed_dirs=self.allowed_dirs,
             )
-            tree_a = self.core["gedcom"].parse_gedcom(text_a)
-            tree_b = self.core["gedcom"].parse_gedcom(text_b)
-            kwargs = {"redact_living": redact}
+            tree_a = kit.gedcom.parse_gedcom(text_a)
+            tree_b = kit.gedcom.parse_gedcom(text_b)
+            diff_options: _PrivacyOptions = {"redact_living": redact}
             if ref_year is not None:
-                kwargs["reference_year"] = ref_year
-            found = self.core["gedcom"].diff_trees(tree_a, tree_b, **kwargs)
+                diff_options["reference_year"] = ref_year
+            found = kit.gedcom.diff_trees(tree_a, tree_b, **diff_options)
             lists = {key: value for key, value in found.items() if isinstance(value, list)}
             return {
                 **found,
@@ -1260,7 +1285,7 @@ class GenealogyMCPServer:
             _check_allowed_keys(args, {"raw_date"})
             if "raw_date" not in args:
                 raise InvalidToolParamsError("Missing required parameter: 'raw_date'.")
-            return self.core["gedcom"].parse_genealogy_date(_require_str(args["raw_date"], "raw_date", allow_empty=True))
+            return kit.gedcom.parse_genealogy_date(_require_str(args["raw_date"], "raw_date", allow_empty=True))
 
         if name == "gps_evaluate_evidence":
             _check_allowed_keys(args, {"subject", "assertions", "searches", "originals_extant"})
@@ -1278,7 +1303,7 @@ class GenealogyMCPServer:
                 open_object = {"type": "object", "properties": SEARCH_FIELDS}
                 searches = [_check_value(x, open_object, f"searches[{n}]") for n, x in enumerate(searches)]
             originals_extant = _require_bool(args.get("originals_extant", True), "originals_extant")
-            return self.core["gps"].evaluate_gps(
+            return kit.gps.evaluate_gps(
                 subject=subject, assertions=assertions, searches=searches, originals_extant=originals_extant
             )
 
@@ -1289,7 +1314,7 @@ class GenealogyMCPServer:
             shared_cm = _require_number(args["shared_cm"], "shared_cm", 1.0, 4000.0)
             segments = _require_int(args["segments"], "segments", 1, 1000) if args.get("segments") is not None else None
             endogamy = _require_bool(args.get("endogamy_suspected", False), "endogamy_suspected")
-            return self.core["dna"].analyze_shared_cm(
+            return kit.dna.analyze_shared_cm(
                 shared_cm=shared_cm,
                 segments=segments,
                 endogamy_suspected=endogamy,
@@ -1302,7 +1327,7 @@ class GenealogyMCPServer:
             path = args["path"]
             if not isinstance(path, list) or len(path) < 2 or not all(x in ("M", "F") for x in path):
                 raise InvalidToolParamsError("'path' must be a list of at least 2 'M'/'F' strings.")
-            return self.core["dna"].check_xdna_inheritance(path)
+            return kit.dna.check_xdna_inheritance(path)
 
         if name == "citation_format":
             _check_allowed_keys(args, {"source_type", "fields"})
@@ -1313,14 +1338,14 @@ class GenealogyMCPServer:
             if not isinstance(fields, dict):
                 raise InvalidToolParamsError("'fields' must be a JSON object.")
             fields = {key: _check_value(value, _TEXT, f"fields.{key}") for key, value in fields.items()}
-            return self.core["citations"].format_citation(source_type=source_type, fields=fields)
+            return kit.citations.format_citation(source_type=source_type, fields=fields)
 
         if name == "archives_list_open":
             _check_allowed_keys(args, {"region", "category", "api_only"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
             category = _require_str(args["category"], "category") if args.get("category") is not None else None
             api_only = _require_bool(args.get("api_only", False), "api_only")
-            return self.core["archives"].list_open_archives(region=region, category=category, api_only=api_only)
+            return kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
 
         if name == "archives_build_search_urls":
             _check_allowed_keys(args, {"surname", "given_name", "birth_year", "location", "region"})
@@ -1333,7 +1358,7 @@ class GenealogyMCPServer:
             )
             location = _require_str(args.get("location", ""), "location", allow_empty=True)
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
-            return self.core["archives"].build_archive_search_urls(
+            return kit.archives.build_archive_search_urls(
                 surname=surname,
                 given_name=given_name,
                 birth_year=birth_year,
@@ -1351,7 +1376,7 @@ class GenealogyMCPServer:
                 raise InvalidToolParamsError("'payload' must be a JSON object.")
             if mode == "claim":
                 payload = _check_value(payload, _object(CLAIM_FIELDS), "payload")
-                return self.core["epistemic"].grade_epistemic_claim(payload)
+                return kit.epistemic.grade_epistemic_claim(payload)
             if mode == "blind_verify":
                 _check_allowed_keys(payload, ("claim", "verifier_packet"), "payload")
                 claim = payload.get("claim")
@@ -1360,10 +1385,10 @@ class GenealogyMCPServer:
                     raise InvalidToolParamsError("blind_verify payload requires object fields 'claim' and 'verifier_packet'.")
                 claim = _check_value(claim, _object(CLAIM_FIELDS), "claim")
                 verifier_packet = _check_value(verifier_packet, _object(VERIFIER_FIELDS), "verifier_packet")
-                return self.core["epistemic"].evaluate_blind_verification(claim, verifier_packet)
+                return kit.epistemic.evaluate_blind_verification(claim, verifier_packet)
             if mode == "disambiguate":
                 payload = _check_value(payload, _object(NAMESAKE_FIELDS), "payload")
-                return self.core["epistemic"].evaluate_disambiguation(payload)
+                return kit.epistemic.evaluate_disambiguation(payload)
             raise InvalidToolParamsError("'mode' must be 'claim', 'blind_verify', or 'disambiguate'.")
 
         if name == "research_coverage_summary":
@@ -1374,7 +1399,7 @@ class GenealogyMCPServer:
             if not isinstance(entries, list) or not all(isinstance(x, dict) for x in entries):
                 raise InvalidToolParamsError("'entries' must be a list of objects.")
             entries = [_check_value(x, _object(COVERAGE_FIELDS), f"entries[{n}]") for n, x in enumerate(entries)]
-            return self.core["epistemic"].summarize_negative_coverage(entries)
+            return kit.epistemic.summarize_negative_coverage(entries)
 
         if name == "vault_validate_markdown":
             _check_allowed_keys(args, {"vault_path", "reference_year", "living_cutoff_years", "limit", "offset"})
@@ -1393,7 +1418,7 @@ class GenealogyMCPServer:
                 args.get("living_cutoff_years", 111), "living_cutoff_years", 110, 130
             )  # as on the command line
             part = _part_of_lists(args)
-            report = self.core["vault_validator"].validate_markdown_vault(
+            report = kit.vault_validator.validate_markdown_vault(
                 vault,
                 reference_year=ref_year,
                 living_cutoff_years=cutoff,
@@ -1412,7 +1437,7 @@ class GenealogyMCPServer:
             if not isinstance(query, dict):
                 raise InvalidToolParamsError("'query' must be a JSON object.")
             timeout_s = _require_number(args.get("timeout_s", 10.0), "timeout_s", 1.0, 60.0)
-            return self.core["archives"].query_open_archive(
+            return kit.archives.query_open_archive(
                 archive_id=archive_id,
                 query=query,
                 allow_online=True,
@@ -1633,7 +1658,8 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         # Not HTTPServer.server_bind: that one looks up this computer's name in the network.
         socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
@@ -1805,18 +1831,18 @@ def make_http_server(  # noqa: C901 - The request handler closes over the server
                 return ", ".join(values).strip(" \t") if values else None
 
             version = header("MCP-Protocol-Version")
-            in_body = _versions_named_in(message)
+            body_versions = _versions_named_in(message)
             # Named in the header or in the body, it is the same version and it has no batches. The
             # header alone was read here, so a batch that named it in its own entries was answered.
             if isinstance(message, list) and (
-                version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in in_body)
+                version in STATELESS_PROTOCOL_VERSIONS or any(named in STATELESS_PROTOCOL_VERSIONS for named in body_versions)
             ):
                 raise _RpcError(-32600, "This protocol version has no batches", status=HTTPStatus.BAD_REQUEST)
             request = message if isinstance(message, dict) and "id" in message else {}
             method = request.get("method")
-            params = request.get("params") if isinstance(request.get("params"), dict) else {}
+            params = _object_or_empty(request.get("params"))
             # One pair per version the body names, so that every entry of a batch is compared, not one.
-            pairs = [("MCP-Protocol-Version", version, named) for named in in_body]
+            pairs: list[tuple[str, str | None, object]] = [("MCP-Protocol-Version", version, named) for named in body_versions]
             if version in STATELESS_PROTOCOL_VERSIONS:
                 pairs.append(("Mcp-Method", header("Mcp-Method"), method))
                 if method in ("tools/call", "resources/read"):
