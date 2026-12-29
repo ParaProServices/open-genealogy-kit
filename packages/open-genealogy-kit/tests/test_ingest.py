@@ -2,12 +2,12 @@
 
 import hashlib
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from open_genealogy import ingest
 from open_genealogy import workspace as ws
 from open_genealogy.ingest import import_gedcom
 
@@ -229,7 +229,22 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(result["counts"]["pending_duplicates"], 1)
 
     def test_export_privacy_stubs_and_numbered_labels_do_not_create_spurious_soundex_pairs(self):
-        names = ("Living", "Living", "Private", "Private", "Anon1 /Example/", "Anon2 /Example/")
+        names = (
+            "Living",
+            "Living",
+            "Living /Smith/",
+            "Living /Smith/",
+            "Private",
+            "Private",
+            "Private /Jones/",
+            "Private /Jones/",
+            "Unknown /Doe/",
+            "Unknown /Doe/",
+            "Anonymous /Roe/",
+            "Anonymous /Roe/",
+            "Anon1 /Example/",
+            "Anon2 /Example/",
+        )
         result = self.read_text(
             "".join(f"0 @P{i}@ INDI\n1 NAME {name}\n1 BIRT\n2 DATE 1990\n" for i, name in enumerate(names))
         )
@@ -242,6 +257,48 @@ class IngestTests(unittest.TestCase):
         self.assertTrue(result["duplicate_candidates_truncated"])
         self.assertEqual(result["counts"]["new_entities"], 4)
         self.assertEqual(result["counts"]["pending_duplicates"], 5)
+
+    def test_namesakes_counts_distinct_entities_not_repeated_linked_records(self):
+        # Link one entity three times so it has 3 active import_records, plus 1 second distinct entity.
+        for _ in range(3):
+            self.read_text(
+                "0 @P1@ INDI\n1 _FSFTID ZZZZ-ZZ1\n1 NAME Rune /Example/\n",
+                platform="familysearch",
+            )
+        self.read_text(
+            "0 @P2@ INDI\n1 _FSFTID ZZZZ-ZZ2\n1 NAME Rune /Example/\n",
+            platform="familysearch",
+        )
+        # With MAX_MATCH_CANDIDATES=2, importing a 3rd distinct person must compare BOTH
+        # existing distinct entities without truncating on the repeated linked records of E1.
+        with patch.object(ingest, "MAX_MATCH_CANDIDATES", 2):
+            result = self.read_text(
+                "0 @P3@ INDI\n1 _FSFTID ZZZZ-ZZ3\n1 NAME Rune /Example/\n",
+                platform="familysearch",
+            )
+        self.assertFalse(result["duplicate_candidates_truncated"])
+        self.assertEqual(result["counts"]["pending_duplicates"], 2)
+
+    def test_relationship_cap_and_pending_duplicate_per_import_cap(self):
+        # 2 parents * 3 children = 6 edges -> fails closed before inserting any row when cap=5.
+        family_body = (
+            "0 @H@ INDI\n0 @W@ INDI\n0 @C1@ INDI\n0 @C2@ INDI\n0 @C3@ INDI\n"
+            "0 @F@ FAM\n1 HUSB @H@\n1 WIFE @W@\n1 CHIL @C1@\n1 CHIL @C2@\n1 CHIL @C3@\n"
+        )
+        with (
+            patch.object(ingest, "MAX_IMPORT_RELATIONSHIPS", 5),
+            self.assertRaisesRegex(ValueError, "parent-child relationships"),
+        ):
+            self.read_text(family_body)
+        self.assertEqual(ws.workspace_summary(self.db)["counts"]["import_batches"], 0)
+
+        # Total pending duplicate pairs per import cap sets duplicate_candidates_truncated.
+        with patch.object(ingest, "MAX_PENDING_DUPLICATES_PER_IMPORT", 2):
+            result = self.read_text(
+                "".join(f"0 @P{i}@ INDI\n1 NAME Rune /Example/\n" for i in range(4))
+            )
+        self.assertTrue(result["duplicate_candidates_truncated"])
+        self.assertEqual(result["counts"]["pending_duplicates"], 2)
 
     def test_unknown_namespaces_collection_pointers_and_local_ids_are_never_identity(self):
         for platform, tag in (
@@ -341,10 +398,15 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(ws.verify_audit_chain(self.db)["event_count"], 0)
 
     def test_import_rejects_windows_network_device_paths_and_leaf_symlinks(self):
-        with patch.object(os, "name", "nt"):
+        with patch.object(ws, "_WINDOWS", True):
             for bad in (r"\\server\share\family.ged", r"\??\UNC\server\share\family.ged", "family.ged:stream"):
                 with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "network|device"):
                     import_gedcom(self.db, bad)
+            with (
+                patch.object(Path, "resolve", return_value=Path(r"\\server\share\family.ged")),
+                self.assertRaisesRegex(ValueError, "network|device"),
+            ):
+                import_gedcom(self.db, ANCESTRY)
         with patch.object(ws, "_is_link", side_effect=lambda p: Path(p) == ANCESTRY):
             with self.assertRaisesRegex(ValueError, "Symlink"):
                 import_gedcom(self.db, ANCESTRY)

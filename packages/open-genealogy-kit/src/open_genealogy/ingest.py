@@ -29,6 +29,9 @@ from .gedcom import (
 from .privacy import _FamilyLinks, _fold_text, _is_restricted, redact_person
 
 PLATFORMS = ("auto", "ancestry", "familysearch", "myheritage", "gramps", "webtrees", "gedcom")
+MAX_IMPORT_RELATIONSHIPS = 50_000
+MAX_PENDING_DUPLICATES_PER_IMPORT = 5_000
+_PLACEHOLDER_NAMES = frozenset({"living", "private", "unknown", "anonymous"})
 _PREFIX = {"INDI": "E", "FAM": "F", "SOUR": "S", "REPO": "RP", "NOTE": "N", "OBJE": "M"}
 _PEDIGREE = {"birth": "biological", "adopted": "adoptive", "foster": "foster"}
 _FS_PID = re.compile(r"[A-Z0-9]{3,8}-[A-Z0-9]{3,4}")
@@ -243,13 +246,21 @@ def _read_export(path: Path) -> tuple[bytes, str, GedcomTree, list[_Node]]:
 
 def _name_keys(person: dict[str, Any]) -> tuple[str | None, str | None]:
     name = _fold_text(person.get("name", ""))
-    # Exporters often replace entire groups of people with one placeholder.
+    given_full = _fold_text(person.get("given_name", ""))
+    given = given_full.partition(" ")[0]
+    first_token = name.partition(" ")[0]
+    # Exporters often replace entire groups of people with one placeholder
+    # (whole name or given name alone, e.g. "Living /Smith/").
     # Soundex also erases digits, turning "Private 1" and "Private 2" into one key.
-    if name in {"living", "private", "unknown", "anonymous"}:
+    if (
+        name in _PLACEHOLDER_NAMES
+        or given_full in _PLACEHOLDER_NAMES
+        or given in _PLACEHOLDER_NAMES
+        or first_token in _PLACEHOLDER_NAMES
+    ):
         return None, None
     if not name or any(c.isdigit() for c in name):
         return name or None, None
-    given = _fold_text(person.get("given_name", "")).partition(" ")[0]
     surname = _fold_text(person.get("surname", ""))
     sounds = f"{soundex(given) or given}:{soundex(surname) or surname}" if given and surname else None
     return name or None, sounds
@@ -309,6 +320,9 @@ class _Batch:
             "SELECT 1 FROM duplicate_resolutions WHERE entity_a=? AND entity_b=? AND active=1", pair
         ).fetchone():
             return
+        if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
+            self.truncated = True
+            return
         matches, conflicts = [], []
         # A name starts a review. It never counts as independent corroboration.
         for key in ("birth_year", "death_year"):
@@ -337,19 +351,28 @@ class _Batch:
 
     def _namesakes(self, record: _Record, name: str, sounds: str | None) -> None:
         # Separate indexed searches keep a rare name cheap to check in a large tree.
-        # Prefer exact names when the comparison budget runs out.
+        # Deduplicate by entity_id so repeated linked imports for one person never
+        # spend budget slots meant for distinct candidates; prefer exact-name matches.
         rows = self.db.execute(
-            """SELECT entity_id, name_key, birth_year, death_year FROM import_records
-               WHERE active=1 AND entity_id<>:entity AND name_key=:name
-               UNION ALL
-               SELECT entity_id, name_key, birth_year, death_year FROM import_records
-               WHERE active=1 AND entity_id<>:entity AND name_key<>:name AND phonetic_key=:sounds
-                 AND birth_year BETWEEN :born-2 AND :born+2
-               UNION ALL
-               SELECT entity_id, name_key, birth_year, death_year FROM import_records
-               WHERE active=1 AND entity_id<>:entity AND name_key<>:name AND phonetic_key=:sounds
-                 AND death_year BETWEEN :died-2 AND :died+2
-                 AND (birth_year IS NULL OR :born IS NULL OR birth_year NOT BETWEEN :born-2 AND :born+2)
+            """SELECT entity_id,
+                      MAX(CASE WHEN name_key=:name THEN 1 ELSE 0 END) AS exact_match,
+                      MIN(birth_year) AS birth_year,
+                      MIN(death_year) AS death_year
+               FROM (
+                   SELECT entity_id, name_key, birth_year, death_year FROM import_records
+                   WHERE active=1 AND entity_id<>:entity AND name_key=:name
+                   UNION ALL
+                   SELECT entity_id, name_key, birth_year, death_year FROM import_records
+                   WHERE active=1 AND entity_id<>:entity AND name_key<>:name AND phonetic_key=:sounds
+                     AND birth_year BETWEEN :born-2 AND :born+2
+                   UNION ALL
+                   SELECT entity_id, name_key, birth_year, death_year FROM import_records
+                   WHERE active=1 AND entity_id<>:entity AND name_key<>:name AND phonetic_key=:sounds
+                     AND death_year BETWEEN :died-2 AND :died+2
+                     AND (birth_year IS NULL OR :born IS NULL OR birth_year NOT BETWEEN :born-2 AND :born+2)
+               )
+               GROUP BY entity_id
+               ORDER BY exact_match DESC, entity_id ASC
                LIMIT :budget""",
             {
                 "entity": record.entity_id,
@@ -364,8 +387,11 @@ class _Batch:
             if index == MAX_MATCH_CANDIDATES:
                 self.truncated = True
                 break
-            detector = "name" if name == other["name_key"] else "soundex_and_date"
+            detector = "name" if other["exact_match"] else "soundex_and_date"
+            before = self.counts["pending_duplicates"]
             self._pending(record, other["entity_id"], detector, other)
+            if self.truncated and self.counts["pending_duplicates"] == before >= MAX_PENDING_DUPLICATES_PER_IMPORT:
+                break
 
     def store_records(self, records: list[_Record], text: str, roots: list[_Node]) -> None:
         uses = Counter((r.kind, key) for r in records for key in r.keys)
@@ -532,12 +558,23 @@ class _Batch:
 
     def store_relationships(self, tree: GedcomTree) -> None:
         links = _FamilyLinks(tree.individuals, tree.families)
+        family_edges: list[tuple[str, list[str], list[tuple[str, str]]]] = []
+        total_edges = 0
         for family in tree.families:
             parents = sorted(links.spouses[family] & tree.individuals.keys())
-            for child in sorted(links.children[family] & tree.individuals.keys()):
-                pedi = tree.individuals[child]["famc_pedi"].get(family, "")
-                if pedi == "disproven":
-                    continue
+            children = [
+                (child, pedi)
+                for child in sorted(links.children[family] & tree.individuals.keys())
+                if (pedi := tree.individuals[child]["famc_pedi"].get(family, "")) != "disproven"
+            ]
+            total_edges += len(parents) * len(children)
+            if total_edges > MAX_IMPORT_RELATIONSHIPS:
+                raise ValueError(
+                    f"Import exceeds maximum of {MAX_IMPORT_RELATIONSHIPS} parent-child relationships."
+                )
+            family_edges.append((family, parents, children))
+        for family, parents, children in family_edges:
+            for child, pedi in children:
                 for parent in parents:
                     pointers = ((child, family), (family, child), (parent, family), (family, parent))
                     citations = [cid for pair in pointers for cid in self.link_citations.get(pair, ())]
@@ -571,6 +608,10 @@ def import_gedcom(
     if not path.is_file():
         raise ValueError("Import requires a regular GEDCOM file.")
     resolved_source = path.resolve(strict=True)
+    ws._check_windows_path(
+        str(resolved_source),
+        "Choose a local GEDCOM file outside network and device paths.",
+    )
     if ws._workspace_path(db_path).samefile(resolved_source):
         raise ValueError("Workspace and GEDCOM must be separate files.")
     data, text, tree, roots = _read_export(resolved_source)

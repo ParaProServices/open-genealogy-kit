@@ -35,6 +35,7 @@ WINDOWS_ACL_NOTE = (
     "profile ACLs and BitLocker. Keep the workspace outside shared or synced folders."
 )
 _GENESIS = "0" * 64
+_WINDOWS = os.name == "nt"
 
 # Records and facts belong to the batch that supplied them. A later import
 # can refer to an older entity without taking ownership of its canonical data.
@@ -194,7 +195,7 @@ def _sha256(text: str) -> str:
 
 def _check_windows_path(raw: str, error_message: str) -> None:
     """Reject Windows network/device paths and NTFS streams before Path() touches the OS."""
-    if os.name != "nt":
+    if not _WINDOWS:
         return
     norm = ntpath.normpath(raw)
     if norm.startswith(("\\\\", "\\??\\")) or ":" in PureWindowsPath(raw).name:
@@ -223,6 +224,10 @@ def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
     if missing and not create:
         raise ValueError("Workspace not found. Run workspace init first.")
     resolved_parent = cur.resolve(strict=True)
+    _check_windows_path(
+        str(resolved_parent),
+        "Choose a local workspace file outside network and device paths.",
+    )
     if not resolved_parent.is_dir():
         raise ValueError("The workspace and its sidecars must be regular files with a single link.")
     for segment in reversed(missing):
@@ -232,6 +237,10 @@ def _workspace_path(db_path: str | Path, *, create: bool = False) -> Path:
         if create:
             resolved_parent.mkdir(mode=0o700, exist_ok=True)
     path = resolved_parent / candidate_input.name
+    _check_windows_path(
+        str(path),
+        "Choose a local workspace file outside network and device paths.",
+    )
     for suffix in ("", "-wal", "-shm", "-journal"):
         candidate = Path(str(path) + suffix)
         if _is_link(candidate):

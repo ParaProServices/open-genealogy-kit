@@ -399,3 +399,11 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(ws.workspace_summary(self.db)["counts"]["individuals"], 2)
         self.assertTrue(ws.verify_audit_chain(self.db)["ok"])
         self.assertEqual(self.rows("PRAGMA foreign_key_check"), [])
+
+    def test_resolved_network_share_parent_is_rejected_on_windows(self):
+        with (
+            patch.object(ws, "_WINDOWS", True),
+            patch.object(Path, "resolve", return_value=Path(r"\\server\share\private")),
+            self.assertRaisesRegex(ValueError, "network|device"),
+        ):
+            ws.workspace_summary(self.db)
