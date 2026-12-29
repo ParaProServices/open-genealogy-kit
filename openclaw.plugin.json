@@ -2,7 +2,7 @@
   "id": "open-genealogy-kit",
   "version": "0.1.1",
   "name": "Open Genealogy Kit",
-  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 6 Agent Skills.",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -22,6 +22,7 @@
     "./skills/gedcom-audit-and-privacy",
     "./skills/gps-proof-argument",
     "./skills/dna-cm-analysis",
-    "./skills/evidence-citations"
+    "./skills/evidence-citations",
+    "./skills/export-places-bundle"
   ]
 }

@@ -8,7 +8,7 @@
     {
       "name": "open-genealogy-kit",
       "source": "./",
-      "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 5 Agent Skills.",
+      "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 6 Agent Skills.",
       "version": "0.1.1",
       "license": "MIT"
     }
