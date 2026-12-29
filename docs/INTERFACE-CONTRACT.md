@@ -326,7 +326,7 @@ The following keys identify each result. See the module descriptions above for t
 15. `epistemic_audit_claim` (offline; claim, blind_verify, disambiguate)
 16. `research_coverage_summary` (offline; negative-search coverage & duplicate/gap check)
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
-18. `land_search_links` (offline, new since 0.1.1)
+18. `land_search_links` (offline)
 19. `archives_query_public` (only registered/enabled when started with `--online`)
 20. `workspace_summary` (only registered/enabled over stdio with `--workspace DB`; offline, no arguments, aggregate results only)
 21. `workspace_list_proposals` (same gate; optional `state`, `limit`, `offset`)

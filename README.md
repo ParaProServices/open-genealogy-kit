@@ -160,6 +160,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
 | `research_coverage_summary` | Yes | Summarize negative-search coverage logs across archives and detect duplicate queries or unsearched gaps |
 | `vault_validate_markdown` | Yes | Run deterministic post-edit validation checks on a local Markdown genealogy vault (`stdio` only) |
+| `land_search_links` | Yes | Build offline BLM GLO, NARA land-entry, and county deed search links without a network call |
 | `workspace_summary` | `--workspace` only | Aggregate counts for one local workspace (offline, stdio only with `--workspace DB`) |
 | `workspace_list_proposals` | `--workspace` only | Proposal IDs, states and revision conflicts (offline, stdio only with `--workspace DB`) |
 | `workspace_questions_report` | `--workspace` only | Living-redacted research questions (offline, stdio only with `--workspace DB`) |

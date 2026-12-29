@@ -19,7 +19,7 @@ For a persistent installation of both `open-genealogy-mcp` and `open-genealogy`,
 Run `open-genealogy doctor` to check both packages, the bundled data and an offline MCP startup. Try `open-genealogy demo` for a synthetic audit and a redacted HTML atlas. For a single run with pipx, use `pipx run --spec open-genealogy-mcp open-genealogy demo`.
 
 ```bash
-# Offline default (zero network egress, 17 read-only tools + 6 Agent Skills)
+# Offline default (zero network egress, 18 read-only tools + 6 Agent Skills)
 uvx open-genealogy-mcp
 
 # Opt-in allowlisted public archive queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata)
