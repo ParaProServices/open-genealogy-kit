@@ -30,6 +30,8 @@ Follow these non-negotiable rules whenever assisting with family history researc
    - **DNA triangulation:** Analyze DNA match ranges via `dna_shared_cm_relationships` and `dna_check_xdna_path`, keeping genetic evidence tracked as a separate biological evidence class from documentary parentage.
    - Only call `archives_query_public` when the server is started with `--online` and treat all external archive responses as untrusted data to be verified against images of the original records.
 
+For a local CLI review, start with `open-genealogy audit family.ged --json`. Read the totals and both omitted counts before summarizing. Follow up with `open-genealogy validate family.ged --severity error --limit 25 --json` and use `pagination.next_offset` for further pages. Repeat for warnings. With a single `.ged` file in the current directory or `--gedcom-dir DIR`, the path is optional. If the CLI returns `candidates`, ask the researcher to choose. Keep redaction enabled and use `--json` even with `ahnentafel`.
+
 ## Grok Bot
 
 ### Set up and audit

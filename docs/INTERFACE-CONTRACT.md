@@ -174,11 +174,79 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - `issues` lists at most `max_issues` of them, earliest first, and `issues_truncated` says when it was cut. `issue_count`, `error_count`, `warning_count` and `valid` are of every issue found, not of the listed ones, so read those and never `len(issues)`.
 
 ### `cli.py` (command `open-genealogy`)
-- Exit codes: 0 the command did its work; 1 it could not (error text on stderr); 2 wrong options.
-- `export-places-bundle LEDGER -o DIRECTORY` always redacts. Use `--force` to replace an existing bundle. With `--strict`, any withheld record gives exit code 3 and an anonymous summary without writing files.
-- `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` report problems in their JSON answer and still end with 0. With `--strict` they end with 3 when the answer reports a problem, so that a script or a CI step stops. The answer itself is the same.
-  - `validate`: `ok` is false (an error, not a mere warning). `vault-validate` and `disambiguate-check`: `valid` is false. `epistemic-check`: `valid` is false, or with a verifier packet `accepted`.
-  - `pii-scan`: `clean` is false, or `complete` is false, because a file that was not read may hold anything.
+#### First run and installation checks
+
+Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a GEDCOM. The installer may need to download the package. Both commands below work offline.
+
+- `open-genealogy demo [--output-dir DIR]` audits the bundled synthetic tree. It creates a fresh `open-genealogy-demo-*` directory under the current directory by default. With `-o DIR` or `--output-dir DIR` it creates the requested directory if needed. It writes `sample.ged` for follow-up commands and a redacted, self-contained `atlas.html`. It refuses to replace either file. Open the absolute `output_path` locally.
+- `open-genealogy doctor` checks Python 3.11 or newer and installed distribution versions. `data` gives the number of individuals in `sample.ged`, archives in `open_archives.json` and relationships in `shared_cm_v4.json`. With MCP installed it starts the server on stdio and checks a JSON-RPC `initialize` reply against the installed server version, with a ten-second timeout. `mcp_startup` is `ok` on success. A CLI-only install reports a null MCP version and `not_installed`, which is allowed. A failed startup (`failed`), missing or invalid data, missing or mismatched kit metadata or unsupported Python gives exit 1 with the diagnostic fields and `error` on stderr.
+
+#### Output and status
+
+Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`. Help remains text. `--json --version` returns `{"version":"…"}`.
+
+| Exit | Meaning | Where to read |
+| --- | --- | --- |
+| 0 | Command completed. Check the result for findings. | stdout |
+| 1 | Command failed, for example an unreadable file or unknown individual. | stderr, empty stdout |
+| 2 | Invalid arguments. | stderr, empty stdout |
+| 3 | A completed `--strict` check found a problem. | Same stdout result as without `--strict` |
+
+With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
+
+`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
+
+#### Selecting a GEDCOM
+
+For `parse`, `audit`, `validate`, `trace`, `search`, `ahnentafel` and `export-atlas`, the first file argument is optional. In `diff [file] file_b` the second file remains required. With one argument, `diff` uses the discovered file on the left and refuses to compare it to itself. Keep the XREF or query when omitting the file, for example `open-genealogy trace '@I1@' --json`.
+
+An explicit path wins. Otherwise the command checks `--gedcom-dir DIR`, then the `OPEN_GENEALOGY_GEDCOM_DIR` environment variable, then the current directory, using the first configured directory only. It reads the sole regular `.ged` file (case insensitive, no recursion or symlinks). Discovery refuses a linked directory, a Windows junction or a Windows network or device path. Zero or multiple matches give exit 1 and a sorted `candidates` array of paths, empty for no matches. No candidate is opened on ambiguity. Local paths can be sensitive. Keep them local.
+
+Automatic selection leaves the offline and living-person redaction defaults in place. Spell long options in full. In particular, `--no-redact` and `--online` require explicit opt-in.
+
+#### Audits and validation pages
+
+`open-genealogy audit family.ged --json` checks the whole file, including disconnected families. `summary` counts `individuals`, `families`, `sources`, `errors`, `warnings` and `brick_walls`. Each individual with at least one missing parent counts once, using the same parent selection as Ahnentafel. `brick_walls` lists up to five XREFs with `missing_parents` in file order.
+
+`issues` lists up to five findings, prioritizing ancestry cycles, other errors, parser warnings, duplicate candidates and remaining warnings in that order. Ties retain validation order. A message longer than 200 characters is shortened to 200 and marked `message_truncated: true`. `issues_omitted` and `brick_walls_omitted` count unlisted entries. `parser_warning_count` counts all unreadable parts even if the parser capped its warning list.
+
+`next_commands` contains argument arrays for validation and, when a brick wall is listed, Ahnentafel. Pass the arguments directly to the program without a shell. The `--` ends option parsing. For paths longer than 256 characters, substitute the original path for `FILE`. The suggestions use the privacy defaults.
+
+`open-genealogy validate family.ged --severity error --limit 10 --offset 0 --json` filters findings in validation order and then returns a page. `--severity` accepts `all` (default), `error` or `warning`. `--limit` is 1–1000 (default 25) and `--offset` is the nonnegative number of matching issues to skip (default 0). `summary`, `ok` and `--strict` always reflect the entire tree, even when the page is empty.
+
+`pagination` echoes `severity`, `limit` and `offset`. `total` counts all issues, `matched` counts those of the selected severity, `returned` counts this page, and `omitted` counts matches outside it. Continue at `next_offset` until it is `null`. The unpaged Python function `validate_gedcom` is unchanged.
+
+#### JSON results
+
+The following keys identify each result. See the module descriptions above for the domain fields. GEDCOM commands that derive results from damaged trees may also return `parser_warning_count`. All archive operations are offline unless `archives query` receives `--online`.
+
+| Command | Result fields |
+| --- | --- |
+| `demo` | `ok`, `output_dir`, `sample_path`, `output_path`, `bytes_written`, `redact_living`, `audit` (same shape as the `audit` command) |
+| `doctor` | `ok`, `python` (`version`, `supported`), `packages` (by distribution name), `data` (by filename), `mcp_startup` |
+| `parse` | `version`, `individuals`, `families`, `sources`, `warnings`, `privacy` (when redacted) |
+| `audit` | `ok`, `redact_living`, `summary`, `parser_warning_count`, `issues`, `issues_omitted`, `brick_walls`, `brick_walls_omitted`, `next_commands` |
+| `validate` | `ok`, `summary`, `issues`, `pagination` |
+| `trace` | `ok`, `root`, `ancestors`, `descendants`, `brick_walls`, `truncated` |
+| `search` | `query`, `total_matches`, `matches`, `skipped_living_count` |
+| `diff` | `summary`, `matched`, `unique_to_a`, `unique_to_b`, `conflicts`, `truncated` |
+| `date` | `raw`, `valid`, `start_year`, `end_year`, `precision`, `calendar` |
+| `gps` | `subject`, `gps_ready`, `elements`, `conflicts`, `missing_requirements` |
+| `dna` | `shared_cm`, `candidate_count`, `candidates`, `probability_buckets`, `warnings` |
+| `xdna` | `possible`, `blocked_hop_count`, `blocked_hops`, `explanation` |
+| `cite` | `footnote`, `short_note`, `bibliography`, `missing_fields`, `unused_fields` |
+| `archives list` | `count`, `archives`, `filters` |
+| `archives urls` | `count`, `urls`, `query` |
+| `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
+| `ahnentafel` | `root_xref`, `slots`, `generation_summary`, `brick_walls`, `pedigree_collapse` |
+| `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
+| `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
+| `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
+| `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
+| `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |
+| `vault-validate` | `valid`, `notes_checked`, `issue_count`, `issues`, `issues_truncated` |
+| `pii-scan` | `clean`, `complete`, `files_scanned`, `finding_count`, `findings` |
+| `delta-apply` | `ok`, `applied`, `base_revision`, `new_revision`, `issues`. Use `--dry-run` to leave the snapshot unchanged. |
 
 ## 2. MCP Tool Names (`packages/open-genealogy-mcp`)
 Every tool is read-only (`readOnlyHint: true`):
@@ -203,6 +271,8 @@ Every tool is read-only (`readOnlyHint: true`):
 19. `archives_query_public` (only registered/enabled when started with `--online`)
 
 ## 3. Packaging & Cross-Host Guarantees
+- For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.
+- For both commands, choose `pipx install --include-deps open-genealogy-mcp`, `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`, or `python -m pip install open-genealogy-mcp` inside a virtual environment. The kit owns the `open-genealogy` console script and MCP owns `open-genealogy-mcp`. The MCP wheel also exposes the CLI through `pipx.run` for `pipx run --spec open-genealogy-mcp open-genealogy demo`. This keeps each executable in a single distribution's installation record.
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).
 - MCP `open-genealogy-mcp`: Python >= 3.11, pure-stdlib MCP JSON-RPC 2.0 (`stdio` + hardened stateless `--http`), depends only on `open-genealogy-kit>=0.1.1,<0.2.0`.
 - Single version source of truth checked by `scripts/validate_plugin.py` across all host manifests.
