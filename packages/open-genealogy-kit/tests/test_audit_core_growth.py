@@ -17,9 +17,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from open_genealogy import gedcom as gedcom_module
 from open_genealogy.atlas import build_atlas_payload
 from open_genealogy.epistemic import apply_atomic_delta
-from open_genealogy import gedcom as gedcom_module
 from open_genealogy.gedcom import GedcomTree, diff_trees, parse_gedcom, validate_gedcom
 from open_genealogy.pii_guard import check_zero_name_outbound, scan_text_for_pii
 from open_genealogy.privacy import redact_tree

@@ -7,6 +7,7 @@ import unicodedata
 import unittest
 from typing import Any
 
+from open_genealogy import privacy as privacy_module
 from open_genealogy.ahnentafel import build_ahnentafel_tracker
 from open_genealogy.atlas import build_atlas_payload
 from open_genealogy.gedcom import (
@@ -19,7 +20,6 @@ from open_genealogy.gedcom import (
     trace_lineage,
     validate_gedcom,
 )
-from open_genealogy import privacy as privacy_module
 from open_genealogy.privacy import _LivingNameScrubber, is_likely_living, redact_tree
 
 REFERENCE_YEAR = 2026
@@ -927,7 +927,7 @@ class PointerUnderATextTagTests(unittest.TestCase):
                 ((key, text),) = tree.notes.items()
                 self.assertEqual(text, "The parish register entry")
                 self.assertEqual(tree.individuals["@D1@"]["notes"], [key], "the note no longer reaches its record")
-                self.assertFalse(tree.individuals["@D1@"]["redacted"] if "redacted" in tree.individuals["@D1@"] else False)
+                self.assertFalse(tree.individuals["@D1@"].get("redacted", False))
                 self.assert_absent(tree)
 
     def test_an_object_that_names_a_record_keeps_its_join(self) -> None:

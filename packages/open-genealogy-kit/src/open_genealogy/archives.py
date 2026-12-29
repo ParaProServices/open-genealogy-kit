@@ -14,6 +14,7 @@ Security posture:
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import ipaddress
@@ -281,7 +282,10 @@ def _reset_rate_limits() -> None:
         _HOST_TIMESTAMPS.clear()
 
 
-def _build_api_request_url(archive: dict[str, Any], query: dict[str, Any]) -> str:
+def _build_api_request_url(  # noqa: C901 - Each archive needs its own query fields.
+    archive: dict[str, Any],
+    query: dict[str, Any],
+) -> str:
     """Build deterministic HTTPS API endpoint URL for supported API archives."""
     if not isinstance(query, dict):
         raise ValueError("query must be a dictionary")
@@ -395,7 +399,7 @@ class _DeadlineSocketReader(io.RawIOBase):
         super().close()
 
 
-def _make_pinned_https_handler(
+def _make_pinned_https_handler(  # noqa: C901 - Connection setup and cleanup share one deadline.
     allowed_hosts: set[str],
     resolver: Callable[[str, int], list[Any]] | None,
     deadline: float | None = None,
@@ -438,10 +442,8 @@ def _make_pinned_https_handler(
                 except OSError as exc:
                     last_err = exc
                     if s is not None:
-                        try:
+                        with contextlib.suppress(OSError):
                             s.close()
-                        except OSError:
-                            pass
             if raw_sock is None:
                 raise last_err or OSError(f"Could not connect to {host}")
             try:
@@ -452,10 +454,8 @@ def _make_pinned_https_handler(
                     raw_sock.settimeout(remaining)
                 self.sock = ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
             except Exception:
-                try:
+                with contextlib.suppress(OSError):
                     raw_sock.close()
-                except OSError:
-                    pass
                 raise
 
     class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
@@ -505,7 +505,10 @@ def _default_http_get(
         return status, b"".join(chunks), final_url
 
 
-def _extract_records(archive_id: str, payload: Any) -> list[dict[str, Any]]:
+def _extract_records(  # noqa: C901 - Each archive returns a different JSON shape.
+    archive_id: str,
+    payload: Any,
+) -> list[dict[str, Any]]:
     """Normalize archive JSON response into concise untrusted record dicts (defensive against null keys)."""
     records: list[dict[str, Any]] = []
     if archive_id == "loc_chronicling_america" and isinstance(payload, dict):

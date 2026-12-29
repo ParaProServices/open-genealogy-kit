@@ -33,7 +33,7 @@ def _gaussian_density(x: float, mean: float, sd: float) -> float:
     return math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
 
 
-def analyze_shared_cm(
+def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same set of matches.
     shared_cm: float,
     segments: int | None = None,
     endogamy_suspected: bool = False,

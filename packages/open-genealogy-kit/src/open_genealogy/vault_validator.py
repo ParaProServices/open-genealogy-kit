@@ -183,7 +183,7 @@ def _read_regular_markdown_bounded(fp: Path, max_bytes: int) -> str:
         os.close(fd)
 
 
-def validate_markdown_vault(
+def validate_markdown_vault(  # noqa: C901 - Cross-note checks share the vault index and issue limits.
     vault_dir: str | Path,
     *,
     reference_year: int | None = None,

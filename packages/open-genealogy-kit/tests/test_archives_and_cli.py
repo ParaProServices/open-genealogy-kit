@@ -16,17 +16,18 @@ from urllib.parse import urlsplit
 
 from open_genealogy.archives import (
     MAX_RESPONSE_BYTES,
-    _SafeRedirectHandler,
     _enforce_rate_limit,
     _is_forbidden_ip,
     _load_archive_catalog,
     _reset_rate_limits,
+    _SafeRedirectHandler,
     _validate_target_url,
     build_archive_search_urls,
     list_open_archives,
     query_open_archive,
 )
-from open_genealogy.cli import build_parser, main as cli_main
+from open_genealogy.cli import build_parser
+from open_genealogy.cli import main as cli_main
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -516,9 +517,8 @@ class TestCliEndToEnd(unittest.TestCase):
             for argv in abbreviated_invocations:
                 with self.subTest(argv=argv):
                     err = io.StringIO()
-                    with redirect_stderr(err):
-                        with self.assertRaises(SystemExit) as stop:
-                            parser.parse_args(argv)
+                    with redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                        parser.parse_args(argv)
                     self.assertEqual(stop.exception.code, 2, f"{argv} exited with {stop.exception.code}")
                     self.assertIn("unrecognized arguments", err.getvalue())
 

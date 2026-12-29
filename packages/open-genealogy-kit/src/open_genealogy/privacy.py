@@ -791,7 +791,11 @@ class _LivingNameScrubber:
                         return True
         return False
 
-    def _hits(self, text: str, relatives: _LivingRelatives | None) -> list[tuple[int, int, tuple[str, str] | None]]:
+    def _hits(  # noqa: C901 - Match both name orders against one token stream.
+        self,
+        text: str,
+        relatives: _LivingRelatives | None,
+    ) -> list[tuple[int, int, tuple[str, str] | None]]:
         """Return (start, end, (given, surname)) of every living name in ``text``."""
         tokens: list[tuple[int, int, str, bool]] = []
         no_capitals = text.islower()
@@ -1112,7 +1116,7 @@ def _build_scrubber(
     return _LivingNameScrubber(living, shown, cutoff_year)
 
 
-def redact_tree(
+def redact_tree(  # noqa: C901 - Apply one set of living relatives to people, families and sources.
     tree: GedcomTree,
     reference_year: int | None = None,
     max_lifespan: int = 110,

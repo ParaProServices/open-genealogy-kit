@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+
 from open_genealogy_mcp import server
 
 PING = {"jsonrpc": "2.0", "id": 2, "method": "ping"}

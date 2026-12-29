@@ -49,6 +49,8 @@ jobs:
           python -m pip install --no-deps -e packages/open-genealogy-mcp
       - name: Ruff lint
         run: ruff check packages/ scripts/
+      - name: Ruff format
+        run: ruff format --check packages/ scripts/
       - name: Run open-genealogy-kit tests
         run: pytest packages/open-genealogy-kit/tests -v
       - name: Run open-genealogy-mcp tests

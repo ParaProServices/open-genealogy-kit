@@ -20,9 +20,9 @@ import urllib.parse
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 from .gedcom import decode_gedcom
 from .privacy import (
@@ -160,7 +160,7 @@ def check_zero_name_outbound(
     }
 
 
-def _strip_jpeg_metadata(raw: bytes) -> tuple[bytes, dict[str, Any]]:
+def _strip_jpeg_metadata(raw: bytes) -> tuple[bytes, dict[str, Any]]:  # noqa: C901 - Handle markers between progressive scans.
     """Strip APPn, COM and any post-EOI trailing bytes across single & progressive JPEGs."""
     n = len(raw)
     if n < 4:
@@ -382,7 +382,11 @@ def _deny_patterns(denylist: str | Iterable[str]) -> list[tuple[int, str, re.Pat
     return patterns
 
 
-def _scan_text(text: str, source: str, deny: list[tuple[int, str, re.Pattern[str]]]) -> list[dict[str, Any]]:
+def _scan_text(  # noqa: C901 - Deduplicate across text representations.
+    text: str,
+    source: str,
+    deny: list[tuple[int, str, re.Pattern[str]]],
+) -> list[dict[str, Any]]:
     # Undo what splits or disguises a name or an address: GEDCOM line wrapping, JSON and HTML escapes.
     text = _GEDCOM_WRAP_RE.sub(lambda m: "" if m.group(1) == "C" else "\n", text)
     if "\\u" in text:
@@ -600,7 +604,7 @@ def _open_compressed(path: Path, head: bytes) -> Any:
     return None
 
 
-def scan_path_for_pii(
+def scan_path_for_pii(  # noqa: C901 - Files and archive members share one scan budget.
     target: str | Path,
     *,
     denylist: str | Iterable[str] = (),

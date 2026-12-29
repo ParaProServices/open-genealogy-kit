@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
+import contextlib
 import copy
 import importlib.resources as importlib_resources
 import inspect
@@ -33,10 +34,11 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from open_genealogy_mcp import __version__
 
@@ -1016,7 +1018,11 @@ class GenealogyMCPServer:
             self._core = self._core_loader()
         return self._core
 
-    def dispatch_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def dispatch_tool(  # noqa: C901 - Each tool has its own argument checks.
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
@@ -1559,10 +1565,8 @@ def _reconfigure_utf8_stdio() -> None:
     for stream, errors in ((sys.stdin, "surrogateescape"), (sys.stdout, "strict")):
         reconf = getattr(stream, "reconfigure", None)
         if callable(reconf):
-            try:
+            with contextlib.suppress(Exception):
                 reconf(encoding="utf-8", errors=errors, newline="\n")
-            except Exception:
-                pass
 
 
 def run_stdio(server: GenealogyMCPServer) -> None:
@@ -1633,10 +1637,8 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
-            try:
+            with contextlib.suppress(OSError):
                 request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
             self.shutdown_request(request)
             return
         try:
@@ -1656,7 +1658,7 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def make_http_server(
+def make_http_server(  # noqa: C901 - The request handler closes over the server's transport settings.
     server: GenealogyMCPServer,
     host: str = "127.0.0.1",
     port: int = 8765,

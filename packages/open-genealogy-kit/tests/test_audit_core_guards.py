@@ -498,7 +498,7 @@ class NamedPipeTests(unittest.TestCase):
         def run():
             try:
                 done["result"] = work()
-            except BaseException as exc:  # noqa: BLE001 -- reported below, in the calling thread
+            except BaseException as exc:  # Reported below, in the calling thread.
                 done["raised"] = exc
 
         thread = threading.Thread(target=run, daemon=True)

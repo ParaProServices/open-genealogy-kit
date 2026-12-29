@@ -37,7 +37,7 @@ def _distinct_sources(person: dict[str, Any]) -> set[str]:
     return sources
 
 
-def build_ahnentafel_tracker(
+def build_ahnentafel_tracker(  # noqa: C901 - Track cycles and repeated ancestors during the same slot walk.
     tree: GedcomTree,
     root_xref: str,
     *,
@@ -74,8 +74,8 @@ def build_ahnentafel_tracker(
     brick_walls: list[dict[str, Any]] = []
     cycle_detected = False
 
-    gen_known: dict[int, int] = {g: 0 for g in range(1, capped_gen + 1)}
-    gen_sourced: dict[int, int] = {g: 0 for g in range(1, capped_gen + 1)}
+    gen_known: dict[int, int] = dict.fromkeys(range(1, capped_gen + 1), 0)
+    gen_sourced: dict[int, int] = dict.fromkeys(range(1, capped_gen + 1), 0)
     gen_unique: dict[int, set[str]] = {g: set() for g in range(1, capped_gen + 1)}
 
     for gen in range(1, capped_gen + 1):

@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 import unittest
 
+from open_genealogy import gps as gps_module
 from open_genealogy.citations import SUPPORTED_SOURCE_TYPES, UNFILLED_PLACEHOLDERS, format_citation
 from open_genealogy.dna import MAX_REPORTED_BLOCKED_HOPS, analyze_shared_cm, check_xdna_inheritance
-from open_genealogy import gps as gps_module
 from open_genealogy.gps import evaluate_gps
 
 

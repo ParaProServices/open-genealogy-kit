@@ -126,7 +126,7 @@ def _largest_first(place: str) -> list[str]:
     return [place] if place.startswith("[") else [p.strip() for p in reversed(place.split(","))]
 
 
-def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:
+def format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]:  # noqa: C901 - Templates share field tracking.
     """Format an Evidence Explained-style genealogy citation.
 
     Parameters

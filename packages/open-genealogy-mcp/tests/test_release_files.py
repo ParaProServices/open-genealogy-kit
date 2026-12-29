@@ -478,7 +478,7 @@ def test_readme_validation_messages_match_the_cli(capsys):
     lines = excerpt.splitlines()
     assert len(lines) == 3
     issues = json.loads(report)["issues"]
-    for line, code in zip(lines, ("broken_source_xref", "birth_after_death", "unsourced_individual")):
+    for line, code in zip(lines, ("broken_source_xref", "birth_after_death", "unsourced_individual"), strict=True):
         assert line in report.splitlines()
         assert json.loads("{" + line + "}")["message"] == next(i["message"] for i in issues if i["code"] == code)
 

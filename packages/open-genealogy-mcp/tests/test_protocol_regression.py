@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
+
 from open_genealogy import citations
 from open_genealogy_mcp import server
 

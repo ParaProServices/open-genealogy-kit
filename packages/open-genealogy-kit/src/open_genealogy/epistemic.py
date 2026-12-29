@@ -23,10 +23,10 @@ import secrets
 import shutil
 import time
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .gedcom import _year_range, parse_gedcom
 from .privacy import _NO_INFORMATION_RE, _fold_text
@@ -289,7 +289,7 @@ def _parse_optional_str_list(value: Any) -> tuple[list[str], bool]:
     return out, True
 
 
-def evaluate_blind_verification(
+def evaluate_blind_verification(  # noqa: C901 - Collect all verification failures in one audit.
     claim: dict[str, Any],
     verifier_packet: dict[str, Any],
 ) -> dict[str, Any]:
@@ -525,7 +525,7 @@ def summarize_negative_coverage(entries: list[dict[str, Any]]) -> dict[str, Any]
         raise ValueError("entries must be a list of search-coverage objects")
 
     valid_statuses = {"exhausted", "partial", "blocked_paywall", "blocked_access", "not_searched"}
-    by_status: dict[str, int] = {s: 0 for s in sorted(valid_statuses)}
+    by_status: dict[str, int] = dict.fromkeys(sorted(valid_statuses), 0)
     seen_keys: set[tuple[str, str, str, str]] = set()
     exhausted_keys: set[tuple[str, str, str, str]] = set()
     duplicates: list[dict[str, Any]] = []
@@ -629,7 +629,7 @@ def _would_create_parent_cycle(
     return False
 
 
-def apply_atomic_delta(
+def apply_atomic_delta(  # noqa: C901 - Check all operations against a single staged snapshot.
     snapshot: dict[str, Any],
     delta: dict[str, Any],
     *,
@@ -967,10 +967,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any], **json_options: Any)
         _when_free(os.replace, tmp, path)
     finally:
         if created and tmp.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink()
-            except OSError:
-                pass
 
 
 def acquire_integration_lock(

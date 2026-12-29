@@ -45,7 +45,7 @@ def _pick_default_root(individuals: dict[str, dict[str, Any]], families: dict[st
     )
 
 
-def build_atlas_payload(
+def build_atlas_payload(  # noqa: C901 - Build the timeline and place index from the same redacted records.
     tree: GedcomTree,
     *,
     root_xref: str | None = None,

@@ -126,7 +126,7 @@ def _check_skill_fields(skill_rel: str, fm: dict[str, str]) -> list[str]:
     return errs
 
 
-def validate() -> list[str]:
+def validate() -> list[str]:  # noqa: C901 - Check all host manifests against one plugin version.
     errors: list[str] = []
 
     mcp_ver = _read_pyproject_version("packages/open-genealogy-mcp/pyproject.toml")

@@ -258,7 +258,9 @@ def _gregorian_year(year: int, month: int | None, day: int | None, cal: str | No
     return datetime.date.fromordinal(min(max(ordinal, 1), datetime.date.max.toordinal())).year
 
 
-def _parse_single_date_part(part: str) -> tuple[int | None, int | None, str, str | None, int | None, int | None]:
+def _parse_single_date_part(  # noqa: C901 - Validate dates in their original calendar.
+    part: str,
+) -> tuple[int | None, int | None, str, str | None, int | None, int | None]:
     """Parse a single date fragment into (start_year, end_year, precision, calendar_hint, month_num, day_num)."""
     cleaned = part.strip()
     if not cleaned or len(cleaned) > MAX_DATE_LEN:
@@ -850,7 +852,11 @@ def _rename_odd_identifiers(root_nodes: list[_Node], version: str) -> tuple[list
     return warnings, {_xref_key(old): new for old, new in renamed.items()}
 
 
-def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
+def parse_gedcom(  # noqa: C901 - Keep level recovery and private records in sync.
+    text: str,
+    *,
+    max_bytes: int = MAX_GEDCOM_BYTES,
+) -> GedcomTree:
     """Parse GEDCOM 5.5.1 or 7.0 text into a structured :class:`GedcomTree`."""
     if not isinstance(text, str):
         raise TypeError("GEDCOM input must be a string")
@@ -941,7 +947,10 @@ def parse_gedcom(text: str, *, max_bytes: int = MAX_GEDCOM_BYTES) -> GedcomTree:
     return tree
 
 
-def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
+def _read_records(  # noqa: C901 - The tag dispatch is shared by the full and public views.
+    tree: GedcomTree,
+    root_nodes: list[_Node],
+) -> None:
     """Add every person, family, source, note and media record to ``tree``."""
     for node in root_nodes:
         if node.tag in ("INDI", "FAM", "SOUR") and not node.xref:  # 7.0 allows it when nothing points to the record
@@ -1201,7 +1210,7 @@ def _year_range(value: Any) -> tuple[float, float] | None:
     return int(years[0]) if years and _PLAIN_DATE_RE.fullmatch(text) else -math.inf, latest
 
 
-def validate_gedcom(
+def validate_gedcom(  # noqa: C901 - Run relationship and date checks against the same privacy view.
     tree: GedcomTree,
     *,
     redact_living: bool = True,
@@ -1461,7 +1470,7 @@ def _summary(view: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def trace_lineage(
+def trace_lineage(  # noqa: C901 - Both traversal directions share cycle and truncation flags.
     tree: GedcomTree,
     xref: str,
     direction: str = "ancestors",
@@ -1607,7 +1616,7 @@ def trace_lineage(
     }
 
 
-def search_people(
+def search_people(  # noqa: C901 - Score and explain each match in the same pass.
     tree: GedcomTree,
     query: str,
     limit: int = 25,
@@ -1662,7 +1671,7 @@ def search_people(
             name_sdx = {soundex(w) for w in name_words} - {""}
             token_hits = 0
             for tok in tokens:
-                if tok == surn_fold or tok == givn_fold:
+                if tok in (surn_fold, givn_fold):
                     score += 40
                     token_hits += 1
                     matched_reasons.append(f"exact_name:{tok}")
@@ -1774,7 +1783,7 @@ def _match_score(a: _Candidate, b: _Candidate) -> int:
     return score + 15 if a.parent_surnames & b.parent_surnames else score
 
 
-def diff_trees(
+def diff_trees(  # noqa: C901 - Matching passes share an index and consume candidates in score order.
     tree_a: GedcomTree,
     tree_b: GedcomTree,
     redact_living: bool = True,

@@ -10,6 +10,7 @@ import random
 import re
 
 import pytest
+
 from open_genealogy_mcp import server
 
 ONE = {

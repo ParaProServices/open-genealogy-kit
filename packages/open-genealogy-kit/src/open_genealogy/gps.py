@@ -137,7 +137,7 @@ def _points(*shares: tuple[int, int, int]) -> int:
     return int(sum(maximum * part / whole for maximum, part, whole in shares if whole))
 
 
-def evaluate_gps(
+def evaluate_gps(  # noqa: C901 - Report each proof requirement against the same evidence groups.
     subject: str,
     assertions: list[dict[str, Any]],
     searches: list[dict[str, Any]] | None = None,
