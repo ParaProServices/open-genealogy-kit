@@ -1017,7 +1017,7 @@ class PointerUnderATextTagTests(unittest.TestCase):
         )
 
 
-class _CountingNames(set):  # type: ignore[type-arg]
+class _CountingNames(set[str]):
     """A name set that records how many places a text was examined at."""
 
     def __init__(self, members: set[str]) -> None:

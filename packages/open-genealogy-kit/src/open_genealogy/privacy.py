@@ -24,7 +24,7 @@ import unicodedata
 import urllib.parse
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from copy import deepcopy
 from functools import cache
 from itertools import combinations, product
@@ -1129,7 +1129,7 @@ def redact_tree(  # noqa: C901 - Apply one set of living relatives to people, fa
     death that is not more than ``max_lifespan`` years ago. Other living people who are named in a note
     but have no record of their own cannot be recognised; review free text before sharing.
     """
-    data = tree.to_dict() if hasattr(tree, "to_dict") else deepcopy(tree)
+    data = deepcopy(tree) if isinstance(tree, Mapping) else tree.to_dict()
     individuals: dict[str, dict[str, Any]] = data.get("individuals", {})
     families: dict[str, dict[str, Any]] = data.get("families", {})
     ref_year = _effective_reference_year(reference_year)

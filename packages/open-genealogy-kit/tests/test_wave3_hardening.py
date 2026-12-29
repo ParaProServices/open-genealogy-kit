@@ -147,7 +147,7 @@ class TestWave3CoreHardening(unittest.TestCase):
         bad_nan = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=math.nan)
         self.assertFalse(bad_nan["ok"])
         self.assertEqual(bad_nan["error"]["code"], "invalid_timeout")
-        bad_bool = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=True)  # type: ignore[arg-type]
+        bad_bool = query_open_archive("loc_chronicling_america", {"surname": "Smith"}, allow_online=True, timeout_s=True)
         self.assertFalse(bad_bool["ok"])
         self.assertEqual(bad_bool["error"]["code"], "invalid_timeout")
 
@@ -320,7 +320,7 @@ class TestWave3CoreHardening(unittest.TestCase):
     # --- M6: GPS strict checks ---
     def test_m6_gps_hardening(self) -> None:
         with self.assertRaises(TypeError):
-            evaluate_gps("Subject", ["not-a-dict"], [])  # type: ignore[list-item]
+            evaluate_gps("Subject", ["not-a-dict"], [])  # type: ignore[list-item]  # Exercise malformed assertions.
         res = evaluate_gps(
             "Subject",
             [

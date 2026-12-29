@@ -95,12 +95,12 @@ def build_atlas_payload(  # noqa: C901 - Build the timeline and place index from
         if src_count > 0:
             sourced_count += 1
 
-        b_ev = p.get("birth") if isinstance(p.get("birth"), dict) else {}
-        d_ev = p.get("death") if isinstance(p.get("death"), dict) else {}
+        b_ev = p.get("birth")
+        d_ev = p.get("death")
         b_year = None if is_red else p.get("birth_year")
         d_year = None if is_red else p.get("death_year")
-        b_place = "" if is_red else str(b_ev.get("place") or "")
-        d_place = "" if is_red else str(d_ev.get("place") or "")
+        b_place = str(b_ev.get("place") or "") if not is_red and isinstance(b_ev, dict) else ""
+        d_place = str(d_ev.get("place") or "") if not is_red and isinstance(d_ev, dict) else ""
         state = "redacted" if is_red else ("source_backed" if src_count > 0 else "proposed")
 
         people_rows.append(

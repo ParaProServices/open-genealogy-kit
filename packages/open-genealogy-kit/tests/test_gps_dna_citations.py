@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from unittest.mock import patch
 
 from open_genealogy import gps as gps_module
 from open_genealogy.citations import SUPPORTED_SOURCE_TYPES, UNFILLED_PLACEHOLDERS, format_citation
@@ -817,11 +818,8 @@ class TestALedgerIsReadOnceNotOncePerValue(unittest.TestCase):
             return real(item)
 
         n = 200
-        gps_module._claim_value = counting  # type: ignore[assignment]
-        try:
+        with patch.object(gps_module, "_claim_value", counting):
             evaluate_gps("Subject", self._distinct(n))
-        finally:
-            gps_module._claim_value = real  # type: ignore[assignment]
         # A count, not a clock: this is the same number on every machine. One pass reads each entry a
         # small fixed number of times; re-reading the ledger per value reads it about n times over.
         self.assertLessEqual(calls, 6 * n, f"{calls} reads for {n} entries is more than a fixed number each")

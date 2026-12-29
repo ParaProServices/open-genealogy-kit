@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import shutil
+import sys
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Iterator
@@ -762,8 +763,9 @@ def apply_atomic_delta(  # noqa: C901 - Check all operations against a single st
             source_ids.note(sid)
             allocated_ids.append(sid)
         elif kind == "link_parent":
-            child_id = op.get("child_id").strip() if isinstance(op.get("child_id"), str) else ""
-            parent_id = op.get("parent_id").strip() if isinstance(op.get("parent_id"), str) else ""
+            raw_child, raw_parent = op.get("child_id"), op.get("parent_id")
+            child_id = raw_child.strip() if isinstance(raw_child, str) else ""
+            parent_id = raw_parent.strip() if isinstance(raw_parent, str) else ""
             parent_kind = str(op.get("parent_kind", "biological")).strip().lower()
             status = str(op.get("status", "candidate")).strip().lower()
             basis = str(op.get("basis", "inferred")).strip().lower()
@@ -911,7 +913,7 @@ def _companion_os_lock(mutex_path: Path) -> Iterator[None]:
     mutex_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(mutex_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             # Byte 0 can be locked in an empty file. Writing it first fails while another process holds the lock.

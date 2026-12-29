@@ -24,7 +24,10 @@ MAX_PATH_STEPS_WRITTEN_OUT = 60
 @lru_cache(maxsize=1)
 def _load_shared_cm_dataset() -> dict[str, Any]:
     data_text = resources.files("open_genealogy.data").joinpath("shared_cm_v4.json").read_text(encoding="utf-8")
-    return json.loads(data_text)
+    dataset = json.loads(data_text)
+    if not isinstance(dataset, dict):
+        raise ValueError("The shared cM dataset must be a JSON object")
+    return dataset
 
 
 def _gaussian_density(x: float, mean: float, sd: float) -> float:

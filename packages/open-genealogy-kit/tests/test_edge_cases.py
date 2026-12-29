@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from open_genealogy import (
     analyze_shared_cm,
@@ -28,13 +29,21 @@ from open_genealogy import (
     trace_lineage,
     validate_gedcom,
 )
-from open_genealogy.archives import _reset_rate_limits, _validate_target_url
+from open_genealogy.archives import _load_archive_catalog, _reset_rate_limits, _validate_target_url
 from open_genealogy.cli import main as cli_main
+from open_genealogy.dna import _load_shared_cm_dataset
 
 
 class TestEdgeCases(unittest.TestCase):
+    def test_bundled_catalogs_require_json_objects(self) -> None:
+        for load in (_load_archive_catalog, _load_shared_cm_dataset):
+            with self.subTest(load.__name__), patch("importlib.resources.files") as files:
+                files.return_value.joinpath.return_value.read_text.return_value = "[]"
+                with self.assertRaisesRegex(ValueError, "JSON object"):
+                    load.__wrapped__()  # Bypass the cache without changing it for other tests.
+
     def test_privacy_edge_formats(self) -> None:
-        self.assertTrue(is_likely_living("not-a-dict"))  # type: ignore[arg-type]
+        self.assertTrue(is_likely_living("not-a-dict"))  # type: ignore[arg-type]  # Malformed records must stay hidden.
         with self.assertRaises(ValueError):
             is_likely_living({}, max_lifespan=-1)
         self.assertFalse(is_likely_living({"is_deceased": True}))
@@ -77,7 +86,7 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(soundex("Ashcraft"), "A261")
 
         with self.assertRaises(TypeError):
-            parse_gedcom(123)  # type: ignore[arg-type]
+            parse_gedcom(123)  # type: ignore[arg-type]  # Exercise rejection of non-text input.
 
         weird = (
             "BAD LINE WITHOUT LEVEL\n"
@@ -143,15 +152,15 @@ class TestEdgeCases(unittest.TestCase):
         low = analyze_shared_cm(12.5)
         self.assertTrue(any("below 20 cM" in w for w in low["warnings"]))
         with self.assertRaises(TypeError):
-            analyze_shared_cm("100")  # type: ignore[arg-type]
+            analyze_shared_cm("100")  # type: ignore[arg-type]  # Reject numeric strings.
         with self.assertRaises(TypeError):
-            analyze_shared_cm(True)  # type: ignore[arg-type]
+            analyze_shared_cm(True)
         res_words = check_xdna_inheritance(["female", "male", "female"])
         self.assertTrue(res_words["possible"])
 
     def test_citation_type_error(self) -> None:
         with self.assertRaises(TypeError):
-            format_citation("census", "not-a-dict")  # type: ignore[arg-type]
+            format_citation("census", "not-a-dict")  # type: ignore[arg-type]  # Reject malformed fields.
 
     def test_archive_error_branches_and_category_filter(self) -> None:
         _reset_rate_limits()

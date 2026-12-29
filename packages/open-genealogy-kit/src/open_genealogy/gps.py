@@ -247,20 +247,15 @@ def evaluate_gps(  # noqa: C901 - Report each proof requirement against the same
 
         if len(values) > 1:
             all_resolved = all(_is_yes(it.get("resolved")) and _is_text(it.get("resolution_rationale"), 10) for it in items)
-            conflict_entry = {
-                "claim_type": ctype,
-                "values": values,
-                "resolved": all_resolved,
-                "reason": (
-                    "Conflict documented with resolution rationale."
-                    if all_resolved
-                    else f"Unresolved conflicting values for '{ctype}': {', '.join(values)}"
-                ),
-            }
-            conflicts.append(conflict_entry)
+            reason = (
+                "Conflict documented with resolution rationale."
+                if all_resolved
+                else f"Unresolved conflicting values for '{ctype}': {', '.join(values)}"
+            )
+            conflicts.append({"claim_type": ctype, "values": values, "resolved": all_resolved, "reason": reason})
             if not all_resolved:
                 unresolved_conflicts += 1
-                missing_requirements.append(conflict_entry["reason"])
+                missing_requirements.append(reason)
 
         is_namesake = any(_is_yes(it.get("is_namesake_link")) for it in items) or ctype in (
             "identity_link",

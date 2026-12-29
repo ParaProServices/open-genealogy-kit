@@ -297,9 +297,11 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
                 reference_year=args.reference_year,
             )
         elif args.command == "diff":
-            trees = [_load_people(args.file_a), _load_people(args.file_b)]
+            tree_a, tree_b = _load_people(args.file_a), _load_people(args.file_b)
+            trees = [tree_a, tree_b]
             result = diff_trees(
-                *trees,
+                tree_a,
+                tree_b,
                 redact_living=not args.no_redact,
                 reference_year=args.reference_year,
             )

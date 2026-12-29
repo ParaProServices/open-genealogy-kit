@@ -9,6 +9,7 @@ import bz2
 import codecs
 import gzip
 import html
+import io
 import itertools
 import lzma
 import os
@@ -523,7 +524,7 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or (os.path.lexists(path) and getattr(path.lstat(), "st_reparse_tag", 0) == 0xA0000003)
 
 
-class _BoundedFindings(list):  # type: ignore[type-arg]
+class _BoundedFindings(list[dict[str, Any]]):
     """The findings of one scan: the first ``limit`` of them listed, all of them counted.
 
     ``clean`` and the count are read from ``total``, never from the length of the list. Bounding the
@@ -559,7 +560,7 @@ class _Unpacked:
     unpacked byte passes, and not beside the members, which are only known once the cost is paid.
     """
 
-    def __init__(self, stream: Any, ceiling: int) -> None:
+    def __init__(self, stream: io.BufferedIOBase, ceiling: int) -> None:
         self._stream = stream
         self._ceiling = ceiling
         self.unpacked = 0
@@ -575,6 +576,10 @@ class _Unpacked:
             return self._stream.read(size)
         except (EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
             raise tarfile.ReadError(f"the compressed archive could not be read: {exc}") from exc
+
+    # tarfile expects a file object with both methods even when opened in read mode.
+    def write(self, data: bytes) -> int:
+        raise io.UnsupportedOperation("read-only archive")
 
     def seek(self, position: int) -> int:
         self._within(position)
@@ -593,7 +598,7 @@ class _Unpacked:
         self._stream.close()
 
 
-def _open_compressed(path: Path, head: bytes) -> Any:
+def _open_compressed(path: Path, head: bytes) -> io.BufferedIOBase | None:
     """The unpacked stream of a gzip, bzip2 or xz file, told by its first bytes; None for anything else."""
     if head.startswith(b"\x1f\x8b"):
         return gzip.open(path, "rb")
@@ -696,6 +701,8 @@ def scan_path_for_pii(  # noqa: C901 - Files and archive members share one scan 
                         with extracted:
                             # Without the buffer, whose reading ahead differs by Python version and could
                             # itself run into the ceiling.
+                            if not isinstance(extracted, io.BufferedReader):
+                                raise tarfile.ReadError("Expected a buffered tar member")
                             data = extracted.raw.read(max_file_bytes + 1)
                             _scan(f"{fp.name}!{member.name}", member.name, data)
         except _CeilingReached:

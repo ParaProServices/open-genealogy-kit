@@ -513,7 +513,7 @@ class TestPiiGuardsAndVaultValidator(unittest.TestCase):
                 self.assertNotIn("LEAKED_TOKEN_XYZ", json.dumps(rep))
                 self.assertEqual(rep["skipped_symlinks"], 1)
             with self.assertRaises(ValueError):
-                validate_markdown_vault(v, reference_year=True)  # type: ignore[arg-type]
+                validate_markdown_vault(v, reference_year=True)
             with self.assertRaises(ValueError):
                 validate_markdown_vault(v, max_file_bytes=10)
 

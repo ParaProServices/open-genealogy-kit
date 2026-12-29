@@ -51,7 +51,10 @@ _HOST_TIMESTAMPS: dict[str, deque[float]] = defaultdict(deque)
 @lru_cache(maxsize=1)
 def _load_archive_catalog() -> dict[str, Any]:
     text = resources.files("open_genealogy.data").joinpath("open_archives.json").read_text(encoding="utf-8")
-    return json.loads(text)
+    catalog = json.loads(text)
+    if not isinstance(catalog, dict):
+        raise ValueError("The archive catalog must be a JSON object")
+    return catalog
 
 
 def _archive_map() -> dict[str, dict[str, Any]]:
@@ -182,7 +185,7 @@ def build_archive_search_urls(
     }
 
 
-def _is_forbidden_ip(ip_str: str) -> bool:
+def _is_forbidden_ip(ip_str: str | int) -> bool:
     """Return True if IP address is non-global, private, loopback, link-local, CGNAT, or reserved."""
     addr = ipaddress.ip_address(ip_str)
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
@@ -407,14 +410,14 @@ def _make_pinned_https_handler(  # noqa: C901 - Connection setup and cleanup sha
     """Create an HTTPSHandler that resolves once, validates IPs, and connects directly to validated IP."""
     ssl_ctx = ssl.create_default_context()
 
-    def open_response(sock: Any, *args: Any, **kwargs: Any) -> http.client.HTTPResponse:
-        response = http.client.HTTPResponse(sock, *args, **kwargs)
-        if deadline is not None:
-            response.fp = io.BufferedReader(_DeadlineSocketReader(sock, response.fp.detach(), deadline))
-        return response
+    class _DeadlineResponse(http.client.HTTPResponse):
+        def __init__(self, sock: socket.socket, *args: Any, **kwargs: Any) -> None:
+            super().__init__(sock, *args, **kwargs)
+            if deadline is not None:
+                self.fp = io.BufferedReader(_DeadlineSocketReader(sock, self.fp.detach(), deadline))
 
     class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-        response_class = staticmethod(open_response)
+        response_class = _DeadlineResponse
 
         def connect(self) -> None:
             host = (self.host or "").strip().lower().rstrip(".")

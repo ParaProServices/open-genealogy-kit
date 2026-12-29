@@ -35,7 +35,7 @@ DEFAULT_MAX_FILES = 5000
 DEFAULT_MAX_ISSUES = 1000  # listed; every issue found is still counted
 
 
-class _BoundedIssues(list):  # type: ignore[type-arg]
+class _BoundedIssues(list[dict[str, Any]]):
     """The issues of one run: the first ``limit`` of them listed, all of them counted.
 
     One fault of a vault makes one issue and nothing bounded how many there could be, so a note holding
@@ -523,10 +523,10 @@ def validate_markdown_vault(  # noqa: C901 - Cross-note checks share the vault i
 
     # Pass 3: parent-child age sanity and multi-node ancestor cycle detection
     for nid, parent_ids in parent_graph.items():
-        born = _years(people[nid]["meta"], "birth")
+        child_born = _years(people[nid]["meta"], "birth")
         for pid in parent_ids:
             parent_born = _years(people[pid]["meta"], "birth")
-            youngest, oldest = born[0] - parent_born[1], born[1] - parent_born[0]
+            youngest, oldest = child_born[0] - parent_born[1], child_born[1] - parent_born[0]
             if oldest < 12 or youngest > 70:
                 issues.append(
                     {

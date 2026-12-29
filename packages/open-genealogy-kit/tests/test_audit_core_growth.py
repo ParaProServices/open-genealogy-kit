@@ -16,6 +16,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from open_genealogy import gedcom as gedcom_module
 from open_genealogy.atlas import build_atlas_payload
@@ -289,11 +290,8 @@ class GrowthTests(unittest.TestCase):
 
             ours = tree(alike(n, 1000, "Quill", "Smith", "Jon"))
             theirs = tree(alike(n, 1400, "Rook", "Smyth", "John"))
-            gedcom_module._match_score = counting  # type: ignore[assignment]
-            try:
+            with patch.object(gedcom_module, "_match_score", counting):
                 diff_trees(ours, theirs, reference_year=2026, **options)
-            finally:
-                gedcom_module._match_score = real  # type: ignore[assignment]
             return counted
 
         small, large = comparisons(50, max_candidates=20), comparisons(200, max_candidates=20)
