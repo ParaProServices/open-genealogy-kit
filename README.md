@@ -1,6 +1,6 @@
 # open-genealogy-kit
 
-Open Genealogy Kit helps family historians check a GEDCOM export for broken links, conflicting dates and missing sources, then explore the tree in an offline HTML atlas.
+Open Genealogy Kit helps family historians check a GEDCOM export for broken links, conflicting dates and missing sources, then explore the tree in an offline HTML atlas. Listed on the [Glama MCP Directory](https://glama.ai/mcp/servers/ParaProServices/open-genealogy-kit).
 
 ## Quickstart
 
