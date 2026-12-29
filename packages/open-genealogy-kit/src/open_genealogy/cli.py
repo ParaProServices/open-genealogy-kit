@@ -322,7 +322,6 @@ def _print_output(data: dict[str, Any], args: argparse.Namespace) -> None:
 def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     parser_class = _JsonArgumentParser if json_errors else _ArgumentParser
     parser = parser_class(
->>>>>>> origin/main
         prog="open-genealogy",
         description="Zero-dependency genealogy toolkit: GEDCOM, GPS evidence, DNA cM, citations, and open archives.",
         allow_abbrev=False,

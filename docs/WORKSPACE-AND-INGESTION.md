@@ -36,7 +36,9 @@ A verified external ID here means an offline check of a recognized identifier fo
 
 A linked record adds assertions to the same entity and keeps its own citations. The original canonical fields stay unchanged. Imported assertions start as candidates. `assertion_citations` links only direct evidence. An assertion without a direct citation points to the first record-level citation if one exists. The full set stays with the import record. No source is invented.
 
-Matching names or similar-sounding names with birth or death years within two years create `pending_review` pairs in `duplicate_resolutions`. Common placeholders such as `Living` (including given-name-only placeholders like `Living /Smith/`) are excluded. If `duplicate_candidates_truncated` is true, the comparison reached either its 500-distinct-candidate limit for a record or the 5,000-pair per-import cap. The pending count may be incomplete.
+Matching names or similar-sounding names with birth or death years within two years create `pending_review` pairs in `duplicate_resolutions`. Common placeholders such as `Living` (including complete given-name placeholders like `Living /Smith/`, while preserving multi-word given names like `Private John /Smith/`) are excluded. If `duplicate_candidates_truncated` is true, the comparison reached either its 500-distinct-candidate limit for a record or the 5,000-pair per-import cap. The pending count may be incomplete.
+
+To protect against pathological parent-child explosions, a single import allows at most `max(50,000, 8 * individuals)` parent-child relationship edges and fails closed without committing if a file exceeds that cap.
 
 ## Review and undo
 

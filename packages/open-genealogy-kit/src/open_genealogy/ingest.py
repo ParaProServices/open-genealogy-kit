@@ -30,6 +30,7 @@ from .privacy import _FamilyLinks, _fold_text, _is_restricted, redact_person
 
 PLATFORMS = ("auto", "ancestry", "familysearch", "myheritage", "gramps", "webtrees", "gedcom")
 MAX_IMPORT_RELATIONSHIPS = 50_000
+MAX_RELATIONSHIPS_PER_INDIVIDUAL = 8
 MAX_PENDING_DUPLICATES_PER_IMPORT = 5_000
 _PLACEHOLDER_NAMES = frozenset({"living", "private", "unknown", "anonymous"})
 _PREFIX = {"INDI": "E", "FAM": "F", "SOUR": "S", "REPO": "RP", "NOTE": "N", "OBJE": "M"}
@@ -247,20 +248,15 @@ def _read_export(path: Path) -> tuple[bytes, str, GedcomTree, list[_Node]]:
 def _name_keys(person: dict[str, Any]) -> tuple[str | None, str | None]:
     name = _fold_text(person.get("name", ""))
     given_full = _fold_text(person.get("given_name", ""))
-    given = given_full.partition(" ")[0]
-    first_token = name.partition(" ")[0]
     # Exporters often replace entire groups of people with one placeholder
-    # (whole name or given name alone, e.g. "Living /Smith/").
+    # (whole name or complete given name, e.g. "Living /Smith/"), while
+    # multi-word given names like "Private John /Smith/" are real names.
     # Soundex also erases digits, turning "Private 1" and "Private 2" into one key.
-    if (
-        name in _PLACEHOLDER_NAMES
-        or given_full in _PLACEHOLDER_NAMES
-        or given in _PLACEHOLDER_NAMES
-        or first_token in _PLACEHOLDER_NAMES
-    ):
+    if name in _PLACEHOLDER_NAMES or given_full in _PLACEHOLDER_NAMES:
         return None, None
     if not name or any(c.isdigit() for c in name):
         return name or None, None
+    given = given_full.partition(" ")[0]
     surname = _fold_text(person.get("surname", ""))
     sounds = f"{soundex(given) or given}:{soundex(surname) or surname}" if given and surname else None
     return name or None, sounds
@@ -350,6 +346,9 @@ class _Batch:
         self.counts["pending_duplicates"] += 1
 
     def _namesakes(self, record: _Record, name: str, sounds: str | None) -> None:
+        if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
+            self.truncated = True
+            return
         # Separate indexed searches keep a rare name cheap to check in a large tree.
         # Deduplicate by entity_id so repeated linked imports for one person never
         # spend budget slots meant for distinct candidates; prefer exact-name matches.
@@ -558,6 +557,10 @@ class _Batch:
 
     def store_relationships(self, tree: GedcomTree) -> None:
         links = _FamilyLinks(tree.individuals, tree.families)
+        max_relationships = max(
+            MAX_IMPORT_RELATIONSHIPS,
+            MAX_RELATIONSHIPS_PER_INDIVIDUAL * len(tree.individuals),
+        )
         family_edges: list[tuple[str, list[str], list[tuple[str, str]]]] = []
         total_edges = 0
         for family in tree.families:
@@ -568,9 +571,9 @@ class _Batch:
                 if (pedi := tree.individuals[child]["famc_pedi"].get(family, "")) != "disproven"
             ]
             total_edges += len(parents) * len(children)
-            if total_edges > MAX_IMPORT_RELATIONSHIPS:
+            if total_edges > max_relationships:
                 raise ValueError(
-                    f"Import exceeds maximum of {MAX_IMPORT_RELATIONSHIPS} parent-child relationships."
+                    f"Import exceeds maximum of {max_relationships} parent-child relationships."
                 )
             family_edges.append((family, parents, children))
         for family, parents, children in family_edges:
