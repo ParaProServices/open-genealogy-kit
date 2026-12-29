@@ -55,7 +55,7 @@ def assert_redacted(answer):
 def test_no_writes_by_default_or_with_only_one_flag(db):
     for online in (False, True):
         plain = tools(server.GenealogyMCPServer(allow_online=online))
-        assert len(plain) == 17 + int(online)
+        assert len(plain) == 18 + int(online)
         assert not (set(plain) & (READS | {STAGE}))
         for path, enabled in ((None, False), (db, False), (None, True)):
             srv = server.GenealogyMCPServer(allow_online=online, workspace_path=path, enable_workspace_proposals=enabled)
