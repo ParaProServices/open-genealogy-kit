@@ -332,6 +332,15 @@ class TestArchiveCsv(unittest.TestCase):
             "; ".join(expected[0]["categories"]), expected[0]["automation_decision"], expected[0]["homepage"]
         ])
 
+    def test_json_wins_over_csv_and_other_commands_refuse_csv(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(cli_main(["archives", "list", "--region", "US", "--format", "csv", "--json"]), 0)
+        self.assertEqual(json.loads(output.getvalue()), list_open_archives(region="US"))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            cli_main(["archives", "urls", "--surname", "Alder", "--format", "csv"])
+        self.assertEqual(refused.exception.code, 2)
+
     def test_csv_quotes_fields_and_neutralizes_formula_prefixes(self):
         from unittest.mock import patch
 

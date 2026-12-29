@@ -331,6 +331,8 @@ def _print_output(data: dict[str, Any], args: argparse.Namespace) -> None:
         print(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
     elif args.out_format == "text":
         print("\n".join(_text_lines(data)))
+    elif args.out_format == "csv":
+        _print_archive_csv(data["archives"])
     elif args.out_format == "markdown":
         print(render_ahnentafel_markdown(data), end="")
         if count := data.get("parser_warning_count"):
@@ -433,7 +435,6 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     arch_sub = p_arch.add_subparsers(dest="archives_cmd", required=True)
 
     p_al = arch_sub.add_parser("list", help="List the archives of the catalog", allow_abbrev=False)
-    p_al.add_argument("--format", choices=("json", "csv"), default="json", dest="out_format")
     p_al.add_argument("--region", default=None)
     p_al.add_argument("--category", default=None)
     p_al.add_argument("--api-only", action="store_true")
@@ -532,9 +533,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
         command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
     for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
-        formats = ("json", "text", "markdown") if command is p_ahn else ("json", "text")
+        extra = {p_ahn: ("markdown",), p_al: ("csv",)}.get(command, ())
         command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format")
-        command.add_argument("--format", choices=formats, dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
+        command.add_argument("--format", choices=("json", "text", *extra), dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
     return parser
 
 
@@ -651,9 +652,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "archives":
             if args.archives_cmd == "list":
                 result = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
-                if args.out_format == "csv":
-                    _print_archive_csv(result["archives"])
-                    return 0
             elif args.archives_cmd == "urls":
                 result = build_archive_search_urls(
                     surname=args.surname,
