@@ -417,7 +417,7 @@ class _Redaction:
         else:
             field_scrub = (
                 self.tree_scrubber.scrub_labeled
-                if tag in _LABELED_TAGS or (record.tag == "REPO" and tag == "NAME")
+                if record.tag in _SHARED_RECORD_TAGS and (tag in _LABELED_TAGS or (record.tag == "REPO" and tag == "NAME"))
                 else scrub
             )
             value = self._text(node.value, tag, field_scrub)
@@ -462,8 +462,7 @@ class _Redaction:
                     if _restricted(detail):
                         continue
                     if detail.tag in ("DATE", "PLAC") and not _pointer(detail):
-                        detail_scrub = self.tree_scrubber.scrub_labeled if detail.tag == "PLAC" else scrub
-                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag, detail_scrub)))
+                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag, scrub)))
                     elif detail.tag == "SOUR" and (pointer := _pointer(detail)):
                         event.children.append(_field("SOUR", pointer))
                 children.append(event)

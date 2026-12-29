@@ -1122,17 +1122,22 @@ class _TreeScrubber:
             self.all_hidden_givens.update(forms)
             for word in forms:
                 self.families_with[word] |= links.families_of.get(xref, set())
+        self.shown_givens: set[str] = set()
+        shown_surnames: set[str] = set()
+        for xref, person in individuals.items():
+            if xref not in hidden:
+                self.shown_givens.update(self.given_names(xref))
+                shown_surnames.update(_name_words(str(person.get("surname") or "")))
+                for alt in person.get("alt_names") or []:
+                    shown_surnames.update(_name_parts(str(alt))[1])
         self.withheld_givens: set[str] = set()
         for name in withheld_names:
             given_part = _name_parts(str(name))[0] or _name_words(str(name))
             for word in given_part:
-                self.withheld_givens.update(_given_forms(word))
+                if word not in shown_surnames:
+                    self.withheld_givens.update(_given_forms(word))
         self.all_hidden_givens.update(self.withheld_givens)
-        self.shown_givens: set[str] = set()
-        for xref in individuals:
-            if xref not in hidden:
-                self.shown_givens.update(self.given_names(xref))
-        self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens
+        self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens - shown_surnames
         # Shared SOUR/NOTE/OBJE/REPO records have no single subject: match every hidden
         # person's given-name forms (including nicknames); if a dead person shares that
         # given name, still match after a kin word (e.g. "His daughter Alice", "His son Bill").
@@ -1175,15 +1180,19 @@ class _TreeScrubber:
         crowd = len(subjects) > _MANY_PARTNERS
         families = set().union(*(self.links.families_of.get(xref, ()) for xref in subjects)) if crowd else set()
 
-        def is_near(word: str) -> bool:
-            if word in self.unique_withheld_givens:
-                return True
+        def is_near_family(word: str) -> bool:
             if word not in self.families_with:
                 return False
             return self._near_any_of(word, families) if crowd else any(self.near_person(word, xref) for xref in subjects)
 
+        def is_near(word: str) -> bool:
+            return word in self.withheld_givens or is_near_family(word)
+
+        shared_withheld = self.withheld_givens & self.shown_givens
         relatives = _LivingRelatives(
-            is_near, lambda: {word for xref in subjects - self.hidden for word in self.given_names(xref)}
+            is_near,
+            lambda: {word for xref in subjects - self.hidden for word in self.given_names(xref)}
+            | {word for word in shared_withheld if not is_near_family(word)},
         )
         survivors_may_live = cache(lambda: any(map(self.may_have_living_survivors, subjects)))
 

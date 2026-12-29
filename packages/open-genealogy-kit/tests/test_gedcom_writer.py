@@ -771,9 +771,10 @@ class RedactionTests(unittest.TestCase):
     def test_shared_note_uses_citing_person_for_living_relative_scrubbing(self):
         raw = document(
             "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n1 NOTE @N1@\n"
+            "1 RESI\n2 DATE 1920\n2 PLAC Home of Alice, 12 Elm Street, Tulsa\n"
             "0 @I2@ INDI\n1 NAME Alice /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
             "0 @I3@ INDI\n1 NAME Alice /Marsh/\n1 BIRT\n2 DATE 1880\n1 DEAT Y\n"
-            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n"
+            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n1 MARR\n2 PLAC Home of Alice, 12 Elm Street, Tulsa\n"
             "0 @N1@ NOTE Alice lives at 12 Elm Street, Tulsa."
         )
         for version in ("5.5.1", "7.0"):
@@ -781,8 +782,20 @@ class RedactionTests(unittest.TestCase):
                 text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
                 self.assertNotIn("12 Elm Street", text)
                 self.assertNotIn("Tulsa", text)
+                self.assertNotIn("Home of Alice", text)
                 self.assertIn("1 NAME Edgar /Quill/", text)
                 self.assertIn("1 NAME Alice /Marsh/", text)
+
+    def test_one_word_surname_correction_does_not_wipe_places_or_notes(self):
+        tree = parse_gedcom(document(
+            "0 @I1@ INDI\n1 NAME /Smith/\n1 DEAT Y\n"
+            "0 @I2@ INDI\n1 NAME Mary /Smith/\n1 BIRT\n2 DATE 1880\n2 PLAC Fort Smith, Arkansas\n1 DEAT Y\n"
+            "1 NOTE Mary Smith kept the Smith farm."
+        ))
+        tree.individuals["@I1@"]["name"] = "John /Smith/"
+        text = export_gedcom_text(tree)["gedcom"]
+        self.assertIn("2 PLAC Fort Smith, Arkansas\n", text)
+        self.assertIn("1 NOTE Mary Smith kept the Smith farm.\n", text)
 
     def test_withheld_alias_and_renamed_or_deleted_living_names_scrubbed_when_used_alone(self):
         raw_alias = document(
@@ -1080,27 +1093,40 @@ class BranchAndEditTests(unittest.TestCase):
 
     def test_repeated_single_value_tags_edit_last_and_remove_all_duplicates(self):
         tree = parse_gedcom(document(
-            "0 @S1@ SOUR\n1 TITL A\n1 TITL B\n1 AUTH First\n1 AUTH Second\n"
-            "0 @O1@ OBJE\n1 FILE a.jpg\n2 TITL PicA\n1 FILE b.jpg\n2 TITL PicB"
+            "0 @A@ INDI\n1 NAME Partner /A/\n0 @B@ INDI\n1 NAME Partner /B/\n0 @C@ INDI\n1 NAME Partner /C/\n"
+            "0 @F1@ FAM\n1 HUSB @A@\n1 HUSB @B@\n"
+            "0 @R1@ REPO\n1 NAME Repo One\n0 @R2@ REPO\n1 NAME Repo Two\n0 @R3@ REPO\n1 NAME Repo Three\n"
+            "0 @S1@ SOUR\n1 TITL A\n1 TITL B\n1 AUTH First\n1 AUTH Second\n1 REPO @R1@\n1 REPO @R2@\n"
+            "0 @O1@ OBJE\n1 FILE front.jpg\n2 TITL PicA\n1 FILE back.jpg\n2 TITL PicB"
         ))
+        tree.families["@F1@"]["husband"] = "@C@"
         tree.sources["@S1@"]["title"] = "C"
         tree.sources["@S1@"]["author"] = ""
+        tree.sources["@S1@"]["repository"] = "@R3@"
+        tree.media["@O1@"]["file"] = "back2.jpg"
         tree.media["@O1@"]["title"] = "PicC"
         edited = export_gedcom_text(tree, redact_living=False)["gedcom"]
+        self.assertIn("0 @F1@ FAM\n1 HUSB @C@\n1 HUSB @B@\n", edited)
         self.assertIn("1 TITL C\n", edited)
         self.assertNotIn("1 TITL A", edited)
         self.assertNotIn("1 TITL B", edited)
         self.assertNotIn("1 AUTH ", edited)
-        self.assertIn("2 TITL PicC\n", edited)
-        self.assertNotIn("PicA", edited)
+        self.assertIn("1 REPO @R1@\n1 REPO @R3@\n", edited)
+        self.assertNotIn("1 REPO @R2@", edited)
+        self.assertIn("1 FILE front.jpg\n2 TITL PicA\n1 FILE back2.jpg\n2 TITL PicC\n", edited)
+        self.assertNotIn("back.jpg", edited)
         self.assertNotIn("PicB", edited)
-        self.assertEqual(parse_gedcom(edited).sources["@S1@"]["title"], "C")
-        self.assertEqual(parse_gedcom(edited).sources["@S1@"]["author"], "")
-        self.assertEqual(parse_gedcom(edited).media["@O1@"]["title"], "PicC")
+        parsed = parse_gedcom(edited)
+        self.assertEqual(parsed.sources["@S1@"]["title"], "C")
+        self.assertEqual(parsed.sources["@S1@"]["author"], "")
+        self.assertEqual(parsed.sources["@S1@"]["repository"], "@R3@")
+        self.assertEqual(parsed.media["@O1@"]["file"], "back2.jpg")
+        self.assertEqual(parsed.media["@O1@"]["title"], "PicC")
 
         tree.sources["@S1@"]["title"] = ""
         tree.media["@O1@"]["title"] = ""
         removed = export_gedcom_text(tree, redact_living=False)["gedcom"]
-        self.assertNotIn("TITL", removed)
+        self.assertNotIn("1 TITL", removed)
+        self.assertIn("1 FILE front.jpg\n2 TITL PicA\n1 FILE back2.jpg\n", removed)
+        self.assertNotIn("PicC", removed)
         self.assertEqual(parse_gedcom(removed).sources["@S1@"]["title"], "")
-        self.assertEqual(parse_gedcom(removed).media["@O1@"]["title"], "")

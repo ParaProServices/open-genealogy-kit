@@ -37,15 +37,21 @@ def _set_value(node: _Node, value: str) -> _Node:
     return replace(node, value=value, escaped_at=False, children=[c for c in node.children if c.tag not in ("CONC", "CONT")])
 
 
-def _set_one(node: _Node, tag: str, value: str, *, first_only: bool = False) -> None:
-    """Edit the effective matching field of a detached record, removing stale duplicates."""
+def _set_one(node: _Node, tag: str, value: str, *, first_only: bool = False, last_only: bool = False) -> None:
+    """Edit the effective matching field of a detached record.
+
+    By default, edits the last match and removes earlier duplicates (or removes all matches
+    when ``value`` is empty). Pass ``first_only=True`` to touch only the first match (primary
+    NAME, HUSB, WIFE) or ``last_only=True`` to touch only the last match without deleting
+    valid sibling lines (OBJE.FILE, SOUR.REPO, FILE.TITL).
+    """
     matches = [i for i, child in enumerate(node.children) if child.tag == tag]
     if not matches:
         if value:
             node.children.append(_field(tag, value))
         return
-    if first_only:
-        idx = matches[0]
+    if first_only or last_only:
+        idx = matches[0] if first_only else matches[-1]
         if value:
             node.children[idx] = _set_value(node.children[idx], value)
         else:
@@ -302,48 +308,48 @@ def _merge(raw: _Node, old: Any, current: Any) -> _Node:
     _common_fields(record, old, current)
     if raw.tag in ("INDI", "FAM"):
         _events(record, old, current)
-    fields: dict[str, str] = {}
+    fields: dict[str, tuple[str, dict[str, bool]]] = {}
     lists: dict[str, tuple[str, ...]] = {}
     if raw.tag == "INDI":
         _name(record, old, current)
-        fields = {"sex": "SEX"}
+        fields = {"sex": ("SEX", {})}
         lists = {"famc": ("FAMC",), "fams": ("FAMS",), "external_ids": ("EXID", "_EXID")}
         if current.get("alt_names") != old.get("alt_names"):
             _alternate_names(record, old, current)
         if current.get("media") != old.get("media"):
             _media(record, current.get("media") or [])
     elif raw.tag == "FAM":
-        fields = {"husband": "HUSB", "wife": "WIFE"}
+        fields = {"husband": ("HUSB", {"first_only": True}), "wife": ("WIFE", {"first_only": True})}
         lists = {"children": ("CHIL",)}
     elif raw.tag == "SOUR":
-        fields = {"title": "TITL", "author": "AUTH", "publication": "PUBL", "repository": "REPO"}
+        fields = {
+            "title": ("TITL", {}),
+            "author": ("AUTH", {}),
+            "publication": ("PUBL", {}),
+            "repository": ("REPO", {"last_only": True}),
+        }
     elif raw.tag == "OBJE":
-        fields = {"file": "FILE"}
+        fields = {"file": ("FILE", {"last_only": True})}
         if current.get("title") != old.get("title"):
             # Some applications store the title inside the file structure.
-            # Edit the last matching title holder and strip earlier duplicates so old values cannot resurface.
+            # Edit or remove only the last matching title holder; never delete an earlier FILE's own title.
             title_val = current.get("title") or ""
             target_idx = -1
             for i, child in enumerate(record.children):
                 if child.tag == "TITL" or (child.tag == "FILE" and any(c.tag == "TITL" for c in child.children)):
                     target_idx = i
-            new_children: list[_Node] = []
-            for i, child in enumerate(record.children):
-                if child.tag == "TITL":
-                    if i == target_idx and title_val:
-                        new_children.append(_set_value(child, title_val))
-                elif child.tag == "FILE" and any(c.tag == "TITL" for c in child.children):
-                    updated = replace(child, children=child.children.copy())
-                    _set_one(updated, "TITL", title_val if i == target_idx else "")
-                    new_children.append(updated)
-                else:
-                    new_children.append(child)
-            if target_idx == -1 and title_val:
-                new_children.append(_field("TITL", title_val))
-            record.children = new_children
-    for key, tag in fields.items():
+            if target_idx == -1:
+                if title_val:
+                    record.children.append(_field("TITL", title_val))
+            elif record.children[target_idx].tag == "TITL":
+                _set_one(record, "TITL", title_val)
+            else:
+                updated = replace(record.children[target_idx], children=record.children[target_idx].children.copy())
+                _set_one(updated, "TITL", title_val, last_only=True)
+                record.children[target_idx] = updated
+    for key, (tag, opts) in fields.items():
         if current.get(key) != old.get(key):
-            _set_one(record, tag, current.get(key) or "")
+            _set_one(record, tag, current.get(key) or "", **opts)
     for key, tags in lists.items():
         if current.get(key) != old.get(key):
             _set_many(record, tags, current.get(key) or [])
