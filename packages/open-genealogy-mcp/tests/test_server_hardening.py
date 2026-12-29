@@ -772,6 +772,7 @@ def made_up_tree(people, place="Kent"):
         ("gedcom_export_gedcom", {"gedcom_text": made_up_tree(2000)}),
         ("gedcom_search_people", {"gedcom_text": made_up_tree(2000), "query": "Ann"}),
         ("gedcom_diff_trees", {"gedcom_text_a": made_up_tree(2000), "gedcom_text_b": made_up_tree(2000, "Sussex")}),
+        ("archives_list_open", {}),
         ("vault_validate_markdown", {}),
     ],
 )
@@ -785,6 +786,20 @@ def test_an_answer_about_an_ordinary_tree_fits_into_a_chat_app(name, arguments, 
     result = srv.handle_request(tool(name, arguments))["result"]
     assert result["isError"] is False
     assert len(json.dumps(result)) < CHAT_APP_LIMIT
+
+
+def test_a_long_land_transcription_does_not_crowd_out_the_audit():
+    srv = server.GenealogyMCPServer()
+    srv.negotiated_protocol = "2025-11-25"
+    parcel = "1 PROP PLSS: T10N R3E Sec 7\n" + "2 CONT More text in the transcription.\n" * 2500
+    tree = made_up_tree(2).replace("0 TRLR", parcel + "0 TRLR")
+    result = srv.handle_request(tool("gedcom_validate", {"gedcom_text": tree}))["result"]
+    assert len(json.dumps(result)) < CHAT_APP_LIMIT
+    report = result["structuredContent"]
+    assert report["issues"][0]["code"] == "birth_after_death"
+    desc = report["land_events"][0]["legal_land_description"]
+    assert desc["section"] == 7 and "raw" not in desc
+    assert "open-genealogy validate" in desc["raw_left_out"]
 
 
 def test_long_lists_can_be_read_part_by_part():

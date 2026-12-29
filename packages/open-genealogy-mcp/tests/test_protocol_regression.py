@@ -44,6 +44,7 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
         "dna_shared_cm_relationships": ({"shared_cm": 200, "segments": 4}, "avg_segment_cm", 50),
         "dna_check_xdna_path": ({"path": ["F", "M"]}, "possible", True),
         "citation_format": ({"source_type": "census", "fields": {}}, "source_type", "census"),
+        "land_search_links": ({"surname": "Fiction", "state": "OK", "county": "Example"}, "county_deeds", []),
         "archives_list_open": (
             {"region": "US"},
             "filters",
@@ -81,6 +82,64 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
             assert data[key] == expected, name
 
 
+@pytest.mark.parametrize("online", [False, True])
+def test_land_search_links_use_the_offline_core_and_feed_citation_format(online, monkeypatch):
+    from open_genealogy import build_land_search_links
+
+    monkeypatch.setattr("socket.getaddrinfo", Mock(side_effect=AssertionError("reached DNS")))
+    monkeypatch.setattr("socket.socket", Mock(side_effect=AssertionError("opened a socket")))
+    srv = server.GenealogyMCPServer(allow_online=online, allow_file_paths=False)
+    srv.handle_request(rpc("initialize", {"protocolVersion": STRUCTURED}))
+    tools = srv.handle_request(rpc("tools/list"))["result"]["tools"]
+    tool = next(item for item in tools if item["name"] == "land_search_links")
+    assert tool["annotations"]["readOnlyHint"] and not tool["annotations"]["openWorldHint"]
+    assert tool["inputSchema"]["additionalProperties"] is False
+    args = dict(
+        surname="Fiction", given_name="Test", state="OK", county="Pottawatomie",
+        township="10N", range="3E", section=7, meridian="17", date_from="1890",
+        date_to="1907-12-31", nation="Choctaw", dawes_roll="00000",
+    )
+    assert set(args) == tool["inputSchema"]["properties"].keys()
+    response = srv.handle_request(rpc("tools/call", {"name": tool["name"], "arguments": dict(args, section=7.0)}))
+    result = response["result"]["structuredContent"]
+    assert result == build_land_search_links(**args)
+    assert result["county_deeds"][0]["archive_id"] == "us_ok_pottawatomie_deeds"
+    stub = result["citation_stub"]
+    stub["fields"].update(
+        grantor_or_patentee="Test Fiction", document_type="Patent", county_state="Example County, OK",
+        accession_number="TEST-17", issue_date="1901", repository="Example Archive",
+        legal_land_description="T10N R3E Sec 7", authority="Test Act", land_office="Example",
+    )
+    cited = srv.handle_request(rpc("tools/call", {"name": "citation_format", "arguments": stub}))
+    citation = cited["result"]["structuredContent"]
+    assert not citation["unused_fields"] and not citation["missing_fields"]
+    assert "accession no. TEST-17" in citation["footnote"]
+
+
+def test_land_audit_uses_redaction_and_pagination():
+    srv = server.GenealogyMCPServer()
+    text = GED.replace("0 TRLR", (
+        "1 PROP PLSS: Sec 7 T10N R3E\n1 RESI\n2 NOTE Metes and bounds: along the brook\n"
+        "0 @I2@ INDI\n1 NAME Living /Example/\n1 PROP PLSS: Secret parcel\n0 TRLR"
+    ))
+    for offset, system in enumerate(("PLSS", "metes_and_bounds")):
+        reply = srv.dispatch_tool("gedcom_validate", {"gedcom_text": text, "offset": offset, "limit": 1})
+        event, = reply["land_events"]
+        assert event["legal_land_description"]["system"] == system
+        assert reply["land_events_not_shown"] == 1
+        assert "Secret parcel" not in json.dumps(reply)
+
+
+def test_an_older_kit_can_still_run_the_existing_tools(monkeypatch):
+    import open_genealogy
+
+    monkeypatch.delattr(open_genealogy, "land_records")
+    srv = server.GenealogyMCPServer()
+    assert srv.dispatch_tool("genealogy_parse_date", {"raw_date": "1901"})["valid"]
+    with pytest.raises(ValueError, match="open-genealogy-kit"):
+        srv.dispatch_tool("land_search_links", {"surname": "Fiction"})
+
+
 def test_schema_required_fields():
     loader = Mock(side_effect=AssertionError)
     srv = server.GenealogyMCPServer(allow_online=True, core_loader=loader)
@@ -113,6 +172,13 @@ def test_schema_required_fields():
         ("dna_shared_cm_relationships", {"shared_cm": 4001}),
         ("dna_check_xdna_path", {"path": ["F"]}),
         ("citation_format", {"source_type": "census", "fields": []}),
+        ("land_search_links", {"surname": " "}),
+        ("land_search_links", {"surname": "Fiction", "section": True}),
+        ("land_search_links", {"surname": "Fiction", "section": 37}),
+        ("land_search_links", {"surname": "Fiction", "county": ["Union"]}),
+        ("land_search_links", {"surname": "Fiction", "date_to": 1900}),
+        ("land_search_links", {"surname": "Fiction", "given_name": "x" * 201}),
+        ("land_search_links", {"surname": "Fiction", "online": True}),
         ("archives_build_search_urls", {"surname": " "}),
         ("epistemic_audit_claim", {"mode": "claim", "payload": []}),
         ("epistemic_audit_claim", {"mode": "blind_verify", "payload": {}}),

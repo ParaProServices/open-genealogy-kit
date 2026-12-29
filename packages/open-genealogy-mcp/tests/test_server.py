@@ -62,6 +62,7 @@ def _fake_core() -> dict[str, Any]:
         "citations": SimpleNamespace(
             format_citation=lambda source_type, fields: {"source_type": source_type, "footnote": "1900 U.S. census"}
         ),
+        "land_records": SimpleNamespace(build_land_search_links=lambda **kw: {"query": kw, "urls": []}),
         "archives": SimpleNamespace(
             list_open_archives=lambda **kw: {"archives": [{"id": "nara_catalog"}]},
             build_archive_search_urls=lambda **kw: {"surname": kw["surname"], "urls": ["https://catalog.archives.gov"]},
@@ -269,6 +270,7 @@ def test_all_tools_dispatch(tmp_path: Path) -> None:
         ("dna_shared_cm_relationships", {"shared_cm": 850}),
         ("dna_check_xdna_path", {"path": ["F", "M", "F"]}),
         ("citation_format", {"source_type": "census", "fields": {"year": 1900}}),
+        ("land_search_links", {"surname": "Doe", "state": "OK"}),
         ("archives_list_open", {"region": "US"}),
         ("archives_build_search_urls", {"surname": "Doe"}),
         ("epistemic_audit_claim", {"mode": "claim", "payload": {"claim_id": "c1", "status": "documented", "basis": "primary_record", "citations": ["1900 census"]}}),

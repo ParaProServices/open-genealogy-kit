@@ -14,10 +14,24 @@ Open the image for a tour of the pedigree, timeline, places and source coverage.
 
 ## Quickstart
 
+Run the bundled synthetic example with [uv](https://docs.astral.sh/uv/). You need no checkout or family file.
+
 ```bash
-pip install open-genealogy-kit
-open-genealogy parse family.ged
-open-genealogy export-gedcom family.ged -o shared.ged --gedcom-version 7.0
+uvx --from open-genealogy-kit open-genealogy demo
+```
+
+Open the HTML file at `output_path` in a browser. The demo creates a new `open-genealogy-demo-*` folder in the current directory, writes `sample.ged` and a redacted `atlas.html`, and prints an audit. Look at `audit.summary` for counts and `audit.brick_walls` for missing parents. After installation the demo runs offline.
+
+For a persistent CLI, choose `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`. To install both `open-genealogy` and `open-genealogy-mcp` together, use `pipx install --include-deps open-genealogy-mcp` or `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`.
+
+Try these commands with a persistent installation. Choose a fresh output directory for the demo.
+
+```bash
+open-genealogy doctor
+open-genealogy demo --output-dir example
+open-genealogy audit example/sample.ged --json
+open-genealogy validate --gedcom-dir example --severity warning --limit 10 --format text
+open-genealogy export-gedcom example/sample.ged -o shared.ged --gedcom-version 7.0
 open-genealogy dna 850
 open-genealogy xdna M F F M
 open-genealogy archives list --region US
@@ -27,7 +41,9 @@ The export command writes a separate UTF-8 file and prints a JSON report. Choose
 
 In Python, pass the tree from `parse_gedcom` to `export_gedcom_text` for a report with a `gedcom` string, or to `export_gedcom_file` with a destination and the original `source_path` for an atomic write.
 
-In a script or a CI step, `--strict` makes `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` end with exit code 3 when they report a problem. Without it they end with 0 and only the JSON answer tells:
+For your own tree, supply the path or run `open-genealogy audit` in a directory with exactly one `.ged` file. Use `--json` for compact machine-readable output and JSON argument errors. `validate` returns up to 25 issues by default. Continue with `--offset` using `pagination.next_offset`.
+
+In scripts, `--strict` makes `audit`, `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` end with exit code 3 when they report a problem. Without it they end with 0 on a completed check.
 
 ```bash
 open-genealogy validate family.ged --strict

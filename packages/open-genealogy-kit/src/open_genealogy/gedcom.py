@@ -19,6 +19,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .land_records import _legal_land_description
 from .privacy import (
     _cited_sources,
     _effective_reference_year,
@@ -56,7 +57,7 @@ _NEGATIVE_MARKERS = frozenset({"N", "NO", "FALSE"})
 # Kind of family, then rank within the kind. A family whose kind the file does not state counts as a birth family.
 _PEDI_RANK = {"birth": (0, 0), "": (0, 1), "sealing": (1, 0), "adopted": (2, 0), "foster": (3, 0)}
 _VITAL_TAGS = frozenset({"BIRT", "CHR", "BAPM", "DEAT", "BURI", "CREM"})
-_OTHER_EVENT_TAGS = frozenset({"RESI", "OCCU", "CENS", "IMMI", "EMIG", "NATU", "PROB", "WILL", "EVEN", "NO"})
+_OTHER_EVENT_TAGS = frozenset({"PROP", "RESI", "OCCU", "CENS", "IMMI", "EMIG", "NATU", "PROB", "WILL", "EVEN", "NO"})
 # Tags for other names of a person: 5.5.1, 7.0, PAF, Ancestral Quest and Brother's Keeper. A single word is a surname
 # in the first set (married, birth, adopted, farm, soldier, census name) and a given name in the second.
 _SURNAME_VARIANT_TAGS = frozenset({"_MARNM", "_MARN", "_BIRN", "_ADPN", "_FARN", "_SLDN", "_CENN"})
@@ -552,7 +553,7 @@ def _parse_event(node: _Node) -> dict[str, Any]:
     val_upper = val_clean.upper()
     # A source or note alone does not say that the event happened (5.5.1 EVENT_DETAIL, 7.0 section 3.3.1).
     substantiated = node.tag != "NO" and (val_upper == "Y" or bool(date_raw) or bool(place))
-    return {
+    event = {
         "tag": node.tag,
         "value": val_clean,
         "date": date_raw,
@@ -564,6 +565,11 @@ def _parse_event(node: _Node) -> dict[str, Any]:
         "restriction": _restriction(node),
         "occurred": substantiated and val_upper not in _NEGATIVE_MARKERS,
     }
+    if node.tag in ("PROP", "RESI"):
+        description = _legal_land_description(val_clean, notes)
+        if description:
+            event["legal_land_description"] = description
+    return event
 
 
 def _keep_preferred(record: dict[str, Any], key: str, event: dict[str, Any]) -> None:
@@ -1014,10 +1020,12 @@ def _read_records(tree: GedcomTree, root_nodes: list[_Node]) -> None:
                     fam_events.append(ev)
                     if ev["value"].upper() not in _NEGATIVE_MARKERS:
                         _keep_preferred(fam, "marriage" if child.tag == "MARR" else "divorce", ev)
+                elif child.tag == "RESI":
+                    fam.setdefault("events", []).append(_parse_event(child))
                 elif child.tag in ("NOTE", "SNOTE"):
                     fam["notes"].append(_extract_text_with_cont(child))
             unused_events = [ev for ev in fam_events if ev is not fam["marriage"] and ev is not fam["divorce"]]
-            fam["sources"] = _record_sources(node, ("MARR", "DIV"), unused_events)
+            fam["sources"] = _record_sources(node, ("MARR", "DIV", "RESI"), unused_events)
             tree.families[node.xref] = fam
 
         elif node.tag == "SOUR":
@@ -1158,6 +1166,17 @@ def _year_range(value: Any) -> tuple[float, float] | None:
     return int(years[0]) if years and _PLAIN_DATE_RE.fullmatch(text) else -math.inf, latest
 
 
+def _land_events(records: dict[str, dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for xref, record in records.items():
+        for event in record.get("events") or []:
+            if isinstance(event, dict) and event.get("tag") in ("PROP", "RESI") and event.get("legal_land_description"):
+                yield {
+                    "xref": xref, "tag": event["tag"],
+                    "legal_land_description": dict(event["legal_land_description"]),
+                    "source_count": len(event.get("sources") or []),
+                }
+
+
 def validate_gedcom(
     tree: GedcomTree,
     *,
@@ -1174,6 +1193,7 @@ def validate_gedcom(
     """
     redact_living = redact_living is not False
     ref_year = _effective_reference_year(reference_year)
+    original = tree
     hidden: set[str] = set()
     undated: set[str] = set()  # people whose years must not be named
     private_families: set[str] = set()
@@ -1372,7 +1392,7 @@ def validate_gedcom(
 
     errors = sum(1 for item in issues if item["severity"] == "error")
     warnings = sum(1 for item in issues if item["severity"] == "warning")
-    return {
+    report = {
         "ok": errors == 0,
         "summary": {
             "individuals": len(tree.individuals),
@@ -1383,6 +1403,14 @@ def validate_gedcom(
         },
         "issues": issues,
     }
+    # Unlike issue messages, land descriptions contain free text. Use the same
+    # cross-person scrub as parse, only when there are descriptions to report.
+    if any(_land_events(tree.individuals)) or any(_land_events(tree.families)):
+        view = redact_tree(original, ref_year, max_lifespan) if redact_living else tree.to_dict()
+        events = [*_land_events(view["individuals"]), *_land_events(view["families"])]
+        if events:
+            report["land_events"] = events
+    return report
 
 
 def _summary(view: dict[str, Any]) -> dict[str, Any]:

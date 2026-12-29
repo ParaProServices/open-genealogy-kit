@@ -353,7 +353,7 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(part, out + err + b"".join(files.values()).decode("utf-8"))
         data["records"].reverse()
         self.path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8-sig")
-        self.assertEqual(self.run_cli("--force"), (status, out, err))
+        self.assertEqual(self.run_cli("--force", "--json"), (status, out, err))
         self.assertEqual(files, self.snapshot())
         self.assertEqual(set(self.root.iterdir()), {self.path, self.output})
 
