@@ -291,16 +291,27 @@ class TestCatalogueFacts(unittest.TestCase):
         self.assertIn("operations.osmfoundation.org/policies/nominatim", nominatim["name"])
         self.assertIn("results must be cached", self.by_id["osm_nominatim"]["license_tos"])
 
-    def test_readme_counts_and_blocked_list_match_the_catalogue(self) -> None:
+    def test_documented_counts_and_blocked_list_match_the_catalogue(self) -> None:
         readme = Path(__file__).resolve().parents[3] / "README.md"
         if not readme.is_file():
             self.skipTest("the repository README is not part of the package")
         text = readme.read_text(encoding="utf-8")
         countries = {entry["region"].split("-")[0] for entry in self.by_id.values()} - {"GLOBAL"}
-        self.assertIn(f"({len(self.by_id)} Sources, {len(countries)} Countries)", text)
+        # The release README and the new collection table together document the working catalog.
+        docs = readme.parent / "docs"
+        contract = (docs / "INTERFACE-CONTRACT.md").read_text(encoding="utf-8")
+        land = (docs / "LAND-RECORDS.md").read_text(encoding="utf-8")
+        additions = dict(re.findall(r"^\| `(\w+)` \| \[.*?\]\((https://[^)]+)\) \|$", land, re.M))
+        self.assertTrue(additions)
+        self.assertIn(f"add {len(additions)} manual sources to the catalog", contract)
+        for key, url in additions.items():
+            self.assertEqual(self.by_id[key]["homepage"], url)
+            self.assertEqual(self.by_id[key]["automation_decision"], "manual-only")
+        released = self.by_id.keys() - additions.keys()
+        self.assertIn(f"({len(released)} Sources, {len(countries)} Countries)", text)
         counts = re.findall(r"(\d+) archives and directories", text)
         self.assertGreaterEqual(len(counts), 2)
-        self.assertEqual(set(counts), {str(len(self.by_id))})
+        self.assertEqual(set(counts), {str(len(released))})
         blocked = {entry["name"].split(" — ")[0].split(" (")[0].split(" / ")[0] for entry in self.by_id.values() if entry["automation_prohibited"]}
         line = next(line for line in text.splitlines() if "Strict ToS Compliance" in line)
         self.assertEqual(set(re.findall(r"`([^`:]+)`", line)), blocked)

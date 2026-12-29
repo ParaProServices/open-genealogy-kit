@@ -10,6 +10,14 @@ Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealog
 
 ## Quickstart
 
+For a persistent installation of both `open-genealogy-mcp` and `open-genealogy`, choose one command.
+
+- `pipx install --include-deps open-genealogy-mcp`
+- `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`
+- `python -m pip install open-genealogy-mcp` in an active virtual environment
+
+Run `open-genealogy doctor` to check both packages, the bundled data and an offline MCP startup. Try `open-genealogy demo` for a synthetic audit and a redacted HTML atlas. For a single run with pipx, use `pipx run --spec open-genealogy-mcp open-genealogy demo`.
+
 ```bash
 # Offline default (zero network egress, 17 read-only tools + 6 Agent Skills)
 uvx open-genealogy-mcp
@@ -20,12 +28,16 @@ uvx open-genealogy-mcp --online
 # Restrict local .ged file reads to an explicit directory
 uvx open-genealogy-mcp --allowed-dir /path/to/gedcoms
 
+# Enable workspace_summary for one existing database over stdio
+uvx open-genealogy-mcp --workspace /private/research.sqlite
+
 # Stateless Streamable HTTP transport (loopback only by default; gedcom_path disabled in HTTP mode)
 uvx open-genealogy-mcp --http --host 127.0.0.1 --port 8765
 ```
 
 ## Security & Privacy Defaults
 
+- **Workspace access**. `--workspace DB` enables only aggregate counts and workspace metadata. The tool takes no arguments and respects `--allowed-dir`. HTTP mode refuses this option. The underlying database stores living people unredacted.
 - **Offline by default**: `archives_query_public` is not even registered unless `--online` is passed.
 - **110-year living-person redaction**: enabled by default across all GEDCOM tools (`redact_living=True`).
 - **Strict file boundary**: `gedcom_path` is disabled in `--http` mode; in `stdio` mode only regular `.ged`/`.gedcom` files with a valid `0 HEAD` header (no symlinks, bounded 10 MiB read, optional `--allowed-dir` allowlist) are accepted.

@@ -2,7 +2,8 @@
 
 Pure Python 3.11+ stdlib implementation of MCP JSON-RPC 2.0. Protocol versions 2025-11-25, 2025-06-18,
 2025-03-26 and 2024-11-05 (with an `initialize` handshake) and 2026-07-28 (without one):
-- 17 offline read-only tools (zero network I/O, living-person redaction enabled by default).
+- 18 offline read-only tools (zero network I/O, living-person redaction enabled by default).
+- A counts-only `workspace_summary` for one operator-selected database with `--workspace` over stdio.
 - 1 opt-in public-archive query tool (`archives_query_public`) registered ONLY when `--online`
   is explicitly passed at server startup.
 - Exposes bundled Agent Skills over MCP resources (`skill://<name>/SKILL.md`).
@@ -170,12 +171,26 @@ _REGION: dict[str, Any] = {
     "type": "string",
     "description": "Code in the catalogue: a country such as US, UK or DE, or a state such as US-OK. Worldwide archives always come along.",
 }
+LAND_FIELDS = {
+    "surname": "Surname to look for in the GLO name field.",
+    "given_name": "Given name to include with the surname.",
+    "state": "Two-letter US state code, e.g. OK. Required for county and PLSS filters.",
+    "county": "County name as listed in GLO.",
+    "township": "PLSS township with direction, e.g. 10N or 0100N.",
+    "range": "PLSS range with direction, e.g. 3E or 0030E.",
+    "meridian": "Two-digit GLO meridian code.",
+    "date_from": "First date, YYYY or YYYY-MM-DD.",
+    "date_to": "Last date, YYYY or YYYY-MM-DD.",
+    "nation": "For the Oklahoma Dawes index, Cherokee, Chickasaw, Choctaw, Creek or Seminole.",
+    "dawes_roll": "Approved Dawes enrollment number for a Five Tribes land allotment jacket.",
+}
 # source_type: the fields a citation needs [and further ones it can use]
 CITATION_FIELDS = {
     "census": "year, country, state, county, household, page_or_sheet, repository [schedule, township, enumeration_district, dwelling_family]",
     "vital": "record_type, subject, date, place, repository [certificate_number]",
     "probate": "decedent, court, county_state, date, volume_or_packet, repository",
-    "land": "grantor_or_patentee, record_type, county_state, date, book_page_or_patent_no, repository [grantee]",
+    "land": "grantor_or_patentee, record_type, county_state, date, book_page_or_patent_no, repository "
+    "[grantee, land_office, certificate_number, legal_land_description, authority]",
     "military": "soldier, conflict_or_unit, record_type, series, repository [file_number]",
     "dawes_roll": "enrollee, nation, roll_category, roll_number, census_card, repository [record_type]",
     "newspaper": "article_title, newspaper, city_state, date, page_column",
@@ -262,6 +277,7 @@ def _to_wire(message: Any) -> bytes:
 
 def _load_core() -> dict[str, Any]:
     """Import open_genealogy core modules lazily so schema inspection works cleanly."""
+    import open_genealogy
     from open_genealogy import ahnentafel, archives, atlas, citations, dna, epistemic, gedcom, gps, privacy, vault_validator
 
     return {
@@ -270,6 +286,8 @@ def _load_core() -> dict[str, Any]:
         "gps": gps,
         "dna": dna,
         "citations": citations,
+        # A previously installed 0.1.1 kit still supports the other tools.
+        "land_records": getattr(open_genealogy, "land_records", None),
         "archives": archives,
         "ahnentafel": ahnentafel,
         "atlas": atlas,
@@ -312,6 +330,20 @@ def _shorten_issues(report: dict[str, Any], part: slice) -> dict[str, Any]:
     for issue in sorted(found, key=lambda issue: issue["severity"] != "error"):
         by_code.setdefault(issue["code"], []).append(issue)
     shown = [issue for issues in by_code.values() for issue in issues[part]]
+    if events := report.get("land_events"):
+        page = events[part]
+        remaining = MAX_PAGE_CHARS - len(json.dumps(shown, indent=2))
+        for i, event in enumerate(page):
+            # A single continued note can be longer than a chat app's entire reply.
+            size = len(json.dumps(event, indent=2))
+            if size > remaining:
+                desc = dict(event["legal_land_description"])
+                desc.pop("raw")
+                desc["raw_left_out"] = "For the full transcription use open-genealogy validate TREE.ged."
+                page[i] = {**event, "legal_land_description": desc}
+                size = len(json.dumps(page[i], indent=2))
+            remaining -= size
+        report = {**report, "land_events": page, "land_events_not_shown": len(events) - len(page)}
     return {
         **report,
         "issue_counts": {code: len(issues) for code, issues in by_code.items()},
@@ -563,8 +595,8 @@ def _online_annotations() -> dict[str, Any]:
     }
 
 
-def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
-    """Return MCP tool definitions. Online archive tool is only registered if allow_online=True."""
+def build_tool_definitions(allow_online: bool = False, *, include_workspace: bool = False) -> list[dict[str, Any]]:
+    """Return default tools and just the optional capabilities enabled for this transport."""
     tools: list[dict[str, Any]] = [
         {
             "name": "gedcom_parse_summary",
@@ -585,7 +617,7 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
         {
             "name": "gedcom_validate",
             "title": "Check a family tree for errors",
-            "description": "Validate GEDCOM structure, XREFs, parent/child cycles, impossible ages/dates, duplicate candidates, and people without any source (offline, read-only, living-redacted by default).",
+            "description": "Validate GEDCOM structure, XREFs, parent/child cycles, impossible ages/dates, duplicate candidates, and people without any source. Includes land_events for legal descriptions on PROP and RESI (offline, read-only, living-redacted by default).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -593,7 +625,7 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                     "gedcom_path": {"type": "string"},
                     "redact_living": {"type": "boolean", "default": True},
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
-                    **_list_part("issues of each code"),
+                    **_list_part("issues of each code and land events"),
                 },
                 "additionalProperties": False,
             },
@@ -789,12 +821,26 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                         "description": "Details of the source; those in brackets are optional. "
                         + "; ".join(f"{kind}: {fields}" for kind, fields in CITATION_FIELDS.items())
                         + ". Every type but online_database can also use series, record_group, repository, website, url, access_date. "
+                        "For a patent use document_type, issue_date and accession_number in place of record_type, date and book_page_or_patent_no. "
                         "For a digital image give website, url and access_date together. observed: who read the marker, and when. "
                         "record_type of a dawes_roll: final roll, enrollment card or application.",
                     },
                 },
                 "additionalProperties": False,
             },
+            "annotations": _offline_annotations(),
+        },
+        {
+            "name": "land_search_links",
+            "title": "Find US land records",
+            "description": "Build offline links to BLM GLO patents and county deeds, with NARA entry file guidance and Oklahoma allotment leads. Fill the blank citation_stub from the record before calling citation_format. No records are fetched.",
+            "inputSchema": _object(
+                {
+                    **{key: {"type": "string", "maxLength": MAX_QUERY_CHARS, "description": desc} for key, desc in LAND_FIELDS.items()},
+                    "section": {"type": "integer", "minimum": 1, "maximum": 36, "description": "PLSS section. Requires township and range."},
+                },
+                required=["surname"],
+            ),
             "annotations": _offline_annotations(),
         },
         {
@@ -895,6 +941,14 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
         },
     ]
 
+    if include_workspace:
+        tools.append({
+            "name": "workspace_summary",
+            "title": "Summarize the local research workspace",
+            "description": "Count active records, entities, evidence and pending duplicate reviews. No names or raw data.",
+            "inputSchema": _object({}),
+            "annotations": _offline_annotations(),
+        })
     if allow_online:
         tools.append(
             {
@@ -947,10 +1001,12 @@ class GenealogyMCPServer:
         *,
         allow_file_paths: bool = True,
         allowed_dirs: tuple[Path, ...] = (),
+        workspace_path: str | Path | None = None,
         core_loader: Callable[[], dict[str, Any]] = _load_core,
     ) -> None:
         self.allow_online = allow_online
         self.allow_file_paths = allow_file_paths
+        self.workspace_path = workspace_path
         self.allowed_dirs = tuple(Path(d).expanduser().resolve() for d in allowed_dirs)
         self._core_loader = core_loader
         self._core: dict[str, Any] | None = None
@@ -967,6 +1023,19 @@ class GenealogyMCPServer:
         if not isinstance(arguments, dict):
             raise InvalidToolParamsError("'arguments' must be a JSON object.")
         args = arguments
+
+        if name == "workspace_summary" and self.allow_file_paths and self.workspace_path is not None:
+            _check_allowed_keys(args, ())
+            import sqlite3
+
+            from open_genealogy.workspace import workspace_summary
+
+            # Only the operator chooses this path. Re-check it on every call, including --allowed-dir.
+            resolved_workspace = _resolve_client_path(str(self.workspace_path), "workspace", self.allowed_dirs)
+            try:
+                return workspace_summary(resolved_workspace)
+            except (sqlite3.Error, ValueError, OSError) as exc:
+                raise ValueError("Cannot read the configured workspace.") from exc
 
         if name == "gedcom_parse_summary":
             _check_allowed_keys(args, {"gedcom_text", "gedcom_path", "redact_living", "reference_year"})
@@ -1248,6 +1317,24 @@ class GenealogyMCPServer:
             fields = {key: _check_value(value, _TEXT, f"fields.{key}") for key, value in fields.items()}
             return self.core["citations"].format_citation(source_type=source_type, fields=fields)
 
+        if name == "land_search_links":
+            _check_allowed_keys(args, {*LAND_FIELDS, "section"})
+            if "surname" not in args:
+                raise InvalidToolParamsError("Missing required parameter: 'surname'.")
+            filters = {}
+            for key in LAND_FIELDS:
+                if key in args:
+                    value = _require_str(args[key], key, allow_empty=key != "surname")
+                    if len(value) > MAX_QUERY_CHARS:
+                        raise InvalidToolParamsError(f"'{key}' must be at most {MAX_QUERY_CHARS} characters.")
+                    filters[key] = value
+            if "section" in args:
+                filters["section"] = _require_int(args["section"], "section", 1, 36)
+            land = self.core["land_records"]
+            if land is None:
+                raise ValueError("land_search_links requires an open-genealogy-kit build with land records support.")
+            return land.build_land_search_links(**filters)
+
         if name == "archives_list_open":
             _check_allowed_keys(args, {"region", "category", "api_only"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
@@ -1419,7 +1506,10 @@ class GenealogyMCPServer:
         if method in ("tools/list", "resources/list", "resources/templates/list") and params.get("cursor") is not None:
             raise _RpcError(-32602, "Invalid cursor")  # every list fits on one page, so no cursor was ever given out
         if method == "tools/list":
-            return {"tools": build_tool_definitions(allow_online=self.allow_online)}
+            return {"tools": build_tool_definitions(
+                allow_online=self.allow_online,
+                include_workspace=self.allow_file_paths and self.workspace_path is not None,
+            )}
         if method == "tools/call":
             return self._call_tool(params, version)
         if method == "resources/list":
@@ -1451,6 +1541,9 @@ class GenealogyMCPServer:
         try:
             payload = self.dispatch_tool(name, arguments)
             text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+            # Clients that receive both text and structuredContent get the entire catalog twice.
+            if name == "archives_list_open" and len(text) > MAX_PAGE_CHARS:
+                text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         except UnknownToolError as exc:
             raise _RpcError(-32602, str(exc)) from exc
         except InvalidToolParamsError as exc:
@@ -1821,11 +1914,12 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
     )
     parser.add_argument("--online", action="store_true", help="Enable allowlisted HTTPS public archive queries.")
+    parser.add_argument("--workspace", metavar="DB", help="Enable counts-only workspace_summary for this local database (stdio only).")
     parser.add_argument(
         "--allowed-dir",
         action="append",
         default=[],
-        help="Restrict local gedcom_path and vault_path reads (stdio mode) to this directory (repeatable).",
+        help="Restrict local GEDCOM, vault and workspace reads (stdio mode) to this directory (repeatable).",
     )
     parser.add_argument("--http", action="store_true", help="Run stateless Streamable HTTP transport instead of stdio.")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host for --http mode (default 127.0.0.1).")
@@ -1850,6 +1944,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parsed = parser.parse_args(argv)
 
+    if parsed.workspace is not None and (parsed.http or not parsed.workspace.strip()):
+        parser.error("--workspace requires a local database path and is available only over stdio.")
     if parsed.http and parsed.host.lower() not in LOOPBACK_HOSTS and not parsed.allow_non_loopback:
         parser.error("Refusing to bind --http to non-loopback host without --allow-non-loopback.")
 
@@ -1859,6 +1955,7 @@ def main(argv: list[str] | None = None) -> int:
         srv = GenealogyMCPServer(
             allow_online=parsed.online,
             allow_file_paths=not parsed.http,
+            workspace_path=parsed.workspace,
             allowed_dirs=tuple(Path(d) for d in parsed.allowed_dir),
         )
     except (OSError, RuntimeError, ValueError) as exc:

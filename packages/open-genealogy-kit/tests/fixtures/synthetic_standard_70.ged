@@ -1,0 +1,27 @@
+0 HEAD
+1 SOUR webtrees
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Rune /Example/
+1 EXID https://example.invalid/person/100
+2 TYPE https://example.invalid/person
+1 _UID 11111111222233334444555555555555
+1 REFN shelf-1
+1 BIRT
+2 DATE 1880
+1 SOUR @S1@
+2 PAGE Example page
+1 SNOTE @N1@
+1 OBJE @M1@
+0 @S1@ SOUR
+1 TITL Fictional book
+1 REPO @R1@
+0 @R1@ REPO
+1 NAME Synthetic archive
+0 @N1@ SNOTE Synthetic note
+1 CONT Example continuation
+0 @M1@ OBJE
+1 FILE https://example.invalid/test.jpg
+2 TITL Synthetic picture
+0 TRLR
