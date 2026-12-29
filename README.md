@@ -146,7 +146,7 @@ python scripts/install_client.py cursor --dry-run
 
 ## MCP tools
 
-**Tool list (18 Offline Read-Only + 1 Opt-In `--online`)**
+**Tool list (19 Offline Read-Only + 1 Opt-In `--online`)**
 
 | Tool | Offline? | Purpose |
 | --- | :---: | --- |
@@ -165,6 +165,7 @@ python scripts/install_client.py cursor --dry-run
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
 | `archives_list_open` | Yes | Browse 61 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
 | `archives_build_search_urls` | Yes | Generate search links for a name (or the start page where a site has no linkable search), without a network call |
+| `land_search_links` | Yes | Build offline BLM GLO land patent, NARA land-entry file, Five Tribes allotment, and county deed links with citation stubs |
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
 | `research_coverage_summary` | Yes | Summarize negative-search coverage logs across archives and detect duplicate queries or unsearched gaps |
 | `vault_validate_markdown` | Yes | Run deterministic post-edit validation checks on a local Markdown genealogy vault (`stdio` only) |

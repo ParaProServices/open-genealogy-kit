@@ -1090,6 +1090,103 @@ def _build_scrubber(
     return _LivingNameScrubber(living, shown, cutoff_year)
 
 
+class _TreeScrubber:
+    """Shared per-record and tree-wide text scrubber for ``redact_tree`` and ``gedcom_writer``."""
+
+    def __init__(
+        self,
+        individuals: dict[str, dict[str, Any]],
+        links: _FamilyLinks,
+        hidden: set[str],
+        ref_year: int,
+        max_lifespan: int,
+        *,
+        withheld_names: Iterable[str] = (),
+    ) -> None:
+        self.individuals = individuals
+        self.links = links
+        self.hidden = hidden
+        self.ref_year = ref_year
+        self.max_lifespan = max_lifespan
+        self.scrubber = _build_scrubber(
+            individuals, links, hidden, ref_year - max_lifespan, withheld_names=withheld_names
+        )
+        self.given_names = cache(self._given_names)
+        self.near_family = cache(self._near_family)
+        self.near_person = cache(self._near_person)
+
+        self.families_with: dict[str, set[str]] = defaultdict(set)
+        self.all_hidden_givens: set[str] = set()
+        for xref in hidden:
+            forms = self.given_names(xref)
+            self.all_hidden_givens.update(forms)
+            for word in forms:
+                self.families_with[word] |= links.families_of.get(xref, set())
+        for name in withheld_names:
+            for word in _name_parts(str(name))[0]:
+                self.all_hidden_givens.update(_given_forms(word))
+        self.shown_givens: set[str] = set()
+        for xref in individuals:
+            if xref not in hidden:
+                self.shown_givens.update(self.given_names(xref))
+        # Shared SOUR/NOTE/OBJE/REPO records have no single subject: match every hidden
+        # person's given-name forms (including nicknames); if a dead person shares that
+        # given name, still match after a kin word (e.g. "His daughter Alice", "His son Bill").
+        self.shared_relatives = _LivingRelatives(self.all_hidden_givens.__contains__, lambda: self.shown_givens)
+
+    def may_have_living_survivors(self, xref: str) -> bool:
+        person = self.individuals.get(xref) or {}
+        died, born = _death_status(person)[1], _latest_birth_year(person)
+        latest = died if died is not None else None if born is None else born + self.max_lifespan
+        return latest is None or latest > self.ref_year - self.max_lifespan
+
+    def _given_names(self, xref: str) -> frozenset[str]:
+        person = self.individuals.get(xref) or {}
+        found = _name_words(str(person.get("given_name") or ""))
+        for name in person.get("alt_names") or []:
+            found += _name_parts(str(name))[0]
+        return frozenset(form for given in list(dict.fromkeys(found))[:_MANY_WORDS] for form in _given_forms(given))
+
+    def _near_family(self, word: str, fxref: str) -> bool:
+        return self.links.share_a_member(fxref, self.families_with[word])
+
+    def _near_any_of(self, word: str, families: set[str]) -> bool:
+        theirs = self.families_with[word]
+        if len(theirs) < len(families) > _MANY_FAMILIES:
+            return any(self.links.share_a_member(fxref, families) for fxref in theirs)
+        return any(self.near_family(word, fxref) for fxref in families)
+
+    def _near_person(self, word: str, xref: str) -> bool:
+        return self._near_any_of(word, self.links.families_of.get(xref, set()))
+
+    def scrub_for(self, xrefs: Iterable[str]) -> Callable[[str], str]:
+        """Scrub function for a record of these people, whose living relatives also go by given name alone."""
+        subjects = set(xrefs)
+        crowd = len(subjects) > _MANY_PARTNERS
+        families = set().union(*(self.links.families_of.get(xref, ()) for xref in subjects)) if crowd else set()
+
+        def is_near(word: str) -> bool:
+            if word not in self.families_with:
+                return False
+            return self._near_any_of(word, families) if crowd else any(self.near_person(word, xref) for xref in subjects)
+
+        relatives = _LivingRelatives(
+            is_near, lambda: {word for xref in subjects - self.hidden for word in self.given_names(xref)}
+        )
+        survivors_may_live = cache(lambda: any(map(self.may_have_living_survivors, subjects)))
+
+        def scrub(text: str) -> str:
+            kept = self.scrubber.scrub(text, relatives)
+            shorter = _without_survivors(kept)
+            return shorter if shorter != kept and survivors_may_live() else kept
+
+        return scrub
+
+    def scrub_shared(self, text: str) -> str:
+        """Scrub a shared supporting record (SOUR/NOTE/OBJE/REPO) without a single subject person."""
+        return _without_survivors(self.scrubber.scrub(text, self.shared_relatives))
+
+
 def redact_tree(
     tree: GedcomTree,
     reference_year: int | None = None,
@@ -1113,61 +1210,9 @@ def redact_tree(
         for xref, person in individuals.items()
     }
     hidden = {xref for xref, person in out_people.items() if person["redacted"]}
-    scrubber = _build_scrubber(individuals, links, hidden, ref_year - max_lifespan)
-
-    def may_have_living_survivors(xref: str) -> bool:
-        person = individuals.get(xref) or {}
-        died, born = _death_status(person)[1], _latest_birth_year(person)
-        latest = died if died is not None else None if born is None else born + max_lifespan
-        return latest is None or latest > ref_year - max_lifespan
-
-    @cache
-    def given_names(xref: str) -> frozenset[str]:
-        person = individuals.get(xref) or {}
-        found = _name_words(str(person.get("given_name") or ""))
-        for name in person.get("alt_names") or []:
-            found += _name_parts(str(name))[0]
-        return frozenset(form for given in list(dict.fromkeys(found))[:_MANY_WORDS] for form in _given_forms(given))
-
-    families_with: dict[str, set[str]] = defaultdict(set)  # given name: families that have a living member of that name
-    for xref in hidden:
-        for word in given_names(xref):
-            families_with[word] |= links.families_of.get(xref, set())
-
-    @cache
-    def near_family(word: str, fxref: str) -> bool:
-        return links.share_a_member(fxref, families_with[word])
-
-    def near_any_of(word: str, families: set[str]) -> bool:
-        theirs = families_with[word]
-        if len(theirs) < len(families) > _MANY_FAMILIES:
-            return any(links.share_a_member(fxref, families) for fxref in theirs)
-        return any(near_family(word, fxref) for fxref in families)
-
-    @cache  # for all records of somebody: a man may be a partner in very many families
-    def near_person(word: str, xref: str) -> bool:
-        return near_any_of(word, links.families_of.get(xref, set()))
-
-    def scrub_for(xrefs: Iterable[str]) -> Callable[[str], str]:
-        """Scrub function for a record of these people, whose living relatives also go by given name alone."""
-        subjects = set(xrefs)
-        crowd = len(subjects) > _MANY_PARTNERS
-        families = set().union(*(links.families_of.get(xref, ()) for xref in subjects)) if crowd else set()
-
-        def is_near(word: str) -> bool:
-            if word not in families_with:
-                return False
-            return near_any_of(word, families) if crowd else any(near_person(word, xref) for xref in subjects)
-
-        relatives = _LivingRelatives(is_near, lambda: {word for xref in subjects - hidden for word in given_names(xref)})
-        survivors_may_live = cache(lambda: any(map(may_have_living_survivors, subjects)))
-
-        def scrub(text: str) -> str:
-            kept = scrubber.scrub(text, relatives)
-            shorter = _without_survivors(kept)
-            return shorter if shorter != kept and survivors_may_live() else kept
-
-        return scrub
+    tree_scrubber = _TreeScrubber(individuals, links, hidden, ref_year, max_lifespan)
+    scrubber = tree_scrubber.scrubber
+    scrub_for = tree_scrubber.scrub_for
 
     notes_scrubbed = sum(_scrub_record(person, scrub_for([xref])) for xref, person in out_people.items() if xref not in hidden)
 

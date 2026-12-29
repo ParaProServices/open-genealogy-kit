@@ -99,8 +99,8 @@ def _fake_core() -> dict[str, Any]:
 def test_offline_tool_count_and_annotations() -> None:
     offline = build_tool_definitions(allow_online=False)
     online = build_tool_definitions(allow_online=True)
-    assert len(offline) == 18
-    assert len(online) == 19
+    assert len(offline) == 19
+    assert len(online) == 20
     assert all(t["annotations"]["readOnlyHint"] is True for t in offline)
     assert all(t["annotations"]["openWorldHint"] is False for t in offline)
     assert online[-1]["name"] == "archives_query_public"
@@ -409,7 +409,7 @@ def test_stdio_and_hardened_streamable_http(monkeypatch: pytest.MonkeyPatch) -> 
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read())
             assert body["id"] == 9
-            assert len(body["result"]["tools"]) == 18
+            assert len(body["result"]["tools"]) == 19
     finally:
         httpd.shutdown()
         httpd.server_close()

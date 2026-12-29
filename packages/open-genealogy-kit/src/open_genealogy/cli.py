@@ -432,15 +432,13 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     # Require the full spelling of --no-redact and --overwrite.
     p_ged = sub.add_parser("export-gedcom", allow_abbrev=False, help="Write a GEDCOM copy with living people redacted by default")
-    p_ged.add_argument("file", help="Source GEDCOM file")
+    _add_gedcom_input(p_ged)
     p_ged.add_argument("--output", "-o", required=True, help="Destination file, separate from the source")
     p_ged.add_argument("--gedcom-version", choices=("5.5.1", "7.0"), required=True)
     p_ged.add_argument("--root", help="Export a branch starting at this individual XREF")
     p_ged.add_argument("--direction", choices=("ancestors", "descendants", "both"), default="both")
     p_ged.add_argument("--max-generations", type=int, default=20, help="Steps from the root (0 to 20)")
     p_ged.add_argument("--living-cutoff", type=_living_cutoff, default=110, help="Years after birth to protect (at least 110)")
-    p_ged.add_argument("--reference-year", type=int, default=None)
-    p_ged.add_argument("--no-redact", action="store_true", help="Include living and private details (unsafe for sharing)")
     p_ged.add_argument("--overwrite", action="store_true", help="Replace an existing destination file")
 
     # export-places-bundle

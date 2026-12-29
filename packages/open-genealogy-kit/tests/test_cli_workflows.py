@@ -74,6 +74,7 @@ class CliWorkflows(unittest.TestCase):
             "archives query": (["wikitree_api"], "error"),
             "ahnentafel": ([TREE, "@I1@", "--format", "markdown"], "slots"),
             "export-atlas": ([TREE, "-o", "tree.html"], "output_path"),
+            "export-gedcom": ([TREE, "-o", "exported.ged", "--gedcom-version", "7.0"], "output_path"),
             "export-places-bundle": (["places", "-o", "places-out"], "exported_count"),
             "epistemic-check": (["claim"], "valid"),
             "disambiguate-check": (["pair"], "recommended_ruling"),

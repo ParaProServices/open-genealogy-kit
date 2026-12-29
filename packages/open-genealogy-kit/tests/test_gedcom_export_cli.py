@@ -258,6 +258,20 @@ class FileTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "name a file"):
                         export_gedcom_file(self.tree, nameless, overwrite=True)
 
+    def test_cli_export_gedcom_uses_gedcom_dir_discovery(self):
+        folder = self.root / "trees"
+        folder.mkdir()
+        (folder / "only.ged").write_bytes(SYNTHETIC.encode("utf-8"))
+        out = self.root / "discovered.ged"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        args = ["export-gedcom", "--gedcom-dir", str(folder), "-o", str(out), "--gedcom-version", "7.0", "--json"]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = main(args)
+        self.assertEqual((status, stderr.getvalue()), (0, ""))
+        self.assertTrue(json.loads(stdout.getvalue())["ok"])
+        self.assertTrue(out.read_text(encoding="utf-8").startswith("0 HEAD\n"))
+        self.assertNotIn("Alice", out.read_text(encoding="utf-8"))
+
     def test_cli_rejects_abbreviations_unsafe_cutoff_and_missing_or_invalid_version(self):
         for args in (
             ["--no-red"], ["--over"], ["--living-cutoff", "109"], ["--direction", "sideways"], ["--gedcom-version", "7"],

@@ -743,7 +743,7 @@ def test_every_tool_has_a_title_for_people():
     # Anthropic's directory asks for it (Software Directory Policy, 5.E), and clients show it in place of the name.
     tools = server.build_tool_definitions(True)
     titles = [tool.get("title", "") for tool in tools]
-    assert all(titles) and len(set(titles)) == len(tools) == 19
+    assert all(titles) and len(set(titles)) == len(tools) == 20
     assert not any("_" in title or len(title) > 40 for title in titles)
     assert [tool["annotations"].get("title") for tool in tools] == titles
 

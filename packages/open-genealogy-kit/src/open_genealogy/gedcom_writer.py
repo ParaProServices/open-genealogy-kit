@@ -6,7 +6,7 @@ import os
 import re
 import secrets
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -32,15 +32,13 @@ from .gedcom import (
     resolve_xref,
 )
 from .privacy import (
-    _build_scrubber,
     _effective_reference_year,
     _FamilyLinks,
     _is_restricted,
-    _LivingRelatives,
     _name_words,
     _PLACEHOLDER,
     _plain_reading,
-    _without_survivors,
+    _TreeScrubber,
     _words,
     is_likely_living,
     redact_person,
@@ -54,10 +52,13 @@ _TARGETS = {
 }
 _PERSON_TAGS = frozenset(
     "NAME GIVN SURN NPFX NSFX SPFX NICK SEX BIRT CHR BAPM DEAT BURI CREM PROB WILL CENS OCCU RESI "
-    "EMIG IMMI NATU EDUC GRAD RETI EVEN FACT DATE PLAC MAP LATI LONG FAMC FAMS PEDI SOUR PAGE DATA "
-    "TEXT QUAY NOTE SNOTE OBJE FILE FORM MEDI TITL ASSO RELA ALIA REFN EXID TYPE CHAN TIME AGE CAUS "
-    "AGNC RESN".split()
+    "PROP EMIG IMMI NATU EDUC GRAD RETI EVEN FACT DATE PHRASE PLAC MAP LATI LONG FAMC FAMS PEDI STAT "
+    "SOUR PAGE DATA TEXT QUAY NOTE SNOTE OBJE FILE FORM MEDI TITL ASSO RELA ALIA REFN EXID TYPE CHAN "
+    "TIME AGE CAUS AGNC RESN".split()
 )
+_NAME_PART_TAGS = frozenset({"GIVN", "SURN", "NPFX", "NSFX", "NICK"})
+_VALID_PEDI = frozenset({"adopted", "birth", "foster", "sealing", "other"})
+_VALID_FAMC_STAT = frozenset({"challenged", "disproven", "proven"})
 _FAMILY_TAGS = _PERSON_TAGS | {"HUSB", "WIFE", "CHIL", "MARR", "DIV", "ENGA", "MARB", "MARL", "MARS", "MARC", "ANUL"}
 _SUPPORT_TAGS = _PERSON_TAGS | {"AUTH", "PUBL", "ABBR", "REPO", "CALN", "COPR", "MIME", "LANG"}
 _FAMILY_MEMBERS = frozenset({"HUSB", "WIFE", "CHIL"})
@@ -70,6 +71,11 @@ _CALENDAR_RE = re.compile(
     r"(^\s*(?:(?:ABT|ABOUT|AFT|BEF|BET|CA|CAL|CIRCA|EST|FROM|INT|TO)\s+)?|(?<!\S)(?:AND|TO)\s+)"
     r"(" + _CALENDAR_ESCAPE_551 + r"|JULIAN|FRENCH_R|HEBREW|GREGORIAN)(?!\S)", re.I,
 )
+_BC_551_RE = re.compile(r"\b(?:B\.C\.(?!\w)|BC\b)", re.I)
+_BCE_70_RE = re.compile(r"\bBCE\b", re.I)
+_INT_DATE_RE = re.compile(r"^\s*INT\s+(.+?)\s*\((.*)\)\s*$", re.I | re.S)
+_PHRASE_DATE_RE = re.compile(r"^\s*\((.*)\)\s*$", re.S)
+_NON_70_PREFIX_RE = re.compile(r"^\s*(?:INT|ABOUT|CA|CIRCA)\s+", re.I)
 _AT_RE = re.compile(_CALENDAR_ESCAPE_551 + r"|@", re.I)
 _CALENDAR_ESCAPE_RE = re.compile(_CALENDAR_ESCAPE_551, re.I)
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -96,6 +102,7 @@ _WARNINGS = {
     "exid_downgrade": ("EXID", "External identifiers were preserved as _EXID."),
     "exid_reference": ("EXID", "External identifiers were exported as standard 5.5.1 reference numbers."),
     "calendar": ("DATE", "An unsupported calendar was preserved as text."),
+    "date_converted_to_phrase": ("DATE", "A date outside GEDCOM 7.0 grammar was preserved in PHRASE."),
     "invalid_structure": ("", "An unreadable structure was omitted."),
 }
 
@@ -121,6 +128,12 @@ def _walk(node: _Node) -> Iterator[_Node]:
     yield node
     for child in node.children:
         yield from _walk(child)
+
+
+def _walk_pairs(parent: _Node, node: _Node) -> Iterator[tuple[_Node, _Node]]:
+    yield parent, node
+    for child in node.children:
+        yield from _walk_pairs(node, child)
 
 
 def _restricted(node: _Node) -> bool:
@@ -204,6 +217,7 @@ class _Redaction:
         withheld_names: set[str],
     ) -> None:
         self.report = report
+        self.links = links
         self.stubs = {
             xref: redact_person(person, year, lifespan, seen_alive=links.seen_alive.get(xref))
             for xref, person in tree.individuals.items()
@@ -215,6 +229,12 @@ class _Redaction:
             if _is_restricted(family) or not links.spouses[xref] <= visible
         }
         self.with_hidden_children = {xref for xref in tree.families if not links.children[xref] <= visible}
+        self.disproven_hidden_links: set[tuple[str, str]] = {
+            (xref, fxref)
+            for xref in self.stubs
+            for fxref, pedi in (tree.individuals.get(xref, {}).get("famc_pedi") or {}).items()
+            if pedi == "disproven"
+        }
         # A malformed record can have a third spouse or a child whose pointer cannot
         # be read. The two normalized partner slots alone cannot establish privacy.
         people = tree.individuals.copy()
@@ -224,6 +244,11 @@ class _Redaction:
                     if child.tag in _FAMILY_MEMBERS and _pointer(child) not in visible:
                         target = self.with_hidden_children if child.tag == "CHIL" else self.private_families
                         target.add(node.xref)
+            elif node.tag == "INDI" and node.xref in self.stubs:
+                for child in node.children:
+                    if child.tag == "FAMC" and (ref := _pointer(child)):
+                        if any(sub.tag == "STAT" and sub.value.strip().lower() == "disproven" for sub in child.children):
+                            self.disproven_hidden_links.add((node.xref, ref))
             elif node.tag == "INDI" and node.xref in visible and any(
                 c.tag == "RESN" or c.tag in _PRIVATE_FLAG_TAGS for c in _walk(node)
             ):
@@ -232,8 +257,10 @@ class _Redaction:
                 shown = public.individuals[node.xref]
                 withheld_names.update(_names(people[node.xref]) - _names(shown))
                 people[node.xref] = shown
-        self.scrubber = _build_scrubber(people, links, set(self.stubs), year - lifespan, withheld_names=withheld_names)
-        # A shared note or photo can be cited far from the closest relative. Protect given names there too.
+        self.tree_scrubber = _TreeScrubber(
+            people, links, set(self.stubs), year, lifespan, withheld_names=withheld_names
+        )
+        # Keep unique hidden words solely for camel-case/path-segment scrubbing on FILE and EXID.
         hidden_words = {word for name in withheld_names for word in _name_words(name)}
         shown_words: set[str] = set()
         for xref, person in people.items():
@@ -241,19 +268,18 @@ class _Redaction:
             for name in (person.get("name"), person.get("given_name"), person.get("surname"), *(person.get("alt_names") or [])):
                 words.update(_name_words(name or ""))
         self.hidden_words = hidden_words - shown_words
-        self.relatives = _LivingRelatives(self.hidden_words.__contains__, set)
 
-    def _text(self, value: str, tag: str) -> str:
+    def _text(self, value: str, tag: str, scrub: Callable[[str], str]) -> str:
         if not value:
             return ""
         # A calendar or a month can also be a name. Only a fully parsed date
         # without an interpretation or an unknown escape is free of prose.
         if tag == "DATE" and "(" not in value and "@" not in _CALENDAR_ESCAPE_RE.sub("", value) and parse_genealogy_date(value)["valid"]:
             return value
-        clean = _without_survivors(self.scrubber.scrub(value, self.relatives))
+        clean = scrub(value)
         plain = _plain_reading(clean) if "%" in clean else clean
-        # Include a lone lower-case name in prose and name parts in file paths or IDs.
-        if self.hidden_words:
+        # Catch name parts run together in camel-case file paths or external URLs/IDs.
+        if tag in ("FILE", "EXID") and self.hidden_words:
             split = _CAMEL_BOUNDARY.sub(" ", plain)
             if not self.hidden_words.isdisjoint(_words(plain)) or split != plain and not self.hidden_words.isdisjoint(_words(split)):
                 clean = _PLACEHOLDER
@@ -266,9 +292,41 @@ class _Redaction:
             self.report.warn("scrubbed_text")
         return clean
 
-    def _child(self, node: _Node, record: _Node, allowed: frozenset[str], *, direct: bool) -> _Node | None:
+    def _famc_details(self, node: _Node) -> tuple[list[_Node], bool]:
+        """Keep validated GEDCOM PEDI and STAT on a visible person's FAMC link."""
+        kept: list[_Node] = []
+        removed = False
+        for child in node.children:
+            if _restricted(child):
+                self.report.warn("restricted")
+                removed = True
+                continue
+            val = child.value.strip().lower()
+            if child.tag == "PEDI" and val in _VALID_PEDI:
+                if child.children:
+                    removed = True
+                kept.append(_field("PEDI", child.value.strip()))
+            elif child.tag == "STAT" and val in _VALID_FAMC_STAT:
+                if child.children:
+                    removed = True
+                kept.append(_field("STAT", child.value.strip()))
+            else:
+                removed = True
+        return kept, removed
+
+    def _child(
+        self,
+        node: _Node,
+        record: _Node,
+        allowed: frozenset[str],
+        scrub: Callable[[str], str],
+        *,
+        direct: bool,
+        in_name: bool = False,
+        parent_tag: str = "",
+    ) -> _Node | None:
         tag = node.tag
-        if tag not in allowed:
+        if tag not in allowed or (tag == "STAT" and parent_tag != "FAMC"):
             return None
         if _restricted(node):
             self.report.warn("restricted")
@@ -276,6 +334,12 @@ class _Redaction:
                 if node.value.strip().upper() in _NEGATIVE_MARKERS:
                     return _field(tag, "N")
                 return _field(tag, "Y" if _parse_event(node)["occurred"] else "")
+            return None
+        if parent_tag == "FAMC" and tag == "PEDI" and node.value.strip().lower() not in _VALID_PEDI:
+            self.report.warn("redacted_link")
+            return None
+        if parent_tag == "FAMC" and tag == "STAT" and node.value.strip().lower() not in _VALID_FAMC_STAT:
+            self.report.warn("redacted_link")
             return None
         pointer = _pointer(node)
         if not pointer and tag in _POINTER_ONLY:
@@ -285,18 +349,37 @@ class _Redaction:
             if tag not in _TARGETS:
                 self.report.warn("dropped_pointer")
                 return None
+            if record.tag == "FAM" and tag == "CHIL" and (pointer, record.xref) in self.disproven_hidden_links:
+                self.report.warn("redacted_link")
+                return None
             if pointer in self.stubs or pointer in self.private_families or pointer in self.with_hidden_children:
+                if record.tag == "INDI" and tag == "FAMC" and pointer in self.with_hidden_children and pointer not in self.private_families:
+                    kept, removed = self._famc_details(node)
+                    if removed:
+                        self.report.warn("redacted_link")
+                    return _field(tag, pointer, *kept)
                 if node.children:
                     self.report.warn("redacted_link")
                 return _field(tag, pointer)
-        value = pointer or self._text(node.value, tag)
+        preserve_own_name = record.tag == "INDI" and ((direct and tag == "NAME") or (in_name and tag in _NAME_PART_TAGS))
+        if pointer:
+            value = pointer
+        elif preserve_own_name:
+            value = node.value
+        else:
+            value = self._text(node.value, tag, scrub)
         if tag == "RESN":
             value = "locked" if "locked" in value.lower() else ""
-        children = [sub for c in node.children if (sub := self._child(c, record, allowed, direct=False))]
+        next_in_name = in_name or (record.tag == "INDI" and direct and tag == "NAME")
+        children = [
+            sub
+            for c in node.children
+            if (sub := self._child(c, record, allowed, scrub, direct=False, in_name=next_in_name, parent_tag=tag))
+        ]
         # An event about a living visitor can have a date of its own. Scrubbing the visitor's
         # name from TYPE or PLAC alone would still publish when the visit happened.
-        if tag in ("EVEN", "FACT", "OCCU", "RESI", "NAME") and (
-            _PLACEHOLDER in value or any(_PLACEHOLDER in c.value for c in children if c.tag in ("TYPE", "PLAC", "GIVN", "SURN"))
+        if tag in ("EVEN", "FACT", "OCCU", "RESI", "PROP") and (
+            _PLACEHOLDER in value or any(_PLACEHOLDER in c.value for c in children if c.tag in ("TYPE", "PLAC"))
         ):
             return None
         return _field(tag, value, *children)
@@ -305,6 +388,7 @@ class _Redaction:
         """Withhold family text. Only public marriages and divorces of visible spouses can carry details."""
         self.report.warn("redacted_family")
         links_only = node.xref in self.private_families
+        scrub = self.tree_scrubber.scrub_for(self.links.spouses[node.xref])
         children = []
         for child in node.children:
             if _restricted(child):
@@ -312,6 +396,9 @@ class _Redaction:
                 continue
             if child.tag in _FAMILY_MEMBERS:
                 if pointer := _pointer(child):
+                    if child.tag == "CHIL" and (pointer, node.xref) in self.disproven_hidden_links:
+                        self.report.warn("redacted_link")
+                        continue
                     children.append(_field(child.tag, pointer))
             elif not links_only and child.tag == "SOUR" and (pointer := _pointer(child)):
                 children.append(_field("SOUR", pointer))
@@ -322,7 +409,7 @@ class _Redaction:
                     if _restricted(detail):
                         continue
                     if detail.tag in ("DATE", "PLAC") and not _pointer(detail):
-                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag)))
+                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag, scrub)))
                     elif detail.tag == "SOUR" and (pointer := _pointer(detail)):
                         event.children.append(_field("SOUR", pointer))
                 children.append(event)
@@ -339,15 +426,29 @@ class _Redaction:
             if stub["sex"]:
                 children.append(_field("SEX", stub["sex"]))
             for tag in ("FAMC", "FAMS"):
-                children.extend(_field(tag, ref) for ref in stub[tag.lower()])
+                children.extend(
+                    _field(tag, ref)
+                    for ref in stub[tag.lower()]
+                    if not (tag == "FAMC" and (xref, ref) in self.disproven_hidden_links)
+                )
             return _Node(0, "INDI", xref=xref, children=children)
         if xref in self.private_families or xref in self.with_hidden_children:
             return self._family(node)
         allowed = {"INDI": _PERSON_TAGS, "FAM": _FAMILY_TAGS}.get(node.tag, _SUPPORT_TAGS)
-        stripped = sum(c.tag not in allowed for child in node.children for c in _walk(child))
+        stripped = sum(
+            (c.tag not in allowed or (c.tag == "STAT" and parent.tag != "FAMC"))
+            for child in node.children
+            for parent, c in _walk_pairs(node, child)
+        )
         self.report.warn("stripped_tags", xref, stripped)
-        children = [sub for c in node.children if (sub := self._child(c, node, allowed, direct=True))]
-        value = self._text(node.value, node.tag) if node.tag in ("NOTE", "SNOTE") else ""
+        if node.tag == "INDI":
+            scrub = self.tree_scrubber.scrub_for([xref])
+        elif node.tag == "FAM":
+            scrub = self.tree_scrubber.scrub_for(self.links.spouses[xref])
+        else:
+            scrub = self.tree_scrubber.scrub_shared
+        children = [sub for c in node.children if (sub := self._child(c, node, allowed, scrub, direct=True, parent_tag=node.tag))]
+        value = self._text(node.value, node.tag, scrub) if node.tag in ("NOTE", "SNOTE") else ""
         return _Node(0, node.tag, value, xref, children=children)
 
 
@@ -471,8 +572,73 @@ def _identifiers(records: list[_Node], version: str, redact: bool, report: _Repo
     return remapped
 
 
+def _convert_date_tokens(text: str, version: str) -> str:
+    calendars = _CALENDARS if version == "7.0" else _ESCAPES
+    converted = _CALENDAR_RE.sub(lambda m: m[1] + calendars.get(m[2].upper(), m[2]), text)
+    if version == "7.0":
+        return _BC_551_RE.sub("BCE", converted)
+    return _BCE_70_RE.sub("B.C.", converted)
+
+
+def _is_valid_gedcom7_date(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return True
+    if "/" in stripped or "(" in stripped or ")" in stripped or "@" in stripped:
+        return False
+    if _NON_70_PREFIX_RE.match(stripped):
+        return False
+    return bool(parse_genealogy_date(stripped)["valid"])
+
+
+def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node]]:
+    value = node.value
+    children = list(node.children)
+    if version == "7.0":
+        if not value.strip():
+            return value, children
+        phrase_match = _PHRASE_DATE_RE.fullmatch(value)
+        if phrase_match:
+            phrase = phrase_match.group(1)
+            if not any(c.tag == "PHRASE" for c in children):
+                children.insert(0, _field("PHRASE", phrase))
+            return "", children
+        int_match = _INT_DATE_RE.fullmatch(value)
+        if int_match:
+            date_part = _convert_date_tokens(int_match.group(1).strip(), "7.0")
+            phrase_part = int_match.group(2)
+            if _is_valid_gedcom7_date(date_part):
+                if not any(c.tag == "PHRASE" for c in children):
+                    children.insert(0, _field("PHRASE", phrase_part))
+                return date_part, children
+            if not any(c.tag == "PHRASE" for c in children):
+                children.insert(0, _field("PHRASE", value.strip()))
+            report.warn("calendar" if "@#" in date_part else "date_converted_to_phrase")
+            return "", children
+        converted = _convert_date_tokens(value, "7.0")
+        if _is_valid_gedcom7_date(converted):
+            return converted, children
+        if not any(c.tag == "PHRASE" for c in children):
+            children.insert(0, _field("PHRASE", value.strip()))
+        report.warn("calendar" if "@#" in converted else "date_converted_to_phrase")
+        return "", children
+
+    # Target 5.5.1
+    phrase_nodes = [c for c in children if c.tag == "PHRASE"]
+    kept_children = [c for c in children if c.tag != "PHRASE"]
+    date, separator, phrase = value.partition("(")
+    converted = _convert_date_tokens(date, "5.5.1") + separator + phrase
+    if phrase_nodes:
+        phrase_text = " ".join(c.value.strip() for c in phrase_nodes if c.value.strip())
+        if phrase_text:
+            base = converted.strip()
+            converted = f"INT {base} ({phrase_text})" if base else f"({phrase_text})"
+    return converted, kept_children
+
+
 def _convert(node: _Node, version: str, redact: bool, report: _Report, *, root: bool) -> _Node:
     tag, value = node.tag, node.value
+    raw_children = node.children
     if tag == "NOTE" and version == "7.0" and (root or _pointer(node)):
         tag = "SNOTE"
     elif tag == "SNOTE" and version == "5.5.1":
@@ -484,15 +650,10 @@ def _convert(node: _Node, version: str, redact: bool, report: _Report, *, root: 
     elif tag == "_EXID" and version == "7.0":
         tag = "EXID"
     elif tag in ("DATE", "SDATE"):
-        calendars = _CALENDARS if version == "7.0" else _ESCAPES
-        date, separator, phrase = value.partition("(")
-        date = _CALENDAR_RE.sub(lambda m: m[1] + calendars.get(m[2].upper(), m[2]), date)
-        value = date + separator + phrase
-        if version == "7.0" and "@#" in date:
-            report.warn("calendar")
-    if not node.children and (tag, value) == (node.tag, node.value):
+        value, raw_children = _convert_date(node, version, report)
+    if not raw_children and (tag, value) == (node.tag, node.value):
         return node
-    children = [_convert(c, version, redact, report, root=False) for c in node.children]
+    children = [_convert(c, version, redact, report, root=False) for c in raw_children]
     return replace(node, tag=tag, value=value, children=children)
 
 
@@ -528,19 +689,32 @@ def _line(prefix: str, part: str, continuation: str, version: str) -> Iterator[s
         yield prefix + " " + text
         return
     # Split between complete Unicode characters, doubled at-signs and calendar escapes.
-    pieces: list[str] = []
-    length = len(prefix.encode()) + 1
-    for match in _UNIT_RE.finditer(text):
-        unit = match[0]
-        size = len(unit.encode())
-        if length + size > _LINE_BYTES:
-            yield prefix + (" " + "".join(pieces) if pieces else "")
-            prefix = continuation
-            pieces = []
-            length = len(prefix) + 1
-        pieces.append(unit)
-        length += size
-    yield prefix + " " + "".join(pieces)
+    units = [m[0] for m in _UNIT_RE.finditer(text)]
+    sizes = [len(u.encode()) for u in units]
+    index = 0
+    total = len(units)
+    while index < total:
+        budget = _LINE_BYTES - len(prefix.encode()) - 1
+        end = index
+        used = 0
+        while end < total and used + sizes[end] <= budget:
+            used += sizes[end]
+            end += 1
+        if end < total:
+            # GEDCOM 5.5.1 CONC: avoid ending a line with a space or starting CONC with a space.
+            cut = end
+            while cut > index + 1 and (units[cut - 1] == " " or units[cut] == " "):
+                cut -= 1
+            if cut > index and units[cut - 1] != " " and units[cut] != " ":
+                end = cut
+            elif end == index:
+                yield prefix
+                prefix = continuation
+                continue
+        chunk = "".join(units[index:end])
+        yield prefix + (" " + chunk if chunk else "")
+        prefix = continuation
+        index = end
 
 
 def _lines(node: _Node, level: int, version: str, remapped: dict[str, str]) -> Iterator[str]:

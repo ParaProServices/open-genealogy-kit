@@ -63,13 +63,13 @@ stateDiagram-v2
 ## 5. Non-Negotiable Security & Privacy Controls
 
 1. **Zero Private Family Data in OSS Repo:** Only synthetic/historical fixtures (`tests/fixtures/*.ged`) ever enter tests.
-2. **Offline & Read-Only by Default** — All 18 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
+2. **Offline & Read-Only by Default** — All 19 core MCP tools perform zero network calls and zero writes to user GEDCOM files.
 3. **Fail-Closed Living-Person Privacy** — `redact_living=True` is the default on summaries, searches, traces, diffs and exports.
 4. **Opt-In `--online` Public Archives Only:** Public archive queries are disabled unless the MCP server is explicitly started with `--online`, enforce HTTPS-only allowlisted hostnames, block loopback/private/link-local/RFC1918/ULA IPs (DNS-rebinding safe), cap response size (`<= 2 MiB`), rate-limit per host, and tag all returned data as untrusted external content.
 
 ## 6. Acceptance Criteria (v0.1.0 Prototype -> Release Gate)
 
 - `open-genealogy-kit` implements all core modules + `open-genealogy` CLI with `>= 90%` unit test coverage (100% offline/mocked tests, zero live network calls in CI).
-- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 18 offline tools + `--online` opt-in guard (19 total).
+- `open-genealogy-mcp` passes full MCP `stdio` JSON-RPC round-trip tests (and `--http` Streamable HTTP smoke test) for all 19 offline tools + `--online` opt-in guard (20 total).
 - `scripts/validate_plugin.py` passes strict schema validation across all host manifests + `server.json` + `skills/` with zero version/ID drift.
 - Independent adversarial code, security, and full-history PII audits completed, with all correctness and security findings folded before public release.

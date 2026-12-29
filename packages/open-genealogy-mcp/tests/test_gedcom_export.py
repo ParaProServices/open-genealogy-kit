@@ -118,6 +118,32 @@ def test_null_root_xref_matches_omitted_root_xref():
     assert explicit_null == omitted
 
 
+@pytest.mark.parametrize("version", ["5.5.1", "7.0"])
+def test_kin_names_and_nicknames_scrubbed_via_mcp(version):
+    srv = server.GenealogyMCPServer()
+    input_a = (
+        "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n"
+        "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+        "1 NOTE His daughter Alice lives at 12 Elm Street, Tulsa.\n"
+        "0 @I2@ INDI\n1 NAME Alice /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+        "0 @I3@ INDI\n1 NAME Alice /Marsh/\n1 BIRT\n2 DATE 1880\n1 DEAT Y\n"
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n0 TRLR\n"
+    )
+    input_b = (
+        "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n"
+        "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+        "1 NOTE His son Bill lives at 12 Elm Street, Tulsa.\n"
+        "0 @I2@ INDI\n1 NAME William /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n0 TRLR\n"
+    )
+    out_a = srv.dispatch_tool(TOOL, {"gedcom_text": input_a, "gedcom_version": version})["gedcom"]
+    assert "12 Elm Street" not in out_a and "Tulsa" not in out_a and "His daughter Alice" not in out_a
+    assert "1 NAME Edgar /Quill/" in out_a and "1 NAME Alice /Marsh/" in out_a
+    out_b = srv.dispatch_tool(TOOL, {"gedcom_text": input_b, "gedcom_version": version})["gedcom"]
+    assert "12 Elm Street" not in out_b and "Tulsa" not in out_b and "Bill" not in out_b and "William" not in out_b
+    assert "1 NAME Edgar /Quill/" in out_b
+
+
 def test_unknown_root_is_a_generic_error_and_never_echoes_an_identifier():
     result = call(server.GenealogyMCPServer(), gedcom_text=SYNTHETIC, root_xref="@PrivateUnknown@")
     assert result["isError"] is True and "root_xref" in json.dumps(result)

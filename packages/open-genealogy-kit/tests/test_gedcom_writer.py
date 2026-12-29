@@ -63,15 +63,22 @@ class RetentionTests(unittest.TestCase):
                     self.assertIn("1 GEDC\n2 VERS " + target + "\n", text)
                     parsed = parse_gedcom(text)
                     self.assertEqual(parsed.version, target)
-                    self.assertEqual(parsed.individuals, original.individuals)
+                    if name == "synthetic_family_551.ged" and target == "7.0":
+                        self.assertIn("2 DATE\n3 PHRASE 11 FEB 1871/72\n", text)
+                        self.assertIn("date_converted_to_phrase", {w["code"] for w in report["warnings"]})
+                        for xref, person in original.individuals.items():
+                            if xref != "@I4@":
+                                self.assertEqual(parsed.individuals[xref], person)
+                    else:
+                        self.assertEqual(parsed.individuals, original.individuals)
+                        again = unredacted(text, version)
+                        self.assertEqual(parse_gedcom(again), original)
                     self.assertEqual(parsed.families, original.families)
                     self.assertEqual(parsed.sources, original.sources)
                     self.assertEqual(parsed.warnings, [])
                     self.assertEqual(report["redacted_individuals"], 0)
                     self.assertEqual(report["counts"]["individuals"], len(original.individuals))
                     self.assertEqual(report["counts"]["families"], len(original.families))
-                    again = unredacted(text, version)
-                    self.assertEqual(parse_gedcom(again), original)
                     self.assertEqual(export_gedcom_text(original, gedcom_version=target, redact_living=False), report)
                 export_gedcom_text(original)
                 self.assertEqual(original, before)
@@ -181,7 +188,8 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(warnings["calendar"], 1)
         self.assertEqual(warnings["invalid_structure"], 2)
         self.assertNotIn("Sentinel", json.dumps(result))
-        self.assertIn("2 DATE @#DROMAN@ 1700", unredacted(result["gedcom"], "5.5.1"))
+        self.assertIn("2 DATE\n3 PHRASE @@#DROMAN@ 1700\n", result["gedcom"])
+        self.assertIn("2 DATE (@#DROMAN@ 1700)", unredacted(result["gedcom"], "5.5.1"))
 
 
 class CalendarAndPayloadTests(unittest.TestCase):
@@ -237,7 +245,54 @@ class CalendarAndPayloadTests(unittest.TestCase):
         self.assertIn("2 DATE INT @#DJULIAN@ 1700 (according to Julian Fable)", legacy)
         self.assertIn("2 DATE FROM @#DHEBREW@ 5650 TO @#DGREGORIAN@ 1910", legacy)
         self.assertIn("1 NOTE Julian and Hebrew", legacy)
-        self.assertEqual(parse_gedcom(unredacted(legacy)).individuals, parse_gedcom(text).individuals)
+        modern = unredacted(legacy, "7.0")
+        self.assertIn("2 DATE JULIAN 1700\n3 PHRASE according to Julian Fable\n", modern)
+        self.assertIn("2 DATE FROM HEBREW 5650 TO GREGORIAN 1910\n", modern)
+        self.assertEqual(unredacted(modern, "5.5.1"), legacy)
+
+    def test_551_and_70_date_conversions_bc_int_phrase_and_dual_year(self):
+        source_551 = document(
+            "0 @P@ INDI\n1 NAME Seneca /Example/\n1 DEAT Y\n"
+            "1 BIRT\n2 DATE 15 MAR 44 B.C.\n"
+            "1 RESI\n2 DATE BET 100 B.C. AND 50 B.C.\n"
+            "1 BURI\n2 DATE INT 1880 (from family bible)\n"
+            "1 EVEN\n2 TYPE Flood\n2 DATE (about the time of the flood)\n"
+            "1 CENS\n2 DATE 11 FEB 1731/32"
+        )
+        res70 = export_gedcom_text(parse_gedcom(source_551), gedcom_version="7.0", redact_living=False)
+        text70 = res70["gedcom"]
+        self.assertIn("2 DATE 15 MAR 44 BCE\n", text70)
+        self.assertIn("2 DATE BET 100 BCE AND 50 BCE\n", text70)
+        self.assertIn("2 DATE 1880\n3 PHRASE from family bible\n", text70)
+        self.assertIn("2 DATE\n3 PHRASE about the time of the flood\n", text70)
+        self.assertIn("2 DATE\n3 PHRASE 11 FEB 1731/32\n", text70)
+        warnings = {w["code"]: w["count"] for w in res70["warnings"]}
+        self.assertEqual(warnings["date_converted_to_phrase"], 1)
+
+        text551 = unredacted(text70, "5.5.1")
+        self.assertIn("2 DATE 15 MAR 44 B.C.\n", text551)
+        self.assertIn("2 DATE BET 100 B.C. AND 50 B.C.\n", text551)
+        self.assertIn("2 DATE INT 1880 (from family bible)\n", text551)
+        self.assertIn("2 DATE (about the time of the flood)\n", text551)
+        self.assertIn("2 DATE (11 FEB 1731/32)\n", text551)
+
+    def test_551_conc_never_splits_at_leading_or_trailing_spaces(self):
+        for offset in range(12):
+            prose = "x" * offset + " " + " ".join(f"word{i:03d}" for i in range(90))
+            wrapped = unredacted(document(f"0 @I@ INDI\n1 NOTE {prose}", "7.0"), "5.5.1")
+            lines = wrapped.splitlines()
+            self.assertTrue(all(len(line.encode("utf-8")) <= 248 for line in lines))
+            conc_indices = [i for i, line in enumerate(lines) if line.startswith("2 CONC ")]
+            self.assertGreater(len(conc_indices), 1)
+            for idx in conc_indices:
+                self.assertFalse(lines[idx][len("2 CONC "):].startswith(" "), lines[idx])
+                self.assertFalse(lines[idx - 1].endswith(" "), lines[idx - 1])
+            self.assertEqual(parse_gedcom(wrapped).individuals["@I@"]["notes"], [prose])
+        # Fallback when a run has no non-space boundary (all spaces): still respects byte limit.
+        spaces = "a" + " " * 300 + "b"
+        wrapped_spaces = unredacted(document(f"0 @I@ INDI\n1 NOTE {spaces}", "7.0"), "5.5.1")
+        self.assertTrue(all(len(line.encode("utf-8")) <= 248 for line in wrapped_spaces.splitlines()))
+        self.assertEqual(parse_gedcom(wrapped_spaces).individuals["@I@"]["notes"], [spaces])
 
     def test_impossible_legacy_lines_fail_instead_of_splitting_pointers_or_creating_level_100(self):
         for detail in (
@@ -593,32 +648,113 @@ class RedactionTests(unittest.TestCase):
 
     def test_mixed_case_text_bad_links_and_legacy_email_in_a_modern_file(self):
         tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 RESN locked\n"
-            "1 NOTE The book of alice\n1 ASSO private text\n2 NOTE private text\n"
+            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 RESN locked\n1 FAMS @F@\n"
+            "1 NOTE The book of Alice\n1 ASSO private text\n2 NOTE private text\n"
             "1 ALIA @@LivingAlias@\n2 RELA private text\n1 FACT @L@\n2 TYPE private text\n"
             "1 NOTE Address ordinary@@example.test\n1 NOTE Public\n2 CONT private text\n3 RESN privacy\n"
-            "0 @L@ INDI\n1 NAME Alice /Smith/", "7.0",
+            "0 @L@ INDI\n1 NAME Alice /Smith/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@", "7.0",
         ))
         result = export_gedcom_text(tree)
         text = result["gedcom"]
         for item in ("alice", "private text", "LivingAlias", "example.test", "1 FACT"):
-            self.assertNotIn(item, text)
+            self.assertNotIn(item.casefold(), text.casefold())
         self.assertIn("1 RESN locked", text)
         self.assertIn("1 NOTE Public", text)
 
     def test_free_text_in_dates_and_paths_is_scrubbed_but_a_calendar_is_not_a_name(self):
         tree = parse_gedcom(document(
-            "0 @P@ INDI\n1 NAME Clara /Fable/\n1 DEAT Y\n1 BIRT\n2 DATE JULIAN 5 MAY 1700\n"
-            "1 RESI\n2 DATE INT 1880 (from alice)\n1 NOTE Asked %61lice\n1 NOTE Asked mail%40example.test\n"
+            "0 @P@ INDI\n1 NAME Clara /Fable/\n1 DEAT Y\n1 FAMS @F@\n1 BIRT\n2 DATE JULIAN 5 MAY 1700\n"
+            "1 RESI\n2 DATE INT 1880 (from Alice)\n1 NOTE Asked %41lice\n1 NOTE Asked mail%40example.test\n"
             "1 EXID https://example.test/FamilyOfAlice\n1 OBJE @O@\n0 @O@ OBJE\n1 FILE Photos/ALBUMAlice.jpg\n"
-            "0 @L@ INDI\n1 NAME Alice /Flint/\n0 @J@ INDI\n1 NAME Julian /May/", "7.0"
+            "0 @L@ INDI\n1 NAME Alice /Flint/\n1 FAMC @F@\n0 @F@ FAM\n1 WIFE @P@\n1 CHIL @L@\n"
+            "0 @J@ INDI\n1 NAME Julian /May/", "7.0"
         ))
         for version, calendar in (("7.0", "JULIAN"), ("5.5.1", "@#DJULIAN@")):
             with self.subTest(version=version):
                 result = export_gedcom_text(tree, gedcom_version=version)
                 self.assertIn(f"2 DATE {calendar} 5 MAY 1700", result["gedcom"])
-                for item in ("alice", "%61lice", "example.test", "photos/"):
+                for item in ("alice", "%41lice", "example.test", "photos/"):
                     self.assertNotIn(item, json.dumps(result).casefold())
+
+    def test_input_a_and_b_kin_names_and_nicknames_scrubbed_across_versions_and_shared_records(self):
+        input_a = document(
+            "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+            "1 NOTE His daughter Alice lives at 12 Elm Street, Tulsa.\n1 SOUR @S1@\n"
+            "0 @I2@ INDI\n1 NAME Alice /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+            "0 @I3@ INDI\n1 NAME Alice /Marsh/\n1 BIRT\n2 DATE 1880\n1 DEAT Y\n"
+            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n"
+            "0 @S1@ SOUR\n1 TITL Letters\n1 NOTE His daughter Alice lives at 12 Elm Street, Tulsa."
+        )
+        input_b = document(
+            "0 @I1@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F1@\n"
+            "1 NOTE His son Bill lives at 12 Elm Street, Tulsa.\n1 SOUR @S1@\n"
+            "0 @I2@ INDI\n1 NAME William /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F1@\n"
+            "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n"
+            "0 @S1@ SOUR\n1 TITL Letters\n1 NOTE His son Bill lives at 12 Elm Street, Tulsa."
+        )
+        for label, raw, forbidden in (
+            ("input_a", input_a, ("12 Elm Street", "Tulsa", "His daughter Alice")),
+            ("input_b", input_b, ("12 Elm Street", "Tulsa", "Bill", "William")),
+        ):
+            for version in ("5.5.1", "7.0"):
+                with self.subTest(case=label, version=version):
+                    text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                    for token in forbidden:
+                        self.assertNotIn(token.casefold(), text.casefold(), text)
+                    self.assertIn("1 NAME Edgar /Quill/", text)
+                    if label == "input_a":
+                        self.assertIn("1 NAME Alice /Marsh/", text)
+
+    def test_visible_ancestor_own_name_and_parts_preserved_when_living_namesake_exists(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Mr. John /Smith/ Sr.\n2 NPFX Mr.\n2 GIVN John\n2 SURN Smith\n2 NSFX Sr.\n2 NICK Johnny\n"
+            "2 NOTE Visited living John Smith in 2020\n"
+            "1 BIRT\n2 DATE 1850\n1 DEAT\n2 DATE 1901\n"
+            "0 @L@ INDI\n1 NAME John /Smith/\n1 BIRT\n2 DATE 1995"
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("1 NAME Mr. John /Smith/ Sr.\n", text)
+                self.assertIn("2 GIVN John\n2 SURN Smith\n2 NSFX Sr.\n2 NICK Johnny\n", text)
+                self.assertNotIn("2020", text)
+                self.assertIn("2 NOTE [Living]\n", text)
+
+    def test_living_virginia_baker_does_not_wipe_places_occupations_or_lowercase_prose(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Arthur /Pendleton/\n1 BIRT\n2 DATE 1850\n2 PLAC Richmond, Virginia, USA\n1 DEAT Y\n"
+            "1 OCCU baker\n1 NOTE He worked as a baker.\n1 NOTE worked as a baker\n"
+            "1 PROP PLSS: NE 1/4 Sec 12 T10N R3E in Virginia\n2 DATE 1885\n"
+            "1 EXID https://example.test/VirginiaBaker\n1 OBJE @O@\n"
+            "0 @O@ OBJE\n1 FILE Photos/VirginiaBaker.jpg\n"
+            "0 @L@ INDI\n1 NAME Virginia /Baker/\n1 BIRT\n2 DATE 1995"
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("2 PLAC Richmond, Virginia, USA\n", text)
+                self.assertIn("1 OCCU baker\n", text)
+                self.assertIn("1 NOTE He worked as a baker.\n", text)
+                self.assertIn("1 NOTE worked as a baker\n", text)
+                self.assertIn("1 PROP PLSS: NE 1/4 Sec 12 T10N R3E in Virginia\n", text)
+                self.assertNotIn("VirginiaBaker", text)
+
+    def test_famc_pedi_and_stat_disproven_preserved_for_visible_and_omitted_for_hidden(self):
+        raw = document(
+            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 FAMS @F1@\n"
+            "0 @D@ INDI\n1 NAME Dead /Child/\n1 DEAT Y\n1 FAMC @F1@\n2 PEDI adopted\n2 STAT disproven\n2 NOTE PrivateNote\n"
+            "0 @L1@ INDI\n1 NAME Hidden /Disproven/\n1 BIRT\n2 DATE 2000\n1 FAMC @F1@\n2 STAT disproven\n"
+            "0 @L2@ INDI\n1 NAME Hidden /Real/\n1 BIRT\n2 DATE 2002\n1 FAMC @F1@\n"
+            "0 @F1@ FAM\n1 WIFE @P@\n1 CHIL @D@\n1 CHIL @L1@\n1 CHIL @L2@"
+        )
+        result = export_gedcom_text(parse_gedcom(raw))
+        text = result["gedcom"]
+        self.assertIn("1 FAMC @F1@\n2 PEDI adopted\n2 STAT disproven\n", text)
+        self.assertNotIn("PrivateNote", text)
+        # Disproven hidden child @I3@ (@L1@) has no FAMC @F1@ and no CHIL @I3@ in @F1@.
+        self.assertIn("0 @I3@ INDI\n1 NAME Living\n0 @I4@ INDI\n1 NAME Living\n1 FAMC @F1@\n", text)
+        self.assertIn("0 @F1@ FAM\n1 WIFE @I1@\n1 CHIL @I2@\n1 CHIL @I4@\n", text)
+        self.assert_linked(text)
 
     def test_old_names_and_private_aliases_are_scrubbed_from_other_records_after_edits(self):
         tree = parse_gedcom(document(
