@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -55,6 +54,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.14"] # the oldest and the newest version that the packages name
+        include:
+          # Use the same baseline for every PR. Other runners exercise both packages without tracing.
+          - os: ubuntu-latest
+            python-version: "3.11"
+            coverage: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,9 +72,29 @@ jobs:
           python -m pip install -e packages/open-genealogy-kit
           python -m pip install --no-deps -e packages/open-genealogy-mcp
       - name: Run open-genealogy-kit tests
+        if: ${{ !matrix.coverage }}
         run: pytest packages/open-genealogy-kit/tests -v
       - name: Run open-genealogy-mcp tests
+        if: ${{ !matrix.coverage }}
         run: pytest packages/open-genealogy-mcp/tests -v
+      - name: Install coverage tools
+        id: coverage
+        if: matrix.coverage
+        run: python -m pip install pytest-cov==7.0.0 coverage==7.13.0
+      - name: Test open-genealogy-kit with branch coverage
+        if: matrix.coverage
+        run: >-
+          pytest --cov=open_genealogy --cov-branch --cov-precision=2 --cov-fail-under=90
+          --cov-report=term-missing --cov-report=json:coverage-kit.json packages/open-genealogy-kit/tests -v
+      - name: Test open-genealogy-mcp with branch coverage even if the kit failed
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        run: >-
+          pytest --cov=open_genealogy_mcp --cov-branch --cov-precision=2 --cov-fail-under=90
+          --cov-report=term-missing --cov-report=json:coverage-mcp.json packages/open-genealogy-mcp/tests -v
+      - name: Report coverage and check statements and branches separately
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        shell: bash
+        run: python scripts/check_coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the packages and the .mcpb bundle
         run: |
           python -m build packages/open-genealogy-kit --outdir dist

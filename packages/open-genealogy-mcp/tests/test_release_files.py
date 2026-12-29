@@ -408,6 +408,33 @@ def test_a_downloaded_program_is_checked_before_it_signs_in_as_us():
     assert -1 not in steps and steps == sorted(steps)
 
 
+@pytest.mark.parametrize(
+    ("package", "changed", "expected"),
+    [
+        ("kit", {}, 0),
+        ("mcp", {"percent_branches_covered": 90.001}, 0),
+        ("kit", {"percent_branches_covered": 89.999}, 1),
+        ("mcp", {"percent_statements_covered": 89}, 1),
+        ("kit", {"num_branches": 0}, 1),
+        ("mcp", None, 1),
+    ],
+)
+def test_coverage_requires_both_reports_and_checks_each_score_before_rounding(
+    tmp_path, monkeypatch, capsys, package, changed, expected
+):
+    monkeypatch.chdir(tmp_path)
+    for name in ("kit", "mcp"):
+        totals = {"num_branches": 100, "percent_branches_covered": 90, "percent_statements_covered": 100, "percent_covered": 95}
+        if name == package:
+            if changed is None:
+                continue
+            totals.update(changed)
+        Path(f"coverage-{name}.json").write_text(json.dumps({"totals": totals}), encoding="utf-8")
+    assert load_script("check_coverage").main() == expected
+    summary = capsys.readouterr().out
+    assert "open-genealogy-kit" in summary and "open-genealogy-mcp" in summary
+
+
 def test_ci_runs_the_packages_that_it_built():
     text = workflow("ci")
     for package in ("open-genealogy-kit", NAME):
