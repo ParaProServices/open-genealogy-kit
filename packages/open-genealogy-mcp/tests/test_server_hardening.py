@@ -630,6 +630,27 @@ def test_wrong_options_end_with_a_clear_message(monkeypatch, capsys, argv, hint)
     assert hint in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--on"],
+        ["--o"],
+        ["--ht"],
+        ["--ho", "127.0.0.1"],
+        ["--po", "8765"],
+        ["--allow-non"],
+        ["--allow-d", "."],
+        ["--ver"],
+    ],
+)
+def test_abbreviated_flags_are_rejected(monkeypatch, capsys, argv):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as stop:
+        server.main(argv)
+    assert stop.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
 def test_a_missing_allowed_dir_is_reported(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     assert server.main(["--allowed-dir", str(tmp_path / "no")]) == 0
@@ -641,7 +662,7 @@ def test_descriptions_promise_no_more_than_the_tools_do():
     said = {tool["name"]: tool["description"] for tool in server.build_tool_definitions()}
 
     listed = {entry["id"] for entry in srv.dispatch_tool("archives_list_open", {})["archives"]}
-    assert {"scotlandspeople_uk", "archion_de", "filae_fr"} <= listed  # these sell credits or subscriptions
+    assert {"scotlandspeople_uk", "archion_de", "filae_fr", "ancestry", "myheritage"} <= listed  # these sell credits or subscriptions
     assert "paid sites" in said["archives_list_open"]
 
     wanted = {"surname": "Example", "birth_year": 1847}

@@ -3,7 +3,7 @@
 Open-source, privacy-first genealogy research toolkit, read-only MCP server, and universal multi-agent plugin for **Grok Bot, Muse Code, Claude, ChatGPT / Codex, Antigravity, Gemini CLI, Hermes, OpenClaw, OpenBot, and Cursor**.
 
 - **Zero third-party runtime dependencies** (100% Python 3.11+ standard library across both `open-genealogy-kit` and `open-genealogy-mcp`).
-- **Offline & fail-closed by default**: GEDCOM parsing, validation, 110-year living-person redaction, Genealogical Proof Standard (GPS) evidence checks, Shared cM v4 DNA math, X-DNA inheritance checks, Evidence Explained-style citations, and a catalogue of 58 archives and directories work with **zero network calls**.
+- **Offline & fail-closed by default**: GEDCOM parsing, validation, 110-year living-person redaction, Genealogical Proof Standard (GPS) evidence checks, Shared cM v4 DNA math, X-DNA inheritance checks, Evidence Explained-style citations, and a catalogue of 61 archives and directories work with **zero network calls**.
 - **Opt-in public archives only**: Live HTTPS queries (`archives_query_public`) are not even registered unless `--online` is explicitly passed, enforce SSRF/private-IP guards & rate limits, and hard-block sites whose verified Terms of Service prohibit automation.
 
 ## 1-Minute Install Across Every Bot & Client
@@ -51,7 +51,7 @@ python scripts/install_client.py claude-desktop --dry-run
 | `dna_shared_cm_relationships` | Yes | Offline Shared cM Project v4 relationship ranges, half-relationships, and endogamy warnings |
 | `dna_check_xdna_path` | Yes | Verify biological validity of X-chromosome inheritance paths (no `M -> M` hops) |
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
-| `archives_list_open` | Yes | Browse 58 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (three are paid sites, listed so that nobody automates them) |
+| `archives_list_open` | Yes | Browse 61 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
 | `archives_build_search_urls` | Yes | Generate search links for a name (or the start page where a site has no linkable search), without a network call |
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
 | `research_coverage_summary` | Yes | Summarize negative-search coverage logs across archives and detect duplicate queries or unsearched gaps |
@@ -60,13 +60,13 @@ python scripts/install_client.py claude-desktop --dry-run
 
 All 5 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
 
-## Archive Catalogue (58 Sources, 19 Countries)
+## Archive Catalogue (61 Sources, 19 Countries)
 
 Every entry has a tier (A+ to D; D means that automated access is forbidden or refused), an automation verdict and the date on which its official page was last read (`verified_date`). Trove and FactGrid could not be opened live in the review of 2026-12-25; they keep the date of the check before it and were compared with archived copies of their pages.
 - **US & Five Tribes / Oklahoma**: NARA Catalog AWS S3 bulk + API v2, NARA 1950 Census S3, **Dawes / Five Civilized Tribes NAIDs** (`608958`, `251747`, `617283`, `649436`, `652462`, `650814`, `559520`), **Guion Miller Eastern Cherokee NAIDs** (`301643`, `300330`, `300329`), Library of Congress / Chronicling America, Oklahoma Historical Society Indian Pioneer Histories, Oklahoma Digital Prairie, BLM GLO, WikiTree.
 - **UK, Ireland, Canada & Australia**: UK National Archives Discovery API, Trove (NLA), National Archives of Ireland 1926 Census (CC BY 4.0), Library & Archives Canada Census Exports (CSV files, downloaded by a person), IrishGenealogy.ie (link-out only).
 - **Continental Europe, Global Gazetteers, Latin America, Asia & Africa**: Open Archives / Open Archieven (NL), Riksarkivet (Sweden), Wikidata (CC0), GeoNames (CC BY), Getty Vocabularies TGN/ULAN/AAT (CC0), Who's On First, DBpedia, National Archives of Korea OpenAPI, plus curated discovery links for Mexico AGN, Brazil DIBRARQ, Chile, Japan, India, Singapore, and South Africa.
-- **Strict ToS Compliance**: Sites that forbid or refuse automated access (`FreeBMD`, `FreeCEN`, `FreeREG`, `ScotlandsPeople`, `Portale Antenati`, `Matricula Online`, `Archion`, `Geneanet`, `Filae`, `Ellis Island`) are hard-blocked (`automation_prohibited: true`) and never scraped. FamilySearch and Linkpendium allow links but forbid scraping and bulk copying: the kit only builds links for a person to open.
+- **Strict ToS Compliance**: Sites that forbid or refuse automated access (`FreeBMD`, `FreeCEN`, `FreeREG`, `ScotlandsPeople`, `Portale Antenati`, `Matricula Online`, `Archion`, `Geneanet`, `Filae`, `Ancestry`, `MyHeritage`, `Find a Grave`, `Ellis Island`) are hard-blocked (`automation_prohibited: true`) and never scraped. FamilySearch and Linkpendium allow links but forbid scraping and bulk copying: the kit only builds links for a person to open.
 
 ## Packages & Docs
 

@@ -91,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="open-genealogy",
         description="Zero-dependency genealogy toolkit: GEDCOM, GPS evidence, DNA cM, citations, and open archives.",
+        allow_abbrev=False,
     )
     parser.add_argument("--version", action="version", version=f"open-genealogy {__version__}")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON output")
@@ -98,19 +99,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # parse
-    p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file")
+    p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file", allow_abbrev=False)
     p_parse.add_argument("file", help="Path to .ged file")
     p_parse.add_argument("--no-redact", action="store_true", help="Disable living-person redaction (unsafe for sharing)")
     p_parse.add_argument("--reference-year", type=int, default=None, help="Reference year for 110-year living heuristic")
 
     # validate
-    p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts")
+    p_val = sub.add_parser("validate", help="Audit a GEDCOM file for errors, cycles, and timeline conflicts", allow_abbrev=False)
     p_val.add_argument("file", help="Path to .ged file")
     p_val.add_argument("--no-redact", action="store_true", help="Include living-person dates in validation messages")
     p_val.add_argument("--reference-year", type=int, default=None)
 
     # trace
-    p_trace = sub.add_parser("trace", help="Trace ancestors, descendants, or both from an individual XREF")
+    p_trace = sub.add_parser("trace", help="Trace ancestors, descendants, or both from an individual XREF", allow_abbrev=False)
     p_trace.add_argument("file", help="Path to .ged file")
     p_trace.add_argument("xref", help="Individual XREF, e.g. @I1@")
     p_trace.add_argument("--direction", choices=("ancestors", "descendants", "both"), default="ancestors")
@@ -119,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_trace.add_argument("--reference-year", type=int, default=None)
 
     # search
-    p_search = sub.add_parser("search", help="Search individuals in a GEDCOM file")
+    p_search = sub.add_parser("search", help="Search individuals in a GEDCOM file", allow_abbrev=False)
     p_search.add_argument("file", help="Path to .ged file")
     p_search.add_argument("query", help="Name, Soundex token, place, or year/range")
     p_search.add_argument("--limit", type=int, default=25)
@@ -127,52 +128,52 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--reference-year", type=int, default=None)
 
     # diff
-    p_diff = sub.add_parser("diff", help="Compare two GEDCOM files")
+    p_diff = sub.add_parser("diff", help="Compare two GEDCOM files", allow_abbrev=False)
     p_diff.add_argument("file_a", help="First .ged file")
     p_diff.add_argument("file_b", help="Second .ged file")
     p_diff.add_argument("--no-redact", action="store_true")
     p_diff.add_argument("--reference-year", type=int, default=None)
 
     # date
-    p_date = sub.add_parser("date", help="Parse and normalize a genealogy date string")
+    p_date = sub.add_parser("date", help="Parse and normalize a genealogy date string", allow_abbrev=False)
     p_date.add_argument("raw_date", help="GEDCOM date string, e.g. 'BET 1870 AND 1875'")
 
     # gps
-    p_gps = sub.add_parser("gps", help="Evaluate a JSON GPS evidence ledger file")
+    p_gps = sub.add_parser("gps", help="Evaluate a JSON GPS evidence ledger file", allow_abbrev=False)
     p_gps.add_argument("ledger_json", help="Path to JSON file with subject, assertions, and searches")
 
     # dna
-    p_dna = sub.add_parser("dna", help="Analyze shared autosomal centiMorgans (Shared cM v4)")
+    p_dna = sub.add_parser("dna", help="Analyze shared autosomal centiMorgans (Shared cM v4)", allow_abbrev=False)
     p_dna.add_argument("shared_cm", type=float, help="Shared cM value (>0 to 3750)")
     p_dna.add_argument("--segments", type=int, default=None, help="Optional number of shared segments")
     p_dna.add_argument("--endogamy", action="store_true", help="Flag suspected endogamy / pedigree collapse")
 
     # xdna
-    p_xdna = sub.add_parser("xdna", help="Validate an X-DNA inheritance path (e.g. M F M F)")
+    p_xdna = sub.add_parser("xdna", help="Validate an X-DNA inheritance path (e.g. M F M F)", allow_abbrev=False)
     p_xdna.add_argument("path", nargs="+", help="Sequence of M/F biological sexes from tester to ancestor")
 
     # cite
-    p_cite = sub.add_parser("cite", help="Format an Evidence Explained-style genealogy citation")
+    p_cite = sub.add_parser("cite", help="Format an Evidence Explained-style genealogy citation", allow_abbrev=False)
     p_cite.add_argument("source_type", choices=SUPPORTED_SOURCE_TYPES)
     p_cite.add_argument("--fields-json", required=True, help="JSON object string or path to JSON file of citation fields")
 
     # archives
-    p_arch = sub.add_parser("archives", help="Browse the archive catalog, build search links, or opt-in query")
+    p_arch = sub.add_parser("archives", help="Browse the archive catalog, build search links, or opt-in query", allow_abbrev=False)
     arch_sub = p_arch.add_subparsers(dest="archives_cmd", required=True)
 
-    p_al = arch_sub.add_parser("list", help="List the archives of the catalog")
+    p_al = arch_sub.add_parser("list", help="List the archives of the catalog", allow_abbrev=False)
     p_al.add_argument("--region", default=None)
     p_al.add_argument("--category", default=None)
     p_al.add_argument("--api-only", action="store_true")
 
-    p_au = arch_sub.add_parser("urls", help="Build search links offline")
+    p_au = arch_sub.add_parser("urls", help="Build search links offline", allow_abbrev=False)
     p_au.add_argument("--surname", default="")
     p_au.add_argument("--given-name", default="")
     p_au.add_argument("--birth-year", type=int, default=None)
     p_au.add_argument("--location", default="")
     p_au.add_argument("--region", default=None)
 
-    p_aq = arch_sub.add_parser("query", help="Opt-in online query against an allowlisted API archive")
+    p_aq = arch_sub.add_parser("query", help="Opt-in online query against an allowlisted API archive", allow_abbrev=False)
     p_aq.add_argument("archive_id", help="Archive ID from `archives list --api-only`")
     p_aq.add_argument("--query", default="")
     p_aq.add_argument("--surname", default="")
@@ -182,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_aq.add_argument("--timeout", type=float, default=10.0)
 
     # ahnentafel
-    p_ahn = sub.add_parser("ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker")
+    p_ahn = sub.add_parser("ahnentafel", help="Build a backward-only Ahnentafel ancestor & brick-wall tracker", allow_abbrev=False)
     p_ahn.add_argument("file", help="Path to .ged file")
     p_ahn.add_argument("xref", help="Root individual XREF, e.g. @I1@")
     p_ahn.add_argument("--max-generations", type=int, default=6)
@@ -191,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ahn.add_argument("--reference-year", type=int, default=None)
 
     # export-atlas
-    p_atl = sub.add_parser("export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas")
+    p_atl = sub.add_parser("export-atlas", help="Export a self-contained offline zero-CDN HTML genealogy atlas", allow_abbrev=False)
     p_atl.add_argument("file", help="Path to .ged file")
     p_atl.add_argument("--output", "-o", required=True, help="Output .html file path")
     p_atl.add_argument("--root", default=None, help="Optional root individual XREF for pedigree tab")
@@ -202,30 +203,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_atl.add_argument("--reference-year", type=int, default=None)
 
     # epistemic-check
-    p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file")
+    p_epi = sub.add_parser("epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False)
     p_epi.add_argument("claim_json", help="Path to JSON file containing a claim (and optional verifier_packet)")
 
     # disambiguate-check
-    p_dis = sub.add_parser("disambiguate-check", help="Audit a namesake disambiguation ledger JSON file")
+    p_dis = sub.add_parser("disambiguate-check", help="Audit a namesake disambiguation ledger JSON file", allow_abbrev=False)
     p_dis.add_argument("ledger_json", help="Path to JSON file with candidate_a, candidate_b, ruling, and facts")
 
     # coverage-report
-    p_cov = sub.add_parser("coverage-report", help="Summarize negative-search coverage log JSON file")
+    p_cov = sub.add_parser("coverage-report", help="Summarize negative-search coverage log JSON file", allow_abbrev=False)
     p_cov.add_argument("coverage_json", help="Path to JSON file containing a list of search coverage entries")
 
     # vault-validate
-    p_vault = sub.add_parser("vault-validate", help="Run deterministic post-edit checks on a Markdown genealogy vault")
+    p_vault = sub.add_parser("vault-validate", help="Run deterministic post-edit checks on a Markdown genealogy vault", allow_abbrev=False)
     p_vault.add_argument("vault_dir", help="Path to Markdown vault directory")
     p_vault.add_argument("--reference-year", type=int, default=None)
     p_vault.add_argument("--living-cutoff", type=_living_cutoff, default=111)
 
     # pii-scan
-    p_pii = sub.add_parser("pii-scan", help="Scan a file, directory, .zip/.whl, or .tar.gz for PII and secrets")
+    p_pii = sub.add_parser("pii-scan", help="Scan a file, directory, .zip/.whl, or .tar.gz for PII and secrets", allow_abbrev=False)
     p_pii.add_argument("target", help="File, directory, or archive path to scan")
     p_pii.add_argument("--denylist", action="append", default=[], help="Optional denylisted name/term (repeatable)")
 
     # delta-apply
-    p_del = sub.add_parser("delta-apply", help="Apply an atomic JSON delta patch to a snapshot file with SHA-256 OCC")
+    p_del = sub.add_parser("delta-apply", help="Apply an atomic JSON delta patch to a snapshot file with SHA-256 OCC", allow_abbrev=False)
     p_del.add_argument("snapshot_json", help="Path to the snapshot JSON file; it is updated unless --dry-run is given")
     p_del.add_argument("delta_json", help="Path to delta operations JSON file")
     p_del.add_argument("--expected-revision", default=None)
