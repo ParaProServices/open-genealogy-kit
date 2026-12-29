@@ -6,6 +6,8 @@ All commands default to offline execution and living-person privacy redaction.
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import sys
 import tarfile
@@ -88,6 +90,23 @@ def _print_output(data: Any) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(("id", "name", "region", "category", "automation", "url"))
+    for entry in archives:
+        fields = (
+            entry["id"], entry["name"], entry["region"], "; ".join(entry["categories"]),
+            entry["automation_decision"], entry["homepage"],
+        )
+        writer.writerow("'" + cell if cell.startswith(("=", "+", "-", "@", "\t", "\r")) else cell for cell in fields)
+    # Avoid translating CSV's CRLF a second time on Windows.
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout.buffer.write(output.getvalue().encode("utf-8"))
+    else:
+        sys.stdout.write(output.getvalue())
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="open-genealogy",
@@ -163,6 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     arch_sub = p_arch.add_subparsers(dest="archives_cmd", required=True)
 
     p_al = arch_sub.add_parser("list", help="List the archives of the catalog", allow_abbrev=False)
+    p_al.add_argument("--format", choices=("json", "csv"), default="json", dest="out_format")
     p_al.add_argument("--region", default=None)
     p_al.add_argument("--category", default=None)
     p_al.add_argument("--api-only", action="store_true")
@@ -329,6 +349,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "archives":
             if args.archives_cmd == "list":
                 result = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
+                if args.out_format == "csv":
+                    _print_archive_csv(result["archives"])
+                    return 0
             elif args.archives_cmd == "urls":
                 result = build_archive_search_urls(
                     surname=args.surname,

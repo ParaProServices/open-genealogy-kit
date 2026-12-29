@@ -162,6 +162,13 @@ All 6 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps
 
 ## Archive catalogue
 
+To open the offline directory in a spreadsheet, run
+`open-genealogy archives list --region US --category newspapers --format csv > archives.csv`.
+Omit the filters for the full catalogue. Rows follow catalogue order. The category
+column joins multiple categories with semicolons, automation shows the catalogue
+decision, and url points to the homepage. Formula-like cells get a leading
+apostrophe. The default output remains JSON.
+
 **Coverage (61 Sources, 19 Countries)**
 
 Every entry has a tier (A+ to D; D means that automated access is forbidden or refused), an automation verdict and the date on which its official page was last read (`verified_date`). Trove and FactGrid could not be opened live in the review of 2026-12-25; they keep the date of the check before it and were compared with archived copies of their pages.
