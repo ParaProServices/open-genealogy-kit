@@ -1,7 +1,7 @@
 {
   "catalog_version": "0.3.0",
   "verified_date": "2026-12-24",
-  "description": "Curated catalog of genealogy archives, datasets and directories with terms of use, caching, rate-limit and automation flags. Three are paid sites (tier D).",
+  "description": "Curated catalog of genealogy archives, datasets and directories with terms of use, caching, rate-limit and automation flags. Five are paid sites (tier D).",
   "archives": [
     {
       "id": "loc_chronicling_america",
@@ -1028,6 +1028,97 @@
       "cache_policy": "prohibited",
       "license_tos": "STRICTLY DO NOT AUTOMATE: explicit bot, crawler, and scraping ban",
       "verified_date": "2026-12-25",
+      "automation_decision": "prohibited",
+      "licence_scope": "prohibited"
+    },
+    {
+      "id": "ancestry",
+      "name": "Ancestry (Manual Browser Only)",
+      "region": "GLOBAL",
+      "tier": "D",
+      "categories": [
+        "vital",
+        "census",
+        "trees",
+        "immigration",
+        "military"
+      ],
+      "access_mode": "manual_only",
+      "status": "automation_prohibited",
+      "automation_allowed": false,
+      "automation_prohibited": true,
+      "homepage": "https://www.ancestry.com/",
+      "api_base_url": null,
+      "docs_url": "https://www.ancestry.com/c/legal/termsandconditions",
+      "search_url_template": null,
+      "allowed_hosts": [
+        "www.ancestry.com"
+      ],
+      "auth": "subscription",
+      "rate_limit_rpm": 0,
+      "cache_policy": "prohibited",
+      "license_tos": "STRICTLY DO NOT AUTOMATE: Terms and Conditions §1.3 (effective 2026-05-12) forbid accessing, acquiring, copying, or monitoring any portion of the Services by any manual, automated, or programmatic method that exceeds intended standard human use, and forbid using content to train or fine-tune AI/ML systems",
+      "verified_date": "2026-12-28",
+      "automation_decision": "prohibited",
+      "licence_scope": "prohibited"
+    },
+    {
+      "id": "myheritage",
+      "name": "MyHeritage (Manual Browser Only)",
+      "region": "GLOBAL",
+      "tier": "D",
+      "categories": [
+        "vital",
+        "census",
+        "trees",
+        "historical"
+      ],
+      "access_mode": "manual_only",
+      "status": "automation_prohibited",
+      "automation_allowed": false,
+      "automation_prohibited": true,
+      "homepage": "https://www.myheritage.com/",
+      "api_base_url": null,
+      "docs_url": "https://www.myheritage.com/terms-and-conditions",
+      "search_url_template": null,
+      "allowed_hosts": [
+        "www.myheritage.com"
+      ],
+      "auth": "subscription",
+      "rate_limit_rpm": 0,
+      "cache_policy": "prohibited",
+      "license_tos": "STRICTLY DO NOT AUTOMATE: Terms and Conditions (updated 2026-04-16) forbid AI agents, bots, or automated systems from accessing, scraping, or interacting with the service, and prohibit facilitating account access by any AI Tool or third-party automated interface",
+      "verified_date": "2026-12-28",
+      "automation_decision": "prohibited",
+      "licence_scope": "prohibited"
+    },
+    {
+      "id": "findagrave",
+      "name": "Find a Grave (Manual Browser Only)",
+      "region": "GLOBAL",
+      "tier": "D",
+      "categories": [
+        "cemeteries",
+        "cemetery",
+        "obituaries",
+        "vital"
+      ],
+      "access_mode": "manual_only",
+      "status": "automation_prohibited",
+      "automation_allowed": false,
+      "automation_prohibited": true,
+      "homepage": "https://www.findagrave.com/",
+      "api_base_url": null,
+      "docs_url": "https://www.findagrave.com/robots.txt",
+      "search_url_template": null,
+      "allowed_hosts": [
+        "www.findagrave.com"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 0,
+      "cache_policy": "prohibited",
+      "license_tos": "STRICTLY DO NOT AUTOMATE: robots.txt disallows AI training crawlers and user-initiated AI agents (Claude-User, ChatGPT-User, Perplexity-User, Google-Agent, etc.) as well as /memorial/search; also covered by Ancestry Terms and Conditions §1.3 (effective 2026-05-12) prohibiting automated access exceeding standard human use",
+      "verified_date": "2026-12-28",
       "automation_decision": "prohibited",
       "licence_scope": "prohibited"
     },

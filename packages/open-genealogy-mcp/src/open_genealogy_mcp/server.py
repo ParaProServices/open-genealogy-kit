@@ -1818,6 +1818,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="open-genealogy-mcp",
         description="Read-only, privacy-first MCP server for open-genealogy-kit.",
+        allow_abbrev=False,
     )
     parser.add_argument("--online", action="store_true", help="Enable allowlisted HTTPS public archive queries.")
     parser.add_argument(
