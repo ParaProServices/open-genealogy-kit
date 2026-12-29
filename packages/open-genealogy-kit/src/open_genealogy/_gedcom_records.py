@@ -37,17 +37,29 @@ def _set_value(node: _Node, value: str) -> _Node:
     return replace(node, value=value, escaped_at=False, children=[c for c in node.children if c.tag not in ("CONC", "CONT")])
 
 
-def _set_one(node: _Node, tag: str, value: str) -> None:
-    """Edit the first matching field of a detached record."""
-    for i, child in enumerate(node.children):
-        if child.tag == tag:
-            if value:
-                node.children[i] = _set_value(child, value)
-            else:
-                node.children.pop(i)
-            return
-    if value:
-        node.children.append(_field(tag, value))
+def _set_one(node: _Node, tag: str, value: str, *, first_only: bool = False) -> None:
+    """Edit the effective matching field of a detached record, removing stale duplicates."""
+    matches = [i for i, child in enumerate(node.children) if child.tag == tag]
+    if not matches:
+        if value:
+            node.children.append(_field(tag, value))
+        return
+    if first_only:
+        idx = matches[0]
+        if value:
+            node.children[idx] = _set_value(node.children[idx], value)
+        else:
+            node.children.pop(idx)
+        return
+    if not value:
+        node.children = [child for child in node.children if child.tag != tag]
+        return
+    keep = matches[-1]
+    node.children = [
+        _set_value(child, value) if i == keep else child
+        for i, child in enumerate(node.children)
+        if child.tag != tag or i == keep
+    ]
 
 
 def _citation(source: dict[str, Any]) -> _Node:
@@ -213,7 +225,7 @@ def _name(node: _Node, old: dict[str, Any], current: dict[str, Any]) -> None:
             surname = parsed_surname
     if "/" not in name and (name == old.get("name") or not name or name == f"{given} {surname}".strip()):
         name = f"{given} /{surname}/".strip() if surname else given
-    _set_one(node, "NAME", name)
+    _set_one(node, "NAME", name, first_only=True)
     first = next((c for c in node.children if c.tag == "NAME"), None)
     if first and name:
         for tag, value in (("GIVN", given), ("SURN", surname)):
@@ -309,15 +321,26 @@ def _merge(raw: _Node, old: Any, current: Any) -> _Node:
         fields = {"file": "FILE"}
         if current.get("title") != old.get("title"):
             # Some applications store the title inside the file structure.
-            parent = record
-            for i, child in reversed(list(enumerate(record.children))):
+            # Edit the last matching title holder and strip earlier duplicates so old values cannot resurface.
+            title_val = current.get("title") or ""
+            target_idx = -1
+            for i, child in enumerate(record.children):
+                if child.tag == "TITL" or (child.tag == "FILE" and any(c.tag == "TITL" for c in child.children)):
+                    target_idx = i
+            new_children: list[_Node] = []
+            for i, child in enumerate(record.children):
                 if child.tag == "TITL":
-                    break
-                if child.tag == "FILE" and any(c.tag == "TITL" for c in child.children):
-                    parent = replace(child, children=child.children.copy())
-                    record.children[i] = parent
-                    break
-            _set_one(parent, "TITL", current.get("title") or "")
+                    if i == target_idx and title_val:
+                        new_children.append(_set_value(child, title_val))
+                elif child.tag == "FILE" and any(c.tag == "TITL" for c in child.children):
+                    updated = replace(child, children=child.children.copy())
+                    _set_one(updated, "TITL", title_val if i == target_idx else "")
+                    new_children.append(updated)
+                else:
+                    new_children.append(child)
+            if target_idx == -1 and title_val:
+                new_children.append(_field("TITL", title_val))
+            record.children = new_children
     for key, tag in fields.items():
         if current.get(key) != old.get(key):
             _set_one(record, tag, current.get(key) or "")

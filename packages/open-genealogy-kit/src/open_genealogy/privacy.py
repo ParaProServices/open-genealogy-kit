@@ -1122,17 +1122,27 @@ class _TreeScrubber:
             self.all_hidden_givens.update(forms)
             for word in forms:
                 self.families_with[word] |= links.families_of.get(xref, set())
+        self.withheld_givens: set[str] = set()
         for name in withheld_names:
-            for word in _name_parts(str(name))[0]:
-                self.all_hidden_givens.update(_given_forms(word))
+            given_part = _name_parts(str(name))[0] or _name_words(str(name))
+            for word in given_part:
+                self.withheld_givens.update(_given_forms(word))
+        self.all_hidden_givens.update(self.withheld_givens)
         self.shown_givens: set[str] = set()
         for xref in individuals:
             if xref not in hidden:
                 self.shown_givens.update(self.given_names(xref))
+        self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens
         # Shared SOUR/NOTE/OBJE/REPO records have no single subject: match every hidden
         # person's given-name forms (including nicknames); if a dead person shares that
         # given name, still match after a kin word (e.g. "His daughter Alice", "His son Bill").
         self.shared_relatives = _LivingRelatives(self.all_hidden_givens.__contains__, lambda: self.shown_givens)
+        # For TITL/AUTH/PUBL/ABBR/PLAC and REPO.NAME: a lone given name counts only after a
+        # kin word or when it is a unique withheld_name (confidential alias / renamed / deleted).
+        self.labeled_relatives = _LivingRelatives(
+            self.all_hidden_givens.__contains__,
+            lambda: self.all_hidden_givens - self.unique_withheld_givens,
+        )
 
     def may_have_living_survivors(self, xref: str) -> bool:
         person = self.individuals.get(xref) or {}
@@ -1166,6 +1176,8 @@ class _TreeScrubber:
         families = set().union(*(self.links.families_of.get(xref, ()) for xref in subjects)) if crowd else set()
 
         def is_near(word: str) -> bool:
+            if word in self.unique_withheld_givens:
+                return True
             if word not in self.families_with:
                 return False
             return self._near_any_of(word, families) if crowd else any(self.near_person(word, xref) for xref in subjects)
@@ -1185,6 +1197,10 @@ class _TreeScrubber:
     def scrub_shared(self, text: str) -> str:
         """Scrub a shared supporting record (SOUR/NOTE/OBJE/REPO) without a single subject person."""
         return _without_survivors(self.scrubber.scrub(text, self.shared_relatives))
+
+    def scrub_labeled(self, text: str) -> str:
+        """Scrub TITL/AUTH/PUBL/ABBR/PLAC and REPO.NAME without wiping place-named archives or titles."""
+        return _without_survivors(self.scrubber.scrub(text, self.labeled_relatives))
 
 
 def redact_tree(

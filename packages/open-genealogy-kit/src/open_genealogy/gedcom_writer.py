@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -57,6 +57,8 @@ _PERSON_TAGS = frozenset(
     "TIME AGE CAUS AGNC RESN".split()
 )
 _NAME_PART_TAGS = frozenset({"GIVN", "SURN", "NPFX", "NSFX", "NICK"})
+_LABELED_TAGS = frozenset({"TITL", "AUTH", "PUBL", "ABBR", "PLAC"})
+_SHARED_RECORD_TAGS = frozenset({"NOTE", "SNOTE", "SOUR", "OBJE", "REPO"})
 _VALID_PEDI = frozenset({"adopted", "birth", "foster", "sealing", "other"})
 _VALID_FAMC_STAT = frozenset({"challenged", "disproven", "proven"})
 _FAMILY_TAGS = _PERSON_TAGS | {"HUSB", "WIFE", "CHIL", "MARR", "DIV", "ENGA", "MARB", "MARL", "MARS", "MARC", "ANUL"}
@@ -71,11 +73,27 @@ _CALENDAR_RE = re.compile(
     r"(^\s*(?:(?:ABT|ABOUT|AFT|BEF|BET|CA|CAL|CIRCA|EST|FROM|INT|TO)\s+)?|(?<!\S)(?:AND|TO)\s+)"
     r"(" + _CALENDAR_ESCAPE_551 + r"|JULIAN|FRENCH_R|HEBREW|GREGORIAN)(?!\S)", re.I,
 )
-_BC_551_RE = re.compile(r"\b(?:B\.C\.(?!\w)|BC\b)", re.I)
+_BC_551_RE = re.compile(r"(?:(?<=\d)\s*|\b)(?:B\.?C\.?E\.?|B\.C\.?|BC)(?=$|[\s)])", re.I)
 _BCE_70_RE = re.compile(r"\bBCE\b", re.I)
+_SEPT_RE = re.compile(r"\bSEPT\b", re.I)
+_DUAL_YEAR_TOKEN_RE = re.compile(r"\b(\d{3,4})/(\d{1,4})\b")
 _INT_DATE_RE = re.compile(r"^\s*INT\s+(.+?)\s*\((.*)\)\s*$", re.I | re.S)
 _PHRASE_DATE_RE = re.compile(r"^\s*\((.*)\)\s*$", re.S)
-_NON_70_PREFIX_RE = re.compile(r"^\s*(?:INT|ABOUT|CA|CIRCA)\s+", re.I)
+_QUALIFIED_DATE_PREFIX_RE = re.compile(r"^\s*(?:ABT|ABOUT|AFT|BEF|BET|CA|CAL|CIRCA|EST|FROM|INT|TO)\s+", re.I)
+_G7_GREG_MONTH = r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"
+_G7_HEB_MONTH = r"(?:TSH|CSH|KSL|TVT|SHV|ADR|ADS|NSN|IYR|SVN|TMZ|AAV|ELL)"
+_G7_FR_MONTH = r"(?:VEND|BRUM|FRIM|NIVO|PLUV|VENT|GERM|FLOR|PRAI|MESS|THER|FRUC|COMP)"
+_G7_SINGLE = (
+    rf"(?:(?:(?:GREGORIAN|JULIAN) )?(?:(?:\d{{1,2}} )?{_G7_GREG_MONTH} )?\d{{1,4}}(?: BCE)?"
+    rf"|HEBREW (?:(?:\d{{1,2}} )?{_G7_HEB_MONTH} )?\d{{1,4}}"
+    rf"|FRENCH_R (?:(?:\d{{1,2}} )?{_G7_FR_MONTH} )?\d{{1,4}})"
+)
+_G7_DATE_RE = re.compile(
+    rf"^(?:BET {_G7_SINGLE} AND {_G7_SINGLE}"
+    rf"|FROM {_G7_SINGLE} TO {_G7_SINGLE}"
+    rf"|(?:ABT|CAL|EST|BEF|AFT|FROM|TO) {_G7_SINGLE}"
+    rf"|{_G7_SINGLE})$"
+)
 _AT_RE = re.compile(_CALENDAR_ESCAPE_551 + r"|@", re.I)
 _CALENDAR_ESCAPE_RE = re.compile(_CALENDAR_ESCAPE_551, re.I)
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -260,6 +278,36 @@ class _Redaction:
         self.tree_scrubber = _TreeScrubber(
             people, links, set(self.stubs), year, lifespan, withheld_names=withheld_names
         )
+        # Collect visible people who cite each shared record (directly or transitively).
+        shared_by_xref = {node.xref: node for node in records if node.tag in _SHARED_RECORD_TAGS and node.xref}
+        shared_edges: dict[str, set[str]] = defaultdict(set)
+        self.citers: dict[str, set[str]] = defaultdict(set)
+        for node in records:
+            if not node.xref:
+                continue
+            if node.tag == "INDI" and node.xref in visible:
+                citer_set = {node.xref}
+            elif node.tag == "FAM":
+                citer_set = links.spouses[node.xref] & visible
+            elif node.tag in _SHARED_RECORD_TAGS:
+                for sub in _walk(node):
+                    if sub is not node and (ref := _pointer(sub)) in shared_by_xref:
+                        shared_edges[node.xref].add(ref)
+                continue
+            else:
+                continue
+            if citer_set:
+                for sub in _walk(node):
+                    if sub is not node and (ref := _pointer(sub)) in shared_by_xref:
+                        self.citers[ref].update(citer_set)
+        queue = deque(self.citers.keys())
+        while queue:
+            src = queue.popleft()
+            for dst in shared_edges.get(src, ()):
+                before = len(self.citers[dst])
+                self.citers[dst].update(self.citers[src])
+                if len(self.citers[dst]) > before:
+                    queue.append(dst)
         # Keep unique hidden words solely for camel-case/path-segment scrubbing on FILE and EXID.
         hidden_words = {word for name in withheld_names for word in _name_words(name)}
         shown_words: set[str] = set()
@@ -353,7 +401,7 @@ class _Redaction:
                 self.report.warn("redacted_link")
                 return None
             if pointer in self.stubs or pointer in self.private_families or pointer in self.with_hidden_children:
-                if record.tag == "INDI" and tag == "FAMC" and pointer in self.with_hidden_children and pointer not in self.private_families:
+                if record.tag == "INDI" and tag == "FAMC":
                     kept, removed = self._famc_details(node)
                     if removed:
                         self.report.warn("redacted_link")
@@ -367,7 +415,12 @@ class _Redaction:
         elif preserve_own_name:
             value = node.value
         else:
-            value = self._text(node.value, tag, scrub)
+            field_scrub = (
+                self.tree_scrubber.scrub_labeled
+                if tag in _LABELED_TAGS or (record.tag == "REPO" and tag == "NAME")
+                else scrub
+            )
+            value = self._text(node.value, tag, field_scrub)
         if tag == "RESN":
             value = "locked" if "locked" in value.lower() else ""
         next_in_name = in_name or (record.tag == "INDI" and direct and tag == "NAME")
@@ -409,7 +462,8 @@ class _Redaction:
                     if _restricted(detail):
                         continue
                     if detail.tag in ("DATE", "PLAC") and not _pointer(detail):
-                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag, scrub)))
+                        detail_scrub = self.tree_scrubber.scrub_labeled if detail.tag == "PLAC" else scrub
+                        event.children.append(_field(detail.tag, self._text(detail.value, detail.tag, detail_scrub)))
                     elif detail.tag == "SOUR" and (pointer := _pointer(detail)):
                         event.children.append(_field("SOUR", pointer))
                 children.append(event)
@@ -445,6 +499,12 @@ class _Redaction:
             scrub = self.tree_scrubber.scrub_for([xref])
         elif node.tag == "FAM":
             scrub = self.tree_scrubber.scrub_for(self.links.spouses[xref])
+        elif citers := self.citers.get(xref):
+            citer_scrub = self.tree_scrubber.scrub_for(citers)
+            shared_scrub = self.tree_scrubber.scrub_shared
+
+            def scrub(text: str) -> str:
+                return citer_scrub(shared_scrub(text))
         else:
             scrub = self.tree_scrubber.scrub_shared
         children = [sub for c in node.children if (sub := self._child(c, node, allowed, scrub, direct=True, parent_tag=node.tag))]
@@ -572,11 +632,37 @@ def _identifiers(records: list[_Node], version: str, redact: bool, report: _Repo
     return remapped
 
 
+def _resolve_dual_years(text: str) -> tuple[str, bool]:
+    """Replace valid GEDCOM 5.5.1 dual years (e.g. 1731/32, 1799/00, 1731/1732) with the later year."""
+    changed = False
+
+    def repl(match: re.Match[str]) -> str:
+        nonlocal changed
+        y1_str, suffix = match.group(1), match.group(2)
+        y1 = int(y1_str)
+        if len(suffix) >= len(y1_str):
+            y2 = int(suffix)
+        else:
+            prefix = y1_str[: len(y1_str) - len(suffix)]
+            y2 = int(prefix + suffix)
+            if y2 < y1:
+                y2 += 10 ** len(suffix)
+        if y2 != y1 + 1:
+            return match.group(0)
+        changed = True
+        return str(y2)
+
+    return _DUAL_YEAR_TOKEN_RE.sub(repl, text), changed
+
+
 def _convert_date_tokens(text: str, version: str) -> str:
     calendars = _CALENDARS if version == "7.0" else _ESCAPES
     converted = _CALENDAR_RE.sub(lambda m: m[1] + calendars.get(m[2].upper(), m[2]), text)
     if version == "7.0":
-        return _BC_551_RE.sub("BCE", converted)
+        converted = _BC_551_RE.sub(" BCE", converted)
+        converted = _SEPT_RE.sub("SEP", converted)
+        converted = re.sub(r"\s+", " ", converted).strip()
+        return converted if "@#" in converted else converted.upper()
     return _BCE_70_RE.sub("B.C.", converted)
 
 
@@ -584,56 +670,70 @@ def _is_valid_gedcom7_date(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
         return True
-    if "/" in stripped or "(" in stripped or ")" in stripped or "@" in stripped:
-        return False
-    if _NON_70_PREFIX_RE.match(stripped):
+    if not _G7_DATE_RE.fullmatch(stripped):
         return False
     return bool(parse_genealogy_date(stripped)["valid"])
 
 
-def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node]]:
+def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node], _Node | None]:
     value = node.value
     children = list(node.children)
     if version == "7.0":
         if not value.strip():
-            return value, children
+            return value, children, None
         phrase_match = _PHRASE_DATE_RE.fullmatch(value)
         if phrase_match:
             phrase = phrase_match.group(1)
             if not any(c.tag == "PHRASE" for c in children):
                 children.insert(0, _field("PHRASE", phrase))
-            return "", children
+            return "", children, None
         int_match = _INT_DATE_RE.fullmatch(value)
         if int_match:
             date_part = _convert_date_tokens(int_match.group(1).strip(), "7.0")
+            date_part, dual = _resolve_dual_years(date_part)
             phrase_part = int_match.group(2)
             if _is_valid_gedcom7_date(date_part):
                 if not any(c.tag == "PHRASE" for c in children):
                     children.insert(0, _field("PHRASE", phrase_part))
-                return date_part, children
+                if dual:
+                    report.warn("date_converted_to_phrase")
+                return date_part, children, None
             if not any(c.tag == "PHRASE" for c in children):
                 children.insert(0, _field("PHRASE", value.strip()))
             report.warn("calendar" if "@#" in date_part else "date_converted_to_phrase")
-            return "", children
+            return "", children, None
         converted = _convert_date_tokens(value, "7.0")
-        if _is_valid_gedcom7_date(converted):
-            return converted, children
+        resolved, dual = _resolve_dual_years(converted)
+        if _is_valid_gedcom7_date(resolved):
+            if dual:
+                if not any(c.tag == "PHRASE" for c in children):
+                    children.insert(0, _field("PHRASE", value.strip()))
+                report.warn("date_converted_to_phrase")
+            return resolved, children, None
         if not any(c.tag == "PHRASE" for c in children):
             children.insert(0, _field("PHRASE", value.strip()))
         report.warn("calendar" if "@#" in converted else "date_converted_to_phrase")
-        return "", children
+        return "", children, None
 
     # Target 5.5.1
     phrase_nodes = [c for c in children if c.tag == "PHRASE"]
     kept_children = [c for c in children if c.tag != "PHRASE"]
     date, separator, phrase = value.partition("(")
     converted = _convert_date_tokens(date, "5.5.1") + separator + phrase
+    event_note: _Node | None = None
     if phrase_nodes:
         phrase_text = " ".join(c.value.strip() for c in phrase_nodes if c.value.strip())
         if phrase_text:
             base = converted.strip()
-            converted = f"INT {base} ({phrase_text})" if base else f"({phrase_text})"
-    return converted, kept_children
+            if not base:
+                converted = f"({phrase_text})"
+            elif _QUALIFIED_DATE_PREFIX_RE.match(base):
+                # GEDCOM 5.5.1 INT only takes a plain single date; keep qualified/range DATE and put phrase in NOTE.
+                converted = base
+                event_note = _field("NOTE", phrase_text)
+            else:
+                converted = f"INT {base} ({phrase_text})"
+    return converted, kept_children, event_note
 
 
 def _convert(node: _Node, version: str, redact: bool, report: _Report, *, root: bool) -> _Node:
@@ -650,10 +750,23 @@ def _convert(node: _Node, version: str, redact: bool, report: _Report, *, root: 
     elif tag == "_EXID" and version == "7.0":
         tag = "EXID"
     elif tag in ("DATE", "SDATE"):
-        value, raw_children = _convert_date(node, version, report)
+        value, raw_children, _ = _convert_date(node, version, report)
     if not raw_children and (tag, value) == (node.tag, node.value):
         return node
-    children = [_convert(c, version, redact, report, root=False) for c in raw_children]
+    children: list[_Node] = []
+    for c in raw_children:
+        if c.tag in ("DATE", "SDATE") and version == "5.5.1":
+            d_val, d_children, event_note = _convert_date(c, version, report)
+            converted_date = replace(
+                c,
+                value=d_val,
+                children=[_convert(sub, version, redact, report, root=False) for sub in d_children],
+            )
+            children.append(converted_date)
+            if event_note is not None:
+                children.append(event_note)
+        else:
+            children.append(_convert(c, version, redact, report, root=False))
     return replace(node, tag=tag, value=value, children=children)
 
 
