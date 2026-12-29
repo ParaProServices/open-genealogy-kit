@@ -13,6 +13,7 @@ Use `gedcom_parse_summary`, `gedcom_validate`, `gedcom_trace_lineage`, `gedcom_a
 
 1. Treat user GEDCOM files as strictly read-only until each proposed edit, merge, or relationship link is explicitly approved by the user.
 2. Run `gedcom_validate` first to identify structural errors (broken `@I...@` / `@F...@` pointers, ancestor cycles, birth-after-death, implausible parent ages, duplicate candidates).
+   - Review `land_events` for `PROP` and `RESI` descriptions and attached source counts. Compare `legal_land_description.raw` with the instrument. If MCP reports `raw_left_out`, use `open-genealogy validate TREE.ged` for the full text. Use a value or note starting with `PLSS:` or `Metes and bounds:` to carry a description. Check citations and residence evidence separately. A parcel can identify living people, so review free text before sharing.
 3. Run `gedcom_search_people` (with Soundex/diacritic folding and living-person protection) to locate target individuals or surname clusters, and `genealogy_parse_date` to normalize historical/dual-calendar date strings.
 4. Run `gedcom_trace_lineage` (`direction="ancestors"`) and `gedcom_ahnentafel` with `redact_living=True` to map Ahnentafel slots (`proposed` vs `source_backed`), detect pedigree collapse, and enumerate exact brick-wall leaves.
 5. When reconciling two relatives' exports, run `gedcom_diff_trees` to isolate conflicting dates/places before proposing any edit, and render a living-redacted offline summary via `gedcom_export_atlas`.

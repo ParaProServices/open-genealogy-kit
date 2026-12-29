@@ -1,6 +1,7 @@
 # Interface Contract: `open_genealogy` Core <-> `open_genealogy_mcp` & Multi-Host Plugins
 
 Version: `0.1.1` (2026-12-28).
+The unreleased [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog and bring the server to 18 offline read-only tools.
 Every function of `open_genealogy` that builds a result returns JSON-serializable `dict[str, Any]` (or a dataclass providing `.to_dict()`) so both CLI (`--json`) and MCP tools share one deterministic contract with zero duplicate business logic. Small helpers return a plain value, as printed below.
 
 Section 1 prints every public function with its real signature; arguments after `*` must be named. `test_audit_core_contract.py` compares them with the code.
@@ -16,6 +17,7 @@ Section 1 prints every public function with its real signature; arguments after 
   - A line that cannot be read is dropped with the lines below it and listed in `warnings`.
   - A person, family or source record without an xref, which 7.0 allows, is kept under the made-up id `@LINE<n>@` (`n` is its line).
   - An event has `occurred: true` only when it has a `Y` value, a date or a place. The first event of a kind is the preferred one.
+  - Individual `PROP` and `RESI` and family `RESI` records retain their own citations in `events`. The first explicit legal description in the value or a labelled note adds `legal_land_description`. It has `raw` and `system` (`PLSS` or `metes_and_bounds`). A PLSS transcription can also supply `township` and `range` with directions and an integer `section`. See the [transcription conventions](LAND-RECORDS.md#record-the-event).
   - `restriction` holds the `RESN` value of a person, family, source or event. When other lines are marked private (a name, a note, a picture, the place of an event), the record also has a copy without them under `public`; that copy is what redaction shows.
   - A `FAMC`, `FAMS`, `HUSB`, `WIFE` or `CHIL` line with a text instead of a pointer is left out and listed in `warnings`.
   - A record identifier that is not shaped like an xref -- one holding a space, or longer than 40 characters, or not starting with a letter, a digit or an underscore -- is filed under a made-up name `@X<n>@`, and every pointer to it is renamed with it, so no join is lost and no record is dropped. Whatever stood there would otherwise be the key of that record in every output, the redacted view included, and in a pointer slot it may be free text about a living person. An identifier is a label local to one file, which 5.5.1 states is "not retained in the receiving system", so the rename is not a claim that the file is damaged and a conformant identifier is renamed in silence. Only one the file's own version forbids is also listed in `warnings`, by line number, never by repeating it. Pass an identifier read out of the file itself through `resolve_xref` before using it.
@@ -33,6 +35,7 @@ Section 1 prints every public function with its real signature; arguments after 
   - Checks: broken `XREF` pointers, parent/child cycles (a path of more than 40 people shows the first and last 20 and says how many are left out), impossible ages (birth after death, parent younger than 12 or older than 70/90 at child birth, death before marriage, age > 120), duplicate `INDI` candidates (one issue for each group with the same surname, a similar given name and birth years that follow each other by at most 2), people without any source (single facts are not checked), and missing vital dates (living-redacted by default).
   - An open date (`BEF`, `AFT`) is an error only when no reading of it is possible. Parser warnings are repeated as `parse_warning`, and a file without any record is an error (`no_records`).
   - Returns `{"ok": bool, "summary": {"individuals": int, "families": int, "sources": int, "errors": int, "warnings": int}, "issues": list[{"severity", "code", "xref", "message"}]}`.
+  - When there are visible legal descriptions, `land_events` lists their `xref`, `tag`, `legal_land_description` and `source_count`. This count measures attached citations. Check `issues` for broken pointers. MCP applies `limit` and `offset` to this list too and returns `land_events_not_shown`. If a transcription is too long for the page, MCP replaces `raw` with `raw_left_out`. Use `open-genealogy validate TREE.ged` for the full text.
 - `trace_lineage(tree: GedcomTree, xref: str, direction: str = "ancestors", max_generations: int = 8, redact_living: bool = True, reference_year: int | None = None, *, max_nodes: int = 4096) -> dict[str, Any]`
   - Returns pedigree / descendant graph + Ahnentafel numbering (for ancestors), brick-wall leaves (ancestors with missing parents), and generation summary.
 - `search_people(tree: GedcomTree, query: str, limit: int = 25, redact_living: bool = True, reference_year: int | None = None) -> dict[str, Any]`
@@ -108,7 +111,7 @@ Section 1 prints every public function with its real signature; arguments after 
     | `census` | `year`, `country`, `state`, `county`, `household`, `page_or_sheet`, `repository` (older name: `provider`) | `schedule`, `township`, `enumeration_district`, `dwelling_family` |
     | `vital` | `record_type`, `subject`, `date`, `place`, `repository` | `certificate_number` |
     | `probate` | `decedent`, `court`, `county_state`, `date`, `volume_or_packet`, `repository` | |
-    | `land` | `grantor_or_patentee`, `record_type`, `county_state`, `date`, `book_page_or_patent_no`, `repository` | `grantee` |
+    | `land` | `grantor_or_patentee`, `record_type`, `county_state`, `date`, `book_page_or_patent_no`, `repository` | `grantee`, `land_office`, `certificate_number`, `legal_land_description`, `authority` |
     | `military` | `soldier`, `conflict_or_unit`, `record_type`, `series`, `repository` | `file_number` |
     | `dawes_roll` | `enrollee`, `nation`, `roll_category`, `census_card`, `repository` (or `nara_publication`); `roll_number` for the final roll | `record_type`: `final roll` (default), `enrollment card` or `application`; `series` takes the place of the film's title |
     | `newspaper` | `article_title`, `newspaper`, `city_state`, `date`, `page_column` | |
@@ -116,6 +119,7 @@ Section 1 prints every public function with its real signature; arguments after 
     | `church` | `event_type`, `subject`, `church_name`, `place`, `date`, `repository` | `register_title`, `page_or_entry` |
     | `online_database` | `database_title`, `website`, `url`, `access_date`, `entry_detail` | `original_source` |
   - All types except `online_database` also take `series`, `record_group` and `repository`. For a digital image give `website`, `url` and `access_date` together; `repository` is then what the website cites. For an index entry or abstract use `online_database`; its `original_source` is what the website cites.
+  - The land patent stub uses `document_type`, `issue_date` and `accession_number` in place of `record_type`, `date` and `book_page_or_patent_no` respectively. The original names take precedence when filled. Give the bare accession number. The formatter labels it separately from the certificate number.
   - Returns `{"source_type": str, "footnote": str, "short_note": str, "bibliography": str, "missing_fields": list[str], "unused_fields": list[str]}`.
 
 ### `ahnentafel.py` & `atlas.py`
@@ -137,6 +141,12 @@ Section 1 prints every public function with its real signature; arguments after 
   - Opt-in (`allow_online=True` required; otherwise returns deterministic error without network I/O).
   - SSRF-hardened: HTTPS-only, allowlisted archive hostnames only, DNS resolution check rejecting loopback/private/link-local/RFC1918/IPv6-ULA, per-host rate limiter, response byte cap (<=2 MiB), wraps returned text with untrusted-external-content metadata.
 - `region` and `category` are words of the catalogue. An unknown one is a `ValueError` that names the known ones. A country brings the archives of its states, a state those of its country; `GLOBAL` archives always come along.
+
+### `land_records.py`
+- `build_land_search_links(surname: str, given_name: str = "", state: str = "", county: str = "", *, township: str = "", range: str = "", section: int | None = None, meridian: str = "", date_from: str = "", date_to: str = "", nation: str = "", dawes_roll: str = "") -> dict[str, Any]`
+  - `open-genealogy land` and `land_search_links` share this offline planner. The CLI uses hyphens in place of underscores. The returned `query` contains the normalized GLO filters, `urls` the patent links and their `uses`, and `guidance` the next steps. `land_entry_files` links to NARA's instructions and order form. `county_deeds` contains matching county sources with `region`, `county`, `guidance` and a separate `guide_url` when available. An empty list says only that the catalog has no matching entry.
+  - For Oklahoma or an explicit Five Tribes search, `allotments` gives the `nation` and `dawes_roll` inputs, index and collection links and guidance. Never infer a person's enrollment from a geographic search.
+  - `citation_stub` is the argument object for `format_citation(**stub)` or `citation_format`. `citation_draft` shows the unfilled result. No terms are copied into a source citation. The [worked example](LAND-RECORDS.md) shows how to fill it.
 
 ### `epistemic.py`
 Each JSON object has a fixed set of fields. Another name is refused, and the message lists the right ones: a `ValueError`, or in an operation of a delta the issue `unknown_field`, and then nothing is applied. Skipped in silence, `disagreements` for `discrepancies` let a disputed claim pass. Remarks go into `notes`, which claims, verifier packets, namesake entries, their candidates and search logs may have.
@@ -225,6 +235,7 @@ The following keys identify each result. See the module descriptions above for t
 | `dna` | `shared_cm`, `candidate_count`, `candidates`, `probability_buckets`, `warnings` |
 | `xdna` | `possible`, `blocked_hop_count`, `blocked_hops`, `explanation` |
 | `cite` | `footnote`, `short_note`, `bibliography`, `missing_fields`, `unused_fields` |
+| `land` | `query`, `urls`, `guidance`, `citation_stub`, `citation_draft`, `county_deeds`, `land_entry_files` |
 | `archives list` | `count`, `archives`, `filters` |
 | `archives urls` | `count`, `urls`, `query` |
 | `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
@@ -257,7 +268,8 @@ Every tool is read-only (`readOnlyHint: true`):
 15. `epistemic_audit_claim` (offline; claim, blind_verify, disambiguate)
 16. `research_coverage_summary` (offline; negative-search coverage & duplicate/gap check)
 17. `vault_validate_markdown` (offline, `stdio` only; deterministic post-edit Markdown vault validator)
-18. `archives_query_public` (only registered/enabled when started with `--online`)
+18. `land_search_links` (offline, new since 0.1.1)
+19. `archives_query_public` (only registered/enabled when started with `--online`)
 
 ## 3. Packaging & Cross-Host Guarantees
 - For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.

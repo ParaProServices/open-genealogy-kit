@@ -2,7 +2,7 @@
 
 Pure Python 3.11+ stdlib implementation of MCP JSON-RPC 2.0. Protocol versions 2025-11-25, 2025-06-18,
 2025-03-26 and 2024-11-05 (with an `initialize` handshake) and 2026-07-28 (without one):
-- 17 offline read-only tools (zero network I/O, living-person redaction enabled by default).
+- 18 offline read-only tools (zero network I/O, living-person redaction enabled by default).
 - 1 opt-in public-archive query tool (`archives_query_public`) registered ONLY when `--online`
   is explicitly passed at server startup.
 - Exposes bundled Agent Skills over MCP resources (`skill://<name>/SKILL.md`).
@@ -170,12 +170,26 @@ _REGION: dict[str, Any] = {
     "type": "string",
     "description": "Code in the catalogue: a country such as US, UK or DE, or a state such as US-OK. Worldwide archives always come along.",
 }
+LAND_FIELDS = {
+    "surname": "Surname to look for in the GLO name field.",
+    "given_name": "Given name to include with the surname.",
+    "state": "Two-letter US state code, e.g. OK. Required for county and PLSS filters.",
+    "county": "County name as listed in GLO.",
+    "township": "PLSS township with direction, e.g. 10N or 0100N.",
+    "range": "PLSS range with direction, e.g. 3E or 0030E.",
+    "meridian": "Two-digit GLO meridian code.",
+    "date_from": "First date, YYYY or YYYY-MM-DD.",
+    "date_to": "Last date, YYYY or YYYY-MM-DD.",
+    "nation": "For the Oklahoma Dawes index, Cherokee, Chickasaw, Choctaw, Creek or Seminole.",
+    "dawes_roll": "Approved Dawes enrollment number for a Five Tribes land allotment jacket.",
+}
 # source_type: the fields a citation needs [and further ones it can use]
 CITATION_FIELDS = {
     "census": "year, country, state, county, household, page_or_sheet, repository [schedule, township, enumeration_district, dwelling_family]",
     "vital": "record_type, subject, date, place, repository [certificate_number]",
     "probate": "decedent, court, county_state, date, volume_or_packet, repository",
-    "land": "grantor_or_patentee, record_type, county_state, date, book_page_or_patent_no, repository [grantee]",
+    "land": "grantor_or_patentee, record_type, county_state, date, book_page_or_patent_no, repository "
+    "[grantee, land_office, certificate_number, legal_land_description, authority]",
     "military": "soldier, conflict_or_unit, record_type, series, repository [file_number]",
     "dawes_roll": "enrollee, nation, roll_category, roll_number, census_card, repository [record_type]",
     "newspaper": "article_title, newspaper, city_state, date, page_column",
@@ -262,6 +276,7 @@ def _to_wire(message: Any) -> bytes:
 
 def _load_core() -> dict[str, Any]:
     """Import open_genealogy core modules lazily so schema inspection works cleanly."""
+    import open_genealogy
     from open_genealogy import ahnentafel, archives, atlas, citations, dna, epistemic, gedcom, gps, privacy, vault_validator
 
     return {
@@ -270,6 +285,8 @@ def _load_core() -> dict[str, Any]:
         "gps": gps,
         "dna": dna,
         "citations": citations,
+        # A previously installed 0.1.1 kit still supports the other tools.
+        "land_records": getattr(open_genealogy, "land_records", None),
         "archives": archives,
         "ahnentafel": ahnentafel,
         "atlas": atlas,
@@ -312,6 +329,20 @@ def _shorten_issues(report: dict[str, Any], part: slice) -> dict[str, Any]:
     for issue in sorted(found, key=lambda issue: issue["severity"] != "error"):
         by_code.setdefault(issue["code"], []).append(issue)
     shown = [issue for issues in by_code.values() for issue in issues[part]]
+    if events := report.get("land_events"):
+        page = events[part]
+        remaining = MAX_PAGE_CHARS - len(json.dumps(shown, indent=2))
+        for i, event in enumerate(page):
+            # A single continued note can be longer than a chat app's entire reply.
+            size = len(json.dumps(event, indent=2))
+            if size > remaining:
+                desc = dict(event["legal_land_description"])
+                desc.pop("raw")
+                desc["raw_left_out"] = "For the full transcription use open-genealogy validate TREE.ged."
+                page[i] = {**event, "legal_land_description": desc}
+                size = len(json.dumps(page[i], indent=2))
+            remaining -= size
+        report = {**report, "land_events": page, "land_events_not_shown": len(events) - len(page)}
     return {
         **report,
         "issue_counts": {code: len(issues) for code, issues in by_code.items()},
@@ -585,7 +616,7 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
         {
             "name": "gedcom_validate",
             "title": "Check a family tree for errors",
-            "description": "Validate GEDCOM structure, XREFs, parent/child cycles, impossible ages/dates, duplicate candidates, and people without any source (offline, read-only, living-redacted by default).",
+            "description": "Validate GEDCOM structure, XREFs, parent/child cycles, impossible ages/dates, duplicate candidates, and people without any source. Includes land_events for legal descriptions on PROP and RESI (offline, read-only, living-redacted by default).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -593,7 +624,7 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                     "gedcom_path": {"type": "string"},
                     "redact_living": {"type": "boolean", "default": True},
                     "reference_year": {"type": "integer", "minimum": 1800, "maximum": 2200},
-                    **_list_part("issues of each code"),
+                    **_list_part("issues of each code and land events"),
                 },
                 "additionalProperties": False,
             },
@@ -789,12 +820,26 @@ def build_tool_definitions(allow_online: bool = False) -> list[dict[str, Any]]:
                         "description": "Details of the source; those in brackets are optional. "
                         + "; ".join(f"{kind}: {fields}" for kind, fields in CITATION_FIELDS.items())
                         + ". Every type but online_database can also use series, record_group, repository, website, url, access_date. "
+                        "For a patent use document_type, issue_date and accession_number in place of record_type, date and book_page_or_patent_no. "
                         "For a digital image give website, url and access_date together. observed: who read the marker, and when. "
                         "record_type of a dawes_roll: final roll, enrollment card or application.",
                     },
                 },
                 "additionalProperties": False,
             },
+            "annotations": _offline_annotations(),
+        },
+        {
+            "name": "land_search_links",
+            "title": "Find US land records",
+            "description": "Build offline links to BLM GLO patents and county deeds, with NARA entry file guidance and Oklahoma allotment leads. Fill the blank citation_stub from the record before calling citation_format. No records are fetched.",
+            "inputSchema": _object(
+                {
+                    **{key: {"type": "string", "maxLength": MAX_QUERY_CHARS, "description": desc} for key, desc in LAND_FIELDS.items()},
+                    "section": {"type": "integer", "minimum": 1, "maximum": 36, "description": "PLSS section. Requires township and range."},
+                },
+                required=["surname"],
+            ),
             "annotations": _offline_annotations(),
         },
         {
@@ -1248,6 +1293,24 @@ class GenealogyMCPServer:
             fields = {key: _check_value(value, _TEXT, f"fields.{key}") for key, value in fields.items()}
             return self.core["citations"].format_citation(source_type=source_type, fields=fields)
 
+        if name == "land_search_links":
+            _check_allowed_keys(args, {*LAND_FIELDS, "section"})
+            if "surname" not in args:
+                raise InvalidToolParamsError("Missing required parameter: 'surname'.")
+            filters = {}
+            for key in LAND_FIELDS:
+                if key in args:
+                    value = _require_str(args[key], key, allow_empty=key != "surname")
+                    if len(value) > MAX_QUERY_CHARS:
+                        raise InvalidToolParamsError(f"'{key}' must be at most {MAX_QUERY_CHARS} characters.")
+                    filters[key] = value
+            if "section" in args:
+                filters["section"] = _require_int(args["section"], "section", 1, 36)
+            land = self.core["land_records"]
+            if land is None:
+                raise ValueError("land_search_links requires an open-genealogy-kit build with land records support.")
+            return land.build_land_search_links(**filters)
+
         if name == "archives_list_open":
             _check_allowed_keys(args, {"region", "category", "api_only"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
@@ -1451,6 +1514,9 @@ class GenealogyMCPServer:
         try:
             payload = self.dispatch_tool(name, arguments)
             text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+            # Clients that receive both text and structuredContent get the entire catalog twice.
+            if name == "archives_list_open" and len(text) > MAX_PAGE_CHARS:
+                text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         except UnknownToolError as exc:
             raise _RpcError(-32602, str(exc)) from exc
         except InvalidToolParamsError as exc:
