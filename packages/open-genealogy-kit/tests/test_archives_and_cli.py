@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
 import re
@@ -314,6 +315,42 @@ class TestCatalogueFacts(unittest.TestCase):
         blocked = {entry["name"].split(" — ")[0].split(" (")[0].split(" / ")[0] for entry in self.by_id.values() if entry["automation_prohibited"]}
         line = next(line for line in text.splitlines() if "Strict ToS Compliance" in line)
         self.assertEqual(set(re.findall(r"`([^`:]+)`", line)), blocked)
+
+
+class TestArchiveCsv(unittest.TestCase):
+    def test_filtered_csv_follows_catalogue_order(self):
+        output = io.StringIO(newline="")
+        with redirect_stdout(output):
+            code = cli_main(["archives", "list", "--region", "US", "--category", "newspapers", "--format", "csv"])
+        self.assertEqual(code, 0)
+        self.assertTrue(output.getvalue().startswith("id,name,region,category,automation,url\r\n"))
+        rows = list(csv.reader(io.StringIO(output.getvalue())))[1:]
+        expected = list_open_archives(region="US", category="newspapers")["archives"]
+        self.assertTrue(expected)
+        self.assertEqual([row[0] for row in rows], [entry["id"] for entry in expected])
+        self.assertEqual(rows[0][3:], [
+            "; ".join(expected[0]["categories"]), expected[0]["automation_decision"], expected[0]["homepage"]
+        ])
+
+    def test_json_wins_over_csv_and_other_commands_refuse_csv(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(cli_main(["archives", "list", "--region", "US", "--format", "csv", "--json"]), 0)
+        self.assertEqual(json.loads(output.getvalue()), list_open_archives(region="US"))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            cli_main(["archives", "urls", "--surname", "Alder", "--format", "csv"])
+        self.assertEqual(refused.exception.code, 2)
+
+    def test_csv_quotes_fields_and_neutralizes_formula_prefixes(self):
+        from unittest.mock import patch
+
+        values = ["=1", '+a, "b"', "\n=1", "@name", "\tvalue", "\rvalue"]
+        entry = dict(zip(("id", "name", "region", "automation_decision", "homepage"), values[:3] + values[4:], strict=True))
+        entry["categories"] = [values[3]]
+        output = io.StringIO(newline="")
+        with patch("open_genealogy.cli.list_open_archives", return_value={"archives": [entry]}), redirect_stdout(output):
+            self.assertEqual(cli_main(["archives", "list", "--format", "csv"]), 0)
+        self.assertEqual(list(csv.reader(io.StringIO(output.getvalue())))[1:], [["'" + value for value in values]])
 
 
 class TestCliEndToEnd(unittest.TestCase):

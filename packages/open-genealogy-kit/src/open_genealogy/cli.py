@@ -6,7 +6,9 @@ All commands default to offline execution and living-person privacy redaction.
 from __future__ import annotations
 
 import argparse
+import csv
 import heapq
+import io
 import json
 import os
 import sqlite3
@@ -282,6 +284,23 @@ def _text_lines(value: Any, indent: str = "") -> Iterator[str]:
         yield indent + _text_value(value)
 
 
+def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(("id", "name", "region", "category", "automation", "url"))
+    for entry in archives:
+        fields = (
+            entry["id"], entry["name"], entry["region"], "; ".join(entry["categories"]),
+            entry["automation_decision"], entry["homepage"],
+        )
+        writer.writerow("'" + cell if cell.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else cell for cell in fields)
+    # Avoid translating CSV's CRLF a second time on Windows.
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout.buffer.write(output.getvalue().encode("utf-8"))
+    else:
+        sys.stdout.write(output.getvalue())
+
+
 def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:
     cmd = args.workspace_cmd
     if cmd == "init":
@@ -313,6 +332,8 @@ def _print_output(data: dict[str, Any], args: argparse.Namespace) -> None:
         print(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
     elif args.out_format == "text":
         print("\n".join(_text_lines(data)))
+    elif args.out_format == "csv":
+        _print_archive_csv(data["archives"])
     elif args.out_format == "markdown":
         print(render_ahnentafel_markdown(data), end="")
         if count := data.get("parser_warning_count"):
@@ -524,9 +545,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
         command.add_argument("--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)")
     for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
-        formats = ("json", "text", "markdown") if command is p_ahn else ("json", "text")
+        extra = {p_ahn: ("markdown",), p_al: ("csv",)}.get(command, ())
         command.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format")
-        command.add_argument("--format", choices=formats, dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
+        command.add_argument("--format", choices=("json", "text", *extra), dest="out_format", default=argparse.SUPPRESS, help="Output format (default: json)")
     return parser
 
 
