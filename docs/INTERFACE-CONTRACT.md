@@ -235,6 +235,7 @@ The following keys identify each result. See the module descriptions above for t
 | `dna` | `shared_cm`, `candidate_count`, `candidates`, `probability_buckets`, `warnings` |
 | `xdna` | `possible`, `blocked_hop_count`, `blocked_hops`, `explanation` |
 | `cite` | `footnote`, `short_note`, `bibliography`, `missing_fields`, `unused_fields` |
+| `land` | `query`, `urls`, `guidance`, `citation_stub`, `citation_draft`, `county_deeds`, `land_entry_files` |
 | `archives list` | `count`, `archives`, `filters` |
 | `archives urls` | `count`, `urls`, `query` |
 | `archives query` | `ok`, `archive_id`, and `records` or a structured `error` with `code` and `message`. A refused query (including `online_disabled`) is a completed report on stdout with exit 0. |
