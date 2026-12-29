@@ -10,6 +10,14 @@ Read-only, offline-first Model Context Protocol (MCP) server for [`open-genealog
 
 ## Quickstart
 
+For a persistent installation of both `open-genealogy-mcp` and `open-genealogy`, choose one command.
+
+- `pipx install --include-deps open-genealogy-mcp`
+- `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`
+- `python -m pip install open-genealogy-mcp` in an active virtual environment
+
+Run `open-genealogy doctor` to check both packages, the bundled data and an offline MCP startup. Try `open-genealogy demo` for a synthetic audit and a redacted HTML atlas. For a single run with pipx, use `pipx run --spec open-genealogy-mcp open-genealogy demo`.
+
 ```bash
 # Offline default (zero network egress, 17 read-only tools + 5 Agent Skills)
 uvx open-genealogy-mcp

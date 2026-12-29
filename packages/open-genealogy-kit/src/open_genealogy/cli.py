@@ -12,6 +12,7 @@ import os
 import stat
 import sys
 import tarfile
+import tempfile
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
@@ -19,9 +20,10 @@ from pathlib import Path
 from typing import Any, Never
 
 from . import __version__
+from ._installation import _doctor, _read_sample
 from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
 from .archives import build_archive_search_urls, list_open_archives, query_open_archive
-from .atlas import export_atlas_html
+from .atlas import build_atlas_payload, export_atlas_html, render_atlas_html
 from .citations import SUPPORTED_SOURCE_TYPES, format_citation
 from .dna import analyze_shared_cm, check_xdna_inheritance
 from .epistemic import (
@@ -205,6 +207,36 @@ def _audit(tree: GedcomTree, file: str, *, redact_living: bool = True, reference
     }
 
 
+def _demo(output_dir: Path | None) -> dict[str, Any]:
+    raw, tree = _read_sample()
+    payload = build_atlas_payload(tree, title="Open Genealogy Kit — Synthetic Family Atlas")
+    html = render_atlas_html(payload)
+    if output_dir is None:
+        directory = Path(tempfile.mkdtemp(prefix="open-genealogy-demo-", dir=Path.cwd()))
+    else:
+        directory = output_dir.absolute()
+        directory.mkdir(parents=True, exist_ok=True)
+    sample = directory / "sample.ged"
+    atlas = directory / "atlas.html"
+    for path in (sample, atlas):
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Refusing to replace {path}. Choose another --output-dir.")
+    # Keep the sample available for follow-up commands, even after a temporary uvx install.
+    with sample.open("xb") as stream:
+        stream.write(raw)
+    with atlas.open("x", encoding="utf-8") as page:
+        page.write(html)
+    return {
+        "ok": True,
+        "output_dir": str(directory),
+        "sample_path": str(sample),
+        "output_path": str(atlas),
+        "bytes_written": atlas.stat().st_size,
+        "redact_living": payload["redact_living"],
+        "audit": _audit(tree, str(sample)),
+    }
+
+
 def _found_a_problem(command: str, result: dict[str, Any]) -> bool:
     """What ``--strict`` turns into exit code 3."""
     if command == "pii-scan":
@@ -271,6 +303,10 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     parser.set_defaults(as_json=False, out_format="json")
 
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_demo = sub.add_parser("demo", help="Audit a bundled synthetic tree and write an offline HTML atlas", allow_abbrev=False)
+    p_demo.add_argument("-o", "--output-dir", type=Path, help="Destination (default: new open-genealogy-demo-* directory here)")
+    sub.add_parser("doctor", help="Check Python, installed packages, bundled data, and optional MCP startup offline", allow_abbrev=False)
 
     # parse
     p_parse = sub.add_parser("parse", help="Parse a GEDCOM 5.5.1/7.0 file", allow_abbrev=False)
@@ -433,7 +469,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.command == "diff" and Path(args.file).samefile(args.file_b):
                 raise ValueError("The only .ged file is the comparison file. Supply two different paths.")
 
-        if args.command == "parse":
+        if args.command == "demo":
+            result = _demo(args.output_dir)
+        elif args.command == "doctor":
+            result = _doctor()
+        elif args.command == "parse":
             tree = _load_tree(args.file)
             result = tree.to_dict() if args.no_redact else redact_tree(tree, reference_year=args.reference_year)
         elif args.command == "validate":
@@ -594,7 +634,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
         return 1
 
-    if args.command in ("trace", "delta-apply") and result.get("ok") is False:
+    if args.command in ("trace", "delta-apply", "doctor") and result.get("ok") is False:
         if args.command == "delta-apply":
             result.setdefault("error", "Delta could not be applied")
         print(json.dumps(result), file=sys.stderr)

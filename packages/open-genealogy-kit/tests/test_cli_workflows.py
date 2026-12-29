@@ -3,13 +3,15 @@
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from open_genealogy import cli
+from open_genealogy import __version__, _installation, cli
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TREE = str(FIXTURES / "synthetic_family_551.ged")
@@ -52,6 +54,8 @@ class CliWorkflows(unittest.TestCase):
         }.items():
             Path(filename).write_text(json.dumps(value), encoding="utf-8")
         cases = {
+            "demo": (["--output-dir", "demo"], "audit"),
+            "doctor": ([], "mcp_startup"),
             "parse": ([TREE], "individuals"),
             "validate": ([TREE], "issues"),
             "audit": ([TREE], "brick_walls"),
@@ -238,3 +242,87 @@ class CliWorkflows(unittest.TestCase):
                 result = json.loads(self.invoke(command, "--json", "--strict", status=3))
                 self.assertEqual(result["parser_warning_count"], 250)
                 self.assertEqual(result["summary"]["errors"], 1)
+
+    def test_demo_only_uses_the_bundled_example_and_protects_existing_files(self):
+        Path("unrelated.ged").write_text("unreadable", encoding="utf-8")
+        os.environ["OPEN_GENEALOGY_GEDCOM_DIR"] = "absent"
+        directory = Path("example with spaces/atlas")
+        demo = json.loads(self.invoke("demo", "--output-dir", str(directory)))
+        self.assertTrue(demo["ok"] and demo["redact_living"])
+        self.assertEqual(Path(demo["output_dir"]), directory.absolute())
+        sample = Path(demo["sample_path"])
+        page = Path(demo["output_path"])
+        self.assertEqual(sample, directory.absolute() / "sample.ged")
+        self.assertEqual(page, directory.absolute() / "atlas.html")
+        self.assertEqual(sample.read_bytes(), Path(TREE).read_bytes())
+        self.assertEqual(demo["audit"], json.loads(self.invoke("audit", str(sample))))
+        html = page.read_text(encoding="utf-8")
+        self.assertEqual(demo["bytes_written"], page.stat().st_size)
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("Living-Person Redaction: ON", html)
+        self.assertIn("Thomas Alder", html)
+        for hidden in ("Clara", "Mystery", "Confidential living person note"):
+            self.assertNotIn(hidden, html)
+        sample.unlink()
+        page.write_text("keep this", encoding="utf-8")
+        self.invoke("demo", "-o", str(directory), status=1)
+        self.assertFalse(sample.exists())
+        self.assertEqual(page.read_text(encoding="utf-8"), "keep this")
+        self.invoke("demo", "--no-redact", "--json", status=2)
+
+    def test_demo_default_directories_are_fresh_and_reported(self):
+        first, second = (json.loads(self.invoke("demo", "--json")) for _ in range(2))
+        self.assertNotEqual(first["output_dir"], second["output_dir"])
+        for demo in (first, second):
+            self.assertEqual(Path(demo["output_dir"]).parent, Path.cwd())
+            self.assertTrue(Path(demo["output_path"]).is_file())
+
+    def test_doctor_kit_only_checks_all_data_without_starting_any_process(self):
+        versions = {"open-genealogy-kit": __version__, "open-genealogy-mcp": None}
+        with (
+            patch.object(_installation, "_installed_version", side_effect=versions.get),
+            patch.object(subprocess, "run", side_effect=AssertionError("MCP absent")),
+        ):
+            doctor = json.loads(self.invoke("doctor"))
+        self.assertTrue(doctor["ok"])
+        self.assertTrue(doctor["python"]["supported"])
+        self.assertEqual(doctor["packages"], versions)
+        self.assertEqual(doctor["mcp_startup"], "not_installed")
+        self.assertEqual(doctor["data"]["sample.ged"], 6)
+        for name in ("open_archives.json", "shared_cm_v4.json"):
+            self.assertGreater(doctor["data"][name], 0)
+        self.assertEqual(list(Path.cwd().iterdir()), [])
+
+    def test_doctor_detects_bad_data_and_mismatched_installation(self):
+        Path("data").mkdir()
+        Path("data/open_archives.json").write_text('{"archives":[]}', encoding="utf-8")
+        Path("data/shared_cm_v4.json").write_text("invalid", encoding="utf-8")
+        with (
+            patch.object(_installation, "_installed_version", return_value=None),
+            patch.object(_installation.resources, "files", return_value=Path.cwd()),
+        ):
+            doctor = self.invoke("doctor", "--json", status=1)
+            self.assertIn("open-genealogy-kit", doctor["error"])
+            self.assertEqual(doctor["data"], {"sample.ged": None, "open_archives.json": None, "shared_cm_v4.json": None})
+            self.invoke("demo", status=1)
+            Path("data/sample.ged").write_text("0 HEAD\n0 TRLR\n", encoding="utf-8")
+            self.assertIn("sample.ged", self.invoke("doctor", status=1)["error"])
+            self.invoke("demo", status=1)
+
+    def test_doctor_requires_a_real_offline_mcp_handshake_with_a_timeout(self):
+        self.enterContext(patch.object(_installation, "_installed_version", return_value=__version__))
+        server = {"name": "open-genealogy-mcp", "version": __version__}
+        reply = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25", "serverInfo": server}}
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(reply))) as run:
+            self.assertEqual(json.loads(self.invoke("doctor"))["mcp_startup"], "ok")
+            self.assertEqual(run.call_args.args[0], [sys.executable, "-P", "-m", "open_genealogy_mcp.server"])
+            kwargs = run.call_args.kwargs
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(kwargs["timeout"], 10)
+            self.assertEqual(json.loads(kwargs["input"])["method"], "initialize")
+        for failure in (
+            subprocess.TimeoutExpired("probe", 10), subprocess.CalledProcessError(1, "probe"),
+            subprocess.CompletedProcess([], 0, "invalid"), subprocess.CompletedProcess([], 0, json.dumps(reply | {"id": 2})),
+        ):
+            with self.subTest(failure=failure), patch.object(subprocess, "run", side_effect=[failure]):
+                self.assertEqual(self.invoke("doctor", "--json", status=1)["mcp_startup"], "failed")

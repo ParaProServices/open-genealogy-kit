@@ -161,6 +161,13 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
 
 ### `cli.py` (command `open-genealogy`)
 
+#### First run and installation checks
+
+Run `uvx --from open-genealogy-kit open-genealogy demo` without a checkout or a GEDCOM. The installer may need to download the package. Both commands below work offline.
+
+- `open-genealogy demo [--output-dir DIR]` audits the bundled synthetic tree. It creates a fresh `open-genealogy-demo-*` directory under the current directory by default. With `-o DIR` or `--output-dir DIR` it creates the requested directory if needed. It writes `sample.ged` for follow-up commands and a redacted, self-contained `atlas.html`. It refuses to replace either file. Open the absolute `output_path` locally.
+- `open-genealogy doctor` checks Python 3.11 or newer and installed distribution versions. `data` gives the number of individuals in `sample.ged`, archives in `open_archives.json` and relationships in `shared_cm_v4.json`. With MCP installed it starts the server on stdio and checks a JSON-RPC `initialize` reply against the installed server version, with a ten-second timeout. `mcp_startup` is `ok` on success. A CLI-only install reports a null MCP version and `not_installed`, which is allowed. A failed startup (`failed`), missing or invalid data, missing or mismatched kit metadata or unsupported Python gives exit 1 with the diagnostic fields and `error` on stderr.
+
 #### Output and status
 
 Every command writes one UTF-8 JSON object to stdout by default. `--json` requests compact JSON and takes precedence over `--format`, even with `ahnentafel --format markdown`. Put `--json` before or after the command, including after an `archives` subcommand. Use `--format text` for a labelled list or `--format json` for indented JSON. `ahnentafel` also accepts `--format markdown`. Help remains text. `--json --version` returns `{"version":"…"}`.
@@ -200,6 +207,8 @@ The following keys identify each result. See the module descriptions above for t
 
 | Command | Result fields |
 | --- | --- |
+| `demo` | `ok`, `output_dir`, `sample_path`, `output_path`, `bytes_written`, `redact_living`, `audit` (same shape as the `audit` command) |
+| `doctor` | `ok`, `python` (`version`, `supported`), `packages` (by distribution name), `data` (by filename), `mcp_startup` |
 | `parse` | `version`, `individuals`, `families`, `sources`, `warnings`, `privacy` (when redacted) |
 | `audit` | `ok`, `redact_living`, `summary`, `parser_warning_count`, `issues`, `issues_omitted`, `brick_walls`, `brick_walls_omitted`, `next_commands` |
 | `validate` | `ok`, `summary`, `issues`, `pagination` |
@@ -245,6 +254,8 @@ Every tool is read-only (`readOnlyHint: true`):
 18. `archives_query_public` (only registered/enabled when started with `--online`)
 
 ## 3. Packaging & Cross-Host Guarantees
+- For the CLI, use `pipx install open-genealogy-kit` or `uv tool install open-genealogy-kit`.
+- For both commands, choose `pipx install --include-deps open-genealogy-mcp`, `uv tool install --with-executables-from open-genealogy-kit open-genealogy-mcp`, or `python -m pip install open-genealogy-mcp` inside a virtual environment. The kit owns the `open-genealogy` console script and MCP owns `open-genealogy-mcp`. The MCP wheel also exposes the CLI through `pipx.run` for `pipx run --spec open-genealogy-mcp open-genealogy demo`. This keeps each executable in a single distribution's installation record.
 - Core `open-genealogy-kit`: Python >= 3.11, **zero third-party runtime dependencies** (stdlib only).
 - MCP `open-genealogy-mcp`: Python >= 3.11, pure-stdlib MCP JSON-RPC 2.0 (`stdio` + hardened stateless `--http`), depends only on `open-genealogy-kit>=0.1.1,<0.2.0`.
 - Single version source of truth checked by `scripts/validate_plugin.py` across all host manifests.
