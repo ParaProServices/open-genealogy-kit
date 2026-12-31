@@ -1310,7 +1310,6 @@ class Issue32PlaceTextWithheldGivenTests(unittest.TestCase):
                 self.assertIn("Home of Thomas, 12 Elm Street, Tulsa", text)
 
 
-
 class Issue32SharedPriorNameAndSourceDataTests(unittest.TestCase):
     def test_renamed_living_prior_name_shared_with_dead_person_scopes_kin_refs(self):
         raw = document(
