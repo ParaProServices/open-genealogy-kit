@@ -311,6 +311,30 @@ def _print_archive_csv(archives: list[dict[str, Any]]) -> None:
         sys.stdout.write(output.getvalue())
 
 
+def _archive_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Grouped counts for an archives listing (offline); one entry may sit in several categories."""
+    archives = result.get("archives", [])
+    by_region: dict[str, int] = {}
+    by_category: dict[str, int] = {}
+    by_automation: dict[str, int] = {}
+    for entry in archives:
+        region = str(entry.get("region", ""))
+        by_region[region] = by_region.get(region, 0) + 1
+        for category in sorted({str(c) for c in entry.get("categories", [])}):
+            by_category[category] = by_category.get(category, 0) + 1
+        automation = str(entry.get("automation_decision", ""))
+        by_automation[automation] = by_automation.get(automation, 0) + 1
+    return {
+        "catalog_version": result.get("catalog_version", ""),
+        "verified_date": result.get("verified_date", ""),
+        "filters": result.get("filters", {}),
+        "total": len(archives),
+        "by_region": dict(sorted(by_region.items())),
+        "by_category": dict(sorted(by_category.items())),
+        "by_automation": dict(sorted(by_automation.items())),
+    }
+
+
 def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:  # noqa: C901 - Dispatch workspace subcommands.
     cmd = args.workspace_cmd
     if cmd == "init":
@@ -535,6 +559,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_al.add_argument("--region", default=None)
     p_al.add_argument("--category", default=None)
     p_al.add_argument("--api-only", action="store_true")
+    p_al.add_argument(
+        "--summary", action="store_true", help="Grouped counts by region, category, and automation policy instead of the list"
+    )
 
     p_au = arch_sub.add_parser("urls", help="Build search links offline", allow_abbrev=False)
     p_au.add_argument("--surname", default="")
@@ -747,6 +774,14 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
     parser = build_parser(json_errors=json_errors)
     try:
         args = parser.parse_args(argv)
+        if (
+            args.command == "archives"
+            and args.archives_cmd == "list"
+            and args.summary
+            and args.out_format == "csv"
+            and not args.as_json
+        ):
+            parser.error("--format csv cannot be combined with --summary")
     except argparse.ArgumentError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
         return 2
@@ -861,7 +896,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
             )
         elif args.command == "archives":
             if args.archives_cmd == "list":
-                result = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
+                listing = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
+                result = _archive_summary(listing) if args.summary else listing
             elif args.archives_cmd == "urls":
                 result = build_archive_search_urls(
                     surname=args.surname,

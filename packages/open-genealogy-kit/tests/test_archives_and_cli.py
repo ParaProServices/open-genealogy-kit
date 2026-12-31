@@ -428,6 +428,74 @@ class TestArchiveCsv(unittest.TestCase):
         self.assertEqual(list(csv.reader(io.StringIO(output.getvalue())))[1:], [["'" + value for value in values]])
 
 
+class TestArchiveSummary(unittest.TestCase):
+    def _summary(self, argv: list[str]) -> dict:
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(cli_main(argv), 0)
+        return json.loads(output.getvalue())
+
+    def test_summary_json_matches_catalogue_counts(self) -> None:
+        listing = list_open_archives()
+        data = self._summary(["archives", "list", "--summary", "--json"])
+        self.assertEqual(data["total"], listing["count"])
+        self.assertNotIn("archives", data)
+        expected_region: dict[str, int] = {}
+        expected_auto: dict[str, int] = {}
+        expected_category: dict[str, int] = {}
+        for entry in listing["archives"]:
+            expected_region[entry["region"]] = expected_region.get(entry["region"], 0) + 1
+            expected_auto[entry["automation_decision"]] = expected_auto.get(entry["automation_decision"], 0) + 1
+            for category in set(entry["categories"]):
+                expected_category[category] = expected_category.get(category, 0) + 1
+        self.assertEqual(data["by_region"], dict(sorted(expected_region.items())))
+        self.assertEqual(data["by_automation"], dict(sorted(expected_auto.items())))
+        self.assertEqual(data["by_category"], dict(sorted(expected_category.items())))
+        self.assertEqual(list(data["by_region"]), sorted(data["by_region"]))
+        self.assertEqual(list(data["by_category"]), sorted(data["by_category"]))
+        self.assertEqual(list(data["by_automation"]), sorted(data["by_automation"]))
+
+    def test_filtered_summary_honours_existing_filters(self) -> None:
+        listing = list_open_archives(region="US", category="newspapers")
+        data = self._summary(["archives", "list", "--region", "US", "--category", "newspapers", "--summary", "--json"])
+        self.assertEqual(data["total"], listing["count"])
+        self.assertEqual(data["filters"], {"region": "US", "category": "newspapers", "api_only": False})
+        expected_category: dict[str, int] = {}
+        for entry in listing["archives"]:
+            for category in set(entry["categories"]):
+                expected_category[category] = expected_category.get(category, 0) + 1
+        self.assertEqual(data["by_category"], dict(sorted(expected_category.items())))
+        self.assertGreaterEqual(sum(data["by_category"].values()), data["total"])
+
+    def test_summary_text_is_deterministic(self) -> None:
+        runs: list[str] = []
+        for _ in range(2):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(cli_main(["archives", "list", "--summary", "--format", "text"]), 0)
+            runs.append(output.getvalue())
+        self.assertEqual(runs[0], runs[1])
+        text = runs[0]
+        self.assertIn("Total: ", text)
+        self.assertIn("By region:", text)
+        self.assertLess(text.index("Total: "), text.index("By region:"))
+
+    def test_summary_refuses_csv_format(self) -> None:
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            cli_main(["archives", "list", "--summary", "--format", "csv"])
+        self.assertEqual(refused.exception.code, 2)
+
+    def test_summary_refuses_csv_with_json_error_payload(self) -> None:
+        output, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(stderr):
+            code = cli_main(["archives", "list", "--format", "json", "--format", "csv", "--summary"])
+        self.assertEqual(code, 2)
+        self.assertEqual(output.getvalue(), "")
+        error = json.loads(stderr.getvalue())
+        self.assertIs(error["ok"], False)
+        self.assertIn("cannot be combined", error["error"])
+
+
 class TestCliEndToEnd(unittest.TestCase):
     def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
