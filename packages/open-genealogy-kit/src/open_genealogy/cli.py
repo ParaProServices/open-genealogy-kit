@@ -774,6 +774,14 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
     parser = build_parser(json_errors=json_errors)
     try:
         args = parser.parse_args(argv)
+        if (
+            args.command == "archives"
+            and args.archives_cmd == "list"
+            and args.summary
+            and args.out_format == "csv"
+            and not args.as_json
+        ):
+            parser.error("--format csv cannot be combined with --summary")
     except argparse.ArgumentError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
         return 2
@@ -888,8 +896,6 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
             )
         elif args.command == "archives":
             if args.archives_cmd == "list":
-                if args.summary and args.out_format == "csv" and not args.as_json:
-                    parser.error("--format csv cannot be combined with --summary")
                 listing = list_open_archives(region=args.region, category=args.category, api_only=args.api_only)
                 result = _archive_summary(listing) if args.summary else listing
             elif args.archives_cmd == "urls":

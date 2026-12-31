@@ -485,6 +485,16 @@ class TestArchiveSummary(unittest.TestCase):
             cli_main(["archives", "list", "--summary", "--format", "csv"])
         self.assertEqual(refused.exception.code, 2)
 
+    def test_summary_refuses_csv_with_json_error_payload(self) -> None:
+        output, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(stderr):
+            code = cli_main(["archives", "list", "--format", "json", "--format", "csv", "--summary"])
+        self.assertEqual(code, 2)
+        self.assertEqual(output.getvalue(), "")
+        error = json.loads(stderr.getvalue())
+        self.assertIs(error["ok"], False)
+        self.assertIn("cannot be combined", error["error"])
+
 
 class TestCliEndToEnd(unittest.TestCase):
     def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
