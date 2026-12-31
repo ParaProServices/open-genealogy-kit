@@ -908,8 +908,8 @@ class RedactionTests(unittest.TestCase):
         )
         result = export_gedcom_text(parse_gedcom(raw))
         text = result["gedcom"]
-        self.assertIn("1 FAMC @F1@\n2 PEDI adopted\n2 STAT disproven\n", text)
-        self.assertIn("1 FAMC @F2@\n2 STAT disproven\n", text)
+        self.assertIn("1 FAMC @F1@\n2 PEDI ADOPTED\n2 STAT DISPROVEN\n", text)
+        self.assertIn("1 FAMC @F2@\n2 STAT DISPROVEN\n", text)
         self.assertNotIn("PrivateNote", text)
         self.assertNotIn("SecretParentNote", text)
         # Disproven hidden child @I4@ (@L1@) has no FAMC @F1@ and no CHIL @I4@ in @F1@.
@@ -1149,7 +1149,7 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertNotIn("Before", text)
         self.assertNotIn("Former", text)
         self.assertIn("1 EXID corrected\n2 TYPE https://example.test/code", text)
-        self.assertIn("1 FAMC @F@\n2 PEDI adopted\n2 _META parent", text)
+        self.assertIn("1 FAMC @F@\n2 PEDI ADOPTED\n2 _META parent", text)
         self.assertIn("1 FILE photo.jpg\n2 TITL Archive\n2 FORM jpg", text)
         person["famc_pedi"]["@F@"] = "disproven"
         text = export_gedcom_text(tree, redact_living=False)["gedcom"]
@@ -1233,3 +1233,112 @@ class BranchAndEditTests(unittest.TestCase):
         self.assertIn("1 FILE front.jpg\n2 TITL PicA\n1 FILE back2.jpg\n", removed)
         self.assertNotIn("PicC", removed)
         self.assertEqual(parse_gedcom(removed).sources["@S1@"]["title"], "")
+
+
+class Issue32DateAndVoidTests(unittest.TestCase):
+    def test_7_0_existing_phrase_keeps_unparsed_date_text(self):
+        raw = document(
+            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 BIRT\n2 DATE Spring 1850\n3 PHRASE Old Style",
+            version="7.0",
+        )
+        result = export_gedcom_text(parse_gedcom(raw), gedcom_version="7.0", redact_living=False)
+        self.assertIn("3 PHRASE Spring 1850 (Old Style)\n", result["gedcom"])
+        self.assertNotIn("2 DATE Spring 1850", result["gedcom"])
+
+    def test_7_0_multiline_phrase_becomes_note_on_5_5_1_downgrade(self):
+        raw = document(
+            "0 @P@ INDI\n1 NAME Ada /Flint/\n1 DEAT Y\n1 BIRT\n2 DATE 1850\n3 PHRASE Old Style\n4 CONT second line",
+            version="7.0",
+        )
+        text = export_gedcom_text(parse_gedcom(raw), gedcom_version="5.5.1", redact_living=False)["gedcom"]
+        self.assertIn("2 DATE 1850\n2 NOTE Old Style\n3 CONT second line\n", text)
+        self.assertNotIn("PHRASE", text)
+
+    def test_void_placeholder_link_survives_7_0_export_and_not_5_5_1(self):
+        raw = document("0 @F@ FAM\n1 CHIL @VOID@", version="7.0")
+        text7 = export_gedcom_text(parse_gedcom(raw), gedcom_version="7.0", redact_living=False)["gedcom"]
+        self.assertIn("0 @F@ FAM\n1 CHIL @VOID@\n", text7)
+        text551 = export_gedcom_text(parse_gedcom(raw), gedcom_version="5.5.1", redact_living=False)["gedcom"]
+        self.assertNotIn("@VOID@", text551)
+
+
+class Issue32EmbeddedNameTests(unittest.TestCase):
+    def test_living_relative_named_inside_visible_persons_name_is_scrubbed(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Mary /Jones/ mother of Alice Quill\n1 DEAT Y\n"
+            "0 @L@ INDI\n1 NAME Alice /Quill/\n1 BIRT\n2 DATE 2000",
+            version="7.0",
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("1 NAME Mary /Jones/", text)
+                self.assertNotIn("Alice Quill", text)
+                self.assertNotIn("Quill", text)
+
+
+class Issue32PlaceTextWithheldGivenTests(unittest.TestCase):
+    def test_place_text_naming_renamed_or_deleted_living_person_is_hidden(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F@\n"
+            "0 @L@ INDI\n1 NAME Thomas /Quill/\n1 BIRT\n2 DATE 1995\n1 FAMC @F@\n"
+            "0 @J@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1870\n1 DEAT Y\n"
+            "0 @F@ FAM\n1 HUSB @D@\n1 CHIL @L@\n1 MARR\n2 PLAC Home of Thomas, 12 Elm Street, Tulsa"
+        )
+        for label in ("renamed", "deleted"):
+            tree = parse_gedcom(raw)
+            if label == "renamed":
+                tree.individuals["@L@"]["name"] = "Tomasz /Quill/"
+            else:
+                del tree.individuals["@L@"]
+            for version in ("5.5.1", "7.0"):
+                with self.subTest(case=label, version=version):
+                    text = export_gedcom_text(tree, gedcom_version=version)["gedcom"]
+                    self.assertNotIn("12 Elm Street", text)
+                    self.assertNotIn("Home of Thomas", text)
+                    self.assertIn("1 NAME John /Thomas/", text)
+
+    def test_place_text_naming_dead_person_sharing_surname_stays(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F@\n"
+            "0 @J@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1870\n1 DEAT Y\n"
+            "0 @F@ FAM\n1 HUSB @D@\n1 MARR\n2 PLAC Home of Thomas, 12 Elm Street, Tulsa"
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("Home of Thomas, 12 Elm Street, Tulsa", text)
+
+
+
+class Issue32SharedPriorNameAndSourceDataTests(unittest.TestCase):
+    def test_renamed_living_prior_name_shared_with_dead_person_scopes_kin_refs(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Edgar /Quill/\n1 BIRT\n2 DATE 1900\n1 DEAT Y\n1 FAMS @F@\n"
+            "1 NOTE His son John Thomas lives at 12 Elm Street, Tulsa.\n"
+            "0 @L@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1995\n1 FAMC @F@\n"
+            "0 @J@ INDI\n1 NAME John /Thomas/\n1 BIRT\n2 DATE 1850\n1 DEAT\n2 DATE 1901\n"
+            "1 NOTE John Thomas (1850-1901) farmed at 5 Oak Road, Tulsa.\n"
+            "0 @F@ FAM\n1 HUSB @D@\n1 CHIL @L@",
+            version="7.0",
+        )
+        tree = parse_gedcom(raw)
+        tree.individuals["@L@"]["name"] = "Tomasz /Quill/"
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(tree, gedcom_version=version)["gedcom"]
+                self.assertNotIn("12 Elm Street", text)
+                self.assertIn("1 NAME John /Thomas/", text)
+                self.assertIn("(1850-1901) farmed at 5 Oak Road, Tulsa.", text)
+                self.assertNotIn("1 NOTE John Thomas", text)
+
+    def test_note_under_source_data_is_preserved_in_both_versions(self):
+        raw = document(
+            "0 @I@ INDI\n1 NAME Edgar /Quill/\n1 DEAT Y\n1 SOUR @S@\n2 PAGE p1\n2 DATA\n3 TEXT A citation\n"
+            "0 @S@ SOUR\n1 TITL Letters\n1 DATA\n2 NOTE Top note\n3 CONT second line"
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("1 DATA\n2 NOTE Top note\n3 CONT second line", text)
+                self.assertIn("2 DATA\n3 TEXT A citation", text)

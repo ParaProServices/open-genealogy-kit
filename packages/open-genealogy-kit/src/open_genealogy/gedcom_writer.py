@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import secrets
@@ -512,6 +513,10 @@ class _Redaction:
             value = pointer
         elif preserve_own_name:
             value = node.value
+            if direct and tag == "NAME" and value.count("/") >= 2:
+                head, _, tail = value.rpartition("/")
+                if tail.strip():
+                    value = f"{head}/{self._text(tail, tag, scrub)}"
         else:
             field_scrub = (
                 self.tree_scrubber.scrub_labeled
@@ -669,12 +674,13 @@ def _header(
     return replace(header, children=children)
 
 
-def _select(
+def _select(  # noqa: C901 - Follow links, keeping 7.0 @VOID@ placeholders.
     header: _Node,
     records: list[_Node],
     branch: set[str] | None,
     privacy: _Redaction | None,
     report: _Report,
+    version: str,
 ) -> list[_Node]:
     """Follow only retained links. Missing targets and the entire descriptions under those links go together."""
     available: dict[str, _Node] = {}
@@ -700,6 +706,9 @@ def _select(
         for child in node.children:
             pointer = _pointer(child)
             if pointer:
+                if pointer == "@VOID@" and version == "7.0" and child.tag in _TARGETS:
+                    children.append(follow(child) if child.children else child)
+                    continue
                 target = available.get(pointer)
                 if target is None or child.tag in _TARGETS and target.tag not in _TARGETS[child.tag]:
                     report.warn("dropped_pointer")
@@ -783,7 +792,21 @@ def _is_valid_gedcom7_date(text: str) -> bool:
     return bool(parse_genealogy_date(stripped)["valid"])
 
 
-def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node], _Node | None]:  # noqa: C901 - Convert GEDCOM 5.5.1 and 7.0 date syntax.
+def _keep_phrase(children: list[_Node], text: str) -> None:
+    """Keep unparsed date text in PHRASE, merging with an existing PHRASE instead of dropping it."""
+    text = text.strip()
+    if not text:
+        return
+    for index, child in enumerate(children):
+        if child.tag == "PHRASE":
+            kept = child.value.strip()
+            if text not in kept:
+                children[index] = replace(child, value=f"{text} ({kept})" if kept else text)
+            return
+    children.insert(0, _field("PHRASE", text))
+
+
+def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list[_Node], _Node | None]:
     value = node.value
     children = list(node.children)
     if version == "7.0":
@@ -792,8 +815,7 @@ def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list
         phrase_match = _PHRASE_DATE_RE.fullmatch(value)
         if phrase_match:
             phrase = phrase_match.group(1)
-            if not any(c.tag == "PHRASE" for c in children):
-                children.insert(0, _field("PHRASE", phrase))
+            _keep_phrase(children, phrase)
             return "", children, None
         int_match = _INT_DATE_RE.fullmatch(value)
         if int_match:
@@ -801,25 +823,21 @@ def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list
             date_part, dual = _resolve_dual_years(date_part)
             phrase_part = int_match.group(2)
             if _is_valid_gedcom7_date(date_part):
-                if not any(c.tag == "PHRASE" for c in children):
-                    children.insert(0, _field("PHRASE", phrase_part))
+                _keep_phrase(children, phrase_part)
                 if dual:
                     report.warn("date_converted_to_phrase")
                 return date_part, children, None
-            if not any(c.tag == "PHRASE" for c in children):
-                children.insert(0, _field("PHRASE", value.strip()))
+            _keep_phrase(children, value)
             report.warn("calendar" if "@#" in date_part else "date_converted_to_phrase")
             return "", children, None
         converted = _convert_date_tokens(value, "7.0")
         resolved, dual = _resolve_dual_years(converted)
         if _is_valid_gedcom7_date(resolved):
             if dual:
-                if not any(c.tag == "PHRASE" for c in children):
-                    children.insert(0, _field("PHRASE", value.strip()))
+                _keep_phrase(children, value)
                 report.warn("date_converted_to_phrase")
             return resolved, children, None
-        if not any(c.tag == "PHRASE" for c in children):
-            children.insert(0, _field("PHRASE", value.strip()))
+        _keep_phrase(children, value)
         report.warn("calendar" if "@#" in converted else "date_converted_to_phrase")
         return "", children, None
 
@@ -830,10 +848,14 @@ def _convert_date(node: _Node, version: str, report: _Report) -> tuple[str, list
     converted = _convert_date_tokens(date, "5.5.1") + separator + phrase
     event_note: _Node | None = None
     if phrase_nodes:
-        phrase_text = " ".join(c.value.strip() for c in phrase_nodes if c.value.strip())
+        phrase_text = "\n".join(c.value.strip() for c in phrase_nodes if c.value.strip())
         if phrase_text:
             base = converted.strip()
-            if not base:
+            if "\n" in phrase_text:
+                # GEDCOM 5.5.1 DATE values cannot hold CONT lines: keep the plain date and carry the whole phrase in NOTE.
+                converted = base
+                event_note = _field("NOTE", phrase_text)
+            elif not base:
                 converted = f"({phrase_text})"
             elif _QUALIFIED_DATE_PREFIX_RE.match(base):
                 # GEDCOM 5.5.1 INT only takes a plain single date; keep qualified/range DATE and put phrase in NOTE.
@@ -859,6 +881,11 @@ def _convert(node: _Node, version: str, redact: bool, report: _Report, *, root: 
         tag = "EXID"
     elif tag in ("DATE", "SDATE"):
         value, raw_children, _ = _convert_date(node, version, report)
+    elif version == "7.0" and (
+        (tag == "PEDI" and value.strip().lower() in _VALID_PEDI)
+        or (tag == "STAT" and value.strip().lower() in _VALID_FAMC_STAT)
+    ):
+        value = value.strip().upper()
     if not raw_children and (tag, value) == (node.tag, node.value):
         return node
     children: list[_Node] = []
@@ -1006,7 +1033,7 @@ def export_gedcom_text(
                 effective, records, links, _effective_reference_year(reference_year), max_lifespan, report, withheld_names
             )
     header = _header(tree.raw_header, records, gedcom_version, redact_living, report)
-    kept = _select(header, records, branch, privacy, report)
+    kept = _select(header, records, branch, privacy, report, gedcom_version)
     remapped = _identifiers(kept, gedcom_version, redact_living, report)
     converted = [_convert(record, gedcom_version, redact_living, report, root=True) for record in kept]
     if gedcom_version == "7.0":
@@ -1110,7 +1137,20 @@ def export_gedcom_file(
             _when_free(os.replace if overwrite else os.rename, tmp, output)
             cleanup = False  # the temporary name no longer belongs to this call
         else:
-            os.link(tmp, output)
+            try:
+                os.link(tmp, output)
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
+                    raise
+                # Some filesystems cannot make hard links: publish by exclusive create instead.
+                fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                try:
+                    with os.fdopen(fd, "wb", closefd=False) as stream:
+                        stream.write(data)
+                        stream.flush()
+                        os.fsync(fd)
+                finally:
+                    os.close(fd)
     finally:
         if cleanup:
             tmp.unlink(missing_ok=True)
