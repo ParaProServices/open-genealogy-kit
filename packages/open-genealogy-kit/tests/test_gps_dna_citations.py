@@ -333,6 +333,23 @@ class TestDnaAndXdna(unittest.TestCase):
         self.assertEqual(res["candidates"][0]["code"], "Parent/Child")
         self.assertGreater(res["candidates"][0]["relative_likelihood_pct"], 90.0)
 
+    def test_shared_cm_result_uses_likelihood_language_and_v4_provenance(self) -> None:
+        res = analyze_shared_cm(850)
+        self.assertEqual(res["dataset"], "The Shared cM Project Version 4.0 (March 2020)")
+        self.assertEqual(res["dataset_version"], "4.0")
+        self.assertEqual(res["dataset_date"], "March 2020")
+        self.assertIn("55,418", res["sample_size_caveat"])
+        self.assertIn("not a posterior probability", res["interpretation"])
+        self.assertIn("March 2020", res["interpretation"])
+        self.assertIsNone(res["priors_applied"]["age_difference"])
+        self.assertIsNone(res["priors_applied"]["sex"])
+        self.assertIsNone(res["priors_applied"]["known_pedigree"])
+        self.assertIn("likelihood_buckets", res)
+        self.assertNotIn("probability_buckets", res)
+        for bucket in res["likelihood_buckets"]:
+            self.assertIn("relative_likelihood_pct", bucket)
+            self.assertNotIn("probability_pct", bucket)
+
     def test_half_sibling_group_1750_cm(self) -> None:
         res = analyze_shared_cm(1750)
         codes = {c["code"] for c in res["candidates"]}

@@ -906,7 +906,7 @@ def build_tool_definitions(
         {
             "name": "dna_shared_cm_relationships",
             "title": "List relationships for shared DNA",
-            "description": "Analyze shared centiMorgans (cM) using Shared cM v4 empirical ranges, returning candidate relationships, MRCA distance, half-relationships, and endogamy warnings (offline).",
+            "description": "Analyze shared centiMorgans (cM) using Shared cM Project v4 (March 2020) empirical ranges, returning candidate relationships as relative likelihoods, not posterior probabilities, plus MRCA distance, half-relationships, and endogamy warnings (offline).",
             "inputSchema": {
                 "type": "object",
                 "required": ["shared_cm"],

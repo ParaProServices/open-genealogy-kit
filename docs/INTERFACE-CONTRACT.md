@@ -106,7 +106,8 @@ Section 1 prints every public function with its real signature; arguments after 
 
 ### `dna.py`
 - `analyze_shared_cm(shared_cm: float, segments: int | None = None, endogamy_suspected: bool = False) -> dict[str, Any]`
-  - Uses published Shared cM Project v4 empirical ranges/probabilities (bundled static JSON data, zero network) to return ranked candidate relationships, probability buckets, MRCA generation distance, half-relationship candidates, and endogamy/pedigree-collapse warnings.
+  - Uses published Shared cM Project v4 empirical ranges (bundled static JSON data, zero network) to return ranked candidate relationships, relative-likelihood buckets, MRCA generation distance, half-relationship candidates, and endogamy/pedigree-collapse warnings. Each result names Version 4.0 (March 2020), states the 55,418 / nearly 60,000 sample-size caveat, and says the Gaussian score is not a posterior probability. No age, sex, or known-pedigree priors are applied.
+  - Dataset update path: a later Shared cM Project release replaces `shared_cm_v4.json` and the matching `dataset`, `dataset_version`, and `dataset_date` strings. This kit does not fetch updates.
 - `check_xdna_inheritance(path: list[str]) -> dict[str, Any]`
   - Validates whether an X-chromosome inheritance path (sequence of `"M"`/`"F"` from tester to ancestor) is biologically possible (no consecutive `"M" -> "M"` father-to-son transfers).
   - The size of the answer does not follow the size of `path`. `blocked_hops` lists at most `MAX_REPORTED_BLOCKED_HOPS` hops, earliest first, and `blocked_hops_truncated` is True when there were more; `blocked_hop_count` is always the number found in the whole path, and `possible` is read from that count. `explanation` writes the path out in full up to `MAX_PATH_STEPS_WRITTEN_OUT` entries and otherwise names how many there were. A path of ordinary length is answered exactly as before.
@@ -288,7 +289,7 @@ The following keys identify each result. See the module descriptions above for t
 | `diff` | `summary`, `matched`, `unique_to_a`, `unique_to_b`, `conflicts`, `truncated` |
 | `date` | `raw`, `valid`, `start_year`, `end_year`, `precision`, `calendar` |
 | `gps` | `subject`, `gps_ready`, `elements`, `conflicts`, `missing_requirements` |
-| `dna` | `shared_cm`, `candidate_count`, `candidates`, `probability_buckets`, `warnings` |
+| `dna` | `shared_cm`, `candidate_count`, `candidates`, `likelihood_buckets`, `warnings`, `dataset`, `dataset_version`, `dataset_date`, `interpretation`, `sample_size_caveat`, `priors_applied` |
 | `xdna` | `possible`, `blocked_hop_count`, `blocked_hops`, `explanation` |
 | `cite` | `footnote`, `short_note`, `bibliography`, `missing_fields`, `unused_fields` |
 | `land` | `query`, `urls`, `guidance`, `citation_stub`, `citation_draft`, `county_deeds`, `land_entry_files` |

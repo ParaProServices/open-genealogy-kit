@@ -39,7 +39,7 @@ flowchart LR
     M --> C["open-genealogy-kit (Pure Python Stdlib Core)"]
     C --> G["gedcom.py + gedcom_writer.py + privacy.py (5.5.1/7.0 Parser, Writer, Validator, Diff, 110yr Living Redaction)"]
     C --> P["gps.py + citations.py (Ledger Check for GPS Components 1-4, Conflict Check, Evidence Explained-Style Citations)"]
-    C --> D["dna.py (Shared cM v4 Probabilities + X-DNA Inheritance Check)"]
+    C --> D["dna.py (Shared cM v4 relative likelihoods + X-DNA Inheritance Check)"]
     C --> A["archives.py (Offline Global Archive Registry + Opt-In SSRF-Hardened Public Queries)"]
     C --> V["ahnentafel.py + atlas.py + epistemic.py + vault_validator.py + pii_guard.py (Ancestor Slots, HTML Atlas, Claim Grading, Vault and Privacy Checks)"]
     U -->|local CLI review| W["Optional private SQLite workspace"]

@@ -80,6 +80,24 @@ def test_offline_schema_defaults_and_real_core(tmp_path):
             assert data[key] == expected, name
 
 
+def test_dna_tool_states_likelihood_caveat_and_shared_cm_v4_date():
+    srv = server.GenealogyMCPServer()
+    srv.handle_request(rpc("initialize", {"protocolVersion": STRUCTURED}))
+    response = srv.handle_request(rpc("tools/call", {"name": "dna_shared_cm_relationships", "arguments": {"shared_cm": 850}}))
+    result = response["result"]
+    assert result["isError"] is False, result
+    data = json.loads(result["content"][0]["text"])
+    assert data["dataset_date"] == "March 2020"
+    assert "March 2020" in data["dataset"]
+    assert "not a posterior probability" in data["interpretation"]
+    assert "55,418" in data["sample_size_caveat"]
+    assert "likelihood_buckets" in data
+    assert "probability_buckets" not in data
+    for candidate in data["candidates"]:
+        assert "relative_likelihood_pct" in candidate
+        assert "probability_pct" not in candidate
+
+
 def test_injected_modules_are_loaded_once_and_only_for_valid_calls():
     tree = {"version": "7.0", "individuals": {"@I1@": {"name": "Fixture /One/"}}}
     loader = Mock(return_value={"gedcom": Mock(parse_gedcom=Mock(return_value=tree))})
