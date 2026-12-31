@@ -176,6 +176,11 @@ def _validation_page(report: dict[str, Any], args: argparse.Namespace) -> dict[s
     }
 
 
+def _validation_summary(report: dict[str, Any]) -> dict[str, Any]:
+    """Keep ok and the whole-tree summary counts, without the issues list or paging metadata."""
+    return {"ok": report["ok"], "summary": report["summary"]}
+
+
 def _issue_priority(issue: dict[str, Any]) -> int:
     if issue["severity"] == "error":
         return 0 if issue["code"] == "ancestry_cycle" else 1
@@ -485,6 +490,9 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_val.add_argument("--severity", choices=("all", "error", "warning"), default="all", help="Filter before paging")
     p_val.add_argument("--limit", type=_page_limit, default=25, help="Issues to return (1 to 1000, default: 25)")
     p_val.add_argument("--offset", type=_page_offset, default=0, help="Matching issues to skip (default: 0)")
+    p_val.add_argument(
+        "--summary-only", action="store_true", help="Print only ok and summary counts; omit the issues list and paging"
+    )
 
     p_audit = sub.add_parser(
         "audit", help="Summarize a tree, priority findings, missing parents, and next commands", allow_abbrev=False
@@ -812,7 +820,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
         elif args.command == "validate":
             trees = [tree := _load_tree(args.file)]
             report = validate_gedcom(tree, redact_living=not args.no_redact, reference_year=args.reference_year)
-            result = _validation_page(report, args)
+            result = _validation_summary(report) if args.summary_only else _validation_page(report, args)
         elif args.command == "audit":
             tree = _load_tree(args.file)
             result = _audit(tree, args.file, redact_living=not args.no_redact, reference_year=args.reference_year)
