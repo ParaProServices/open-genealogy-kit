@@ -1341,3 +1341,18 @@ class Issue32SharedPriorNameAndSourceDataTests(unittest.TestCase):
                 text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
                 self.assertIn("1 DATA\n2 NOTE Top note\n3 CONT second line", text)
                 self.assertIn("2 DATA\n3 TEXT A citation", text)
+
+
+class Issue32BugbotFoldTests(unittest.TestCase):
+    def test_name_tail_is_scrubbed_past_a_later_slash(self):
+        raw = document(
+            "0 @D@ INDI\n1 NAME Mary /Jones/ mother of Alice Quill / 1900\n1 DEAT Y\n"
+            "0 @L@ INDI\n1 NAME Alice /Quill/\n1 BIRT\n2 DATE 2000",
+            version="7.0",
+        )
+        for version in ("5.5.1", "7.0"):
+            with self.subTest(version=version):
+                text = export_gedcom_text(parse_gedcom(raw), gedcom_version=version)["gedcom"]
+                self.assertIn("1 NAME Mary /Jones/", text)
+                self.assertNotIn("Alice Quill", text)
+                self.assertNotIn("Quill / 1900", text)

@@ -132,6 +132,12 @@ _LABELED_TAGS = frozenset({"TITL", "AUTH", "PUBL", "ABBR", "PLAC"})
 _SHARED_RECORD_TAGS = frozenset({"NOTE", "SNOTE", "SOUR", "OBJE", "REPO"})
 _VALID_PEDI = frozenset({"adopted", "birth", "foster", "sealing", "other"})
 _VALID_FAMC_STAT = frozenset({"challenged", "disproven", "proven"})
+# Some filesystems cannot make hard links: ENOTSUP differs from EOPNOTSUPP on macOS.
+_LINK_UNSUPPORTED = frozenset(
+    code
+    for name in ("EPERM", "EACCES", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EXDEV", "EMLINK")
+    if (code := getattr(errno, name, None)) is not None
+)
 _FAMILY_TAGS = _PERSON_TAGS | {"HUSB", "WIFE", "CHIL", "MARR", "DIV", "ENGA", "MARB", "MARL", "MARS", "MARC", "ANUL"}
 _SUPPORT_TAGS = _PERSON_TAGS | {"AUTH", "PUBL", "ABBR", "REPO", "CALN", "COPR", "MIME", "LANG"}
 _FAMILY_MEMBERS = frozenset({"HUSB", "WIFE", "CHIL"})
@@ -514,9 +520,11 @@ class _Redaction:
         elif preserve_own_name:
             value = node.value
             if direct and tag == "NAME" and value.count("/") >= 2:
-                head, _, tail = value.rpartition("/")
+                opened = value.index("/")
+                closed = value.index("/", opened + 1)
+                tail = value[closed + 1 :]
                 if tail.strip():
-                    value = f"{head}/{self._text(tail, tag, scrub)}"
+                    value = value[: closed + 1] + self._text(tail, tag, scrub)
         else:
             field_scrub = (
                 self.tree_scrubber.scrub_labeled
@@ -1140,17 +1148,22 @@ def export_gedcom_file(
             try:
                 os.link(tmp, output)
             except OSError as exc:
-                if exc.errno not in (errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
+                if exc.errno not in _LINK_UNSUPPORTED:
                     raise
                 # Some filesystems cannot make hard links: publish by exclusive create instead.
                 fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                 try:
-                    with os.fdopen(fd, "wb", closefd=False) as stream:
-                        stream.write(data)
-                        stream.flush()
-                        os.fsync(fd)
-                finally:
-                    os.close(fd)
+                    try:
+                        with os.fdopen(fd, "wb", closefd=False) as stream:
+                            stream.write(data)
+                            stream.flush()
+                            os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                except BaseException:
+                    # A half-written destination would block a later export without overwrite.
+                    output.unlink(missing_ok=True)
+                    raise
     finally:
         if cleanup:
             tmp.unlink(missing_ok=True)
