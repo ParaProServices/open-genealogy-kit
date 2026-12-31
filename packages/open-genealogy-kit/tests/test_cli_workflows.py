@@ -93,6 +93,18 @@ class CliWorkflows(unittest.TestCase):
                 self.assertIn(f"`{key}`", row)
                 self.invoke(*args, "--unknown-option", "--json", status=2)
 
+    def test_dna_json_states_likelihood_caveat_and_shared_cm_v4_date(self):
+        result = json.loads(self.invoke("dna", "850", "--json"))
+        self.assertEqual(result["dataset_date"], "March 2020")
+        self.assertIn("March 2020", result["dataset"])
+        self.assertIn("not a posterior probability", result["interpretation"])
+        self.assertIn("55,418", result["sample_size_caveat"])
+        self.assertIn("likelihood_buckets", result)
+        self.assertNotIn("probability_buckets", result)
+        for candidate in result["candidates"]:
+            self.assertIn("relative_likelihood_pct", candidate)
+            self.assertNotIn("probability_pct", candidate)
+
     def test_format_precedence_at_all_parser_levels(self):
         for args in (
             ("--json", "ahnentafel", TREE, "@I1@", "--format", "markdown"),

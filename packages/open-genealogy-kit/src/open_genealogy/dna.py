@@ -80,7 +80,7 @@ def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same se
     candidates: list[dict[str, Any]] = []
     group_raw_weights: dict[int, float] = {}
     for rel, w in zip(raw_matches, weights, strict=True):
-        prob_pct = round((w / total_w) * 100.0, 2)
+        likelihood_pct = round((w / total_w) * 100.0, 2)
         group_raw_weights[rel["group"]] = group_raw_weights.get(rel["group"], 0.0) + w
         candidates.append(
             {
@@ -92,20 +92,20 @@ def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same se
                 "min_cm": rel["min_cm"],
                 "avg_cm": rel["avg_cm"],
                 "max_cm": rel["max_cm"],
-                "relative_likelihood_pct": prob_pct,
+                "relative_likelihood_pct": likelihood_pct,
             }
         )
 
     candidates.sort(key=lambda item: (-item["relative_likelihood_pct"], abs(item["avg_cm"] - cm), item["code"]))
 
-    # Group into probability buckets using unrounded weights so totals do not drift above 100%
+    # Group into likelihood buckets using unrounded weights so totals do not drift above 100%
     group_map: dict[int, dict[str, Any]] = {}
     for cand in candidates:
         g = cand["group"]
         if g not in group_map:
             group_map[g] = {
                 "group": g,
-                "probability_pct": round((group_raw_weights[g] / total_w) * 100.0, 2),
+                "relative_likelihood_pct": round((group_raw_weights[g] / total_w) * 100.0, 2),
                 "relationships": [],
                 "mrca_generations_range": [cand["mrca_generations"], cand["mrca_generations"]],
             }
@@ -113,7 +113,7 @@ def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same se
         group_map[g]["mrca_generations_range"][0] = min(group_map[g]["mrca_generations_range"][0], cand["mrca_generations"])
         group_map[g]["mrca_generations_range"][1] = max(group_map[g]["mrca_generations_range"][1], cand["mrca_generations"])
 
-    probability_buckets = sorted(group_map.values(), key=lambda b: -b["probability_pct"])
+    likelihood_buckets = sorted(group_map.values(), key=lambda b: -b["relative_likelihood_pct"])
     half_candidates = [c for c in candidates if c["is_half"]]
 
     warnings: list[str] = []
@@ -160,10 +160,30 @@ def analyze_shared_cm(  # noqa: C901 - Group scores and warnings use the same se
         "avg_segment_cm": avg_segment_cm,
         "endogamy_suspected": endogamy_suspected,
         "dataset": dataset["dataset"],
+        "dataset_version": "4.0",
+        "dataset_date": "March 2020",
         "attribution": dataset["attribution"],
+        "sample_size_caveat": (
+            "Shared cM Project Version 4.0 (March 2020) analyzed 55,418 submissions for 48 relationships. "
+            "The same report says nearly 60,000 known relationships were provided and lists Version 4.0 as "
+            "more than 59,000 total submissions. These counts describe the published project, not a posterior "
+            "sample for any one family."
+        ),
+        "interpretation": (
+            "relative_likelihood_pct is a Gaussian score over the Shared cM Project Version 4.0 (March 2020) "
+            "ranges that contain this shared cM value, normalized across the matching candidates. It is not a "
+            "posterior probability that a named relationship is true. No age, sex, or known-pedigree priors "
+            "were applied."
+        ),
+        "priors_applied": {
+            "endogamy_suspected": endogamy_suspected,
+            "age_difference": None,
+            "sex": None,
+            "known_pedigree": None,
+        },
         "candidate_count": len(candidates),
         "candidates": candidates,
-        "probability_buckets": probability_buckets,
+        "likelihood_buckets": likelihood_buckets,
         "half_relationship_candidates": half_candidates,
         "warnings": warnings,
     }

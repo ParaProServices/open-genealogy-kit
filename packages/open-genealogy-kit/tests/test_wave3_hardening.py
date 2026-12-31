@@ -313,7 +313,7 @@ class TestWave3CoreHardening(unittest.TestCase):
         self.assertTrue(any("2376-3488" in w for w in overlap_pc["warnings"]))
         # Bucket sum does not exceed 100.05%
         res = analyze_shared_cm(220)
-        self.assertLessEqual(sum(b["probability_pct"] for b in res["probability_buckets"]), 100.05)
+        self.assertLessEqual(sum(b["relative_likelihood_pct"] for b in res["likelihood_buckets"]), 100.05)
         xdna = check_xdna_inheritance(["M", "F"])
         self.assertEqual(xdna["direction"], "tester_to_ancestor")
 

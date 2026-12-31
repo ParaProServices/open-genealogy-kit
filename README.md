@@ -164,7 +164,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `gedcom_diff_trees` | Yes | Compare two GEDCOM exports to find matches, unique branches, and date conflicts |
 | `genealogy_parse_date` | Yes | Parse `ABT`/`BEF`/`AFT`/`BET..AND`/`FROM..TO` and dual Julian/Gregorian dates |
 | `gps_evaluate_evidence` | Yes | Check assertions & search logs against a minimum for the first four components of the BCG Genealogical Proof Standard. The fifth, the written conclusion, is for a person |
-| `dna_shared_cm_relationships` | Yes | Offline Shared cM Project v4 relationship ranges, half-relationships, and endogamy warnings |
+| `dna_shared_cm_relationships` | Yes | Offline Shared cM Project v4 (March 2020) relative likelihoods, half-relationships, and endogamy warnings; not posterior probabilities |
 | `dna_check_xdna_path` | Yes | Verify biological validity of X-chromosome inheritance paths (no `M -> M` hops) |
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
 | `archives_list_open` | Yes | Browse 67 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
