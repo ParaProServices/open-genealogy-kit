@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -307,3 +308,82 @@ class FileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _PosixOs:
+    name = "posix"
+
+    def __getattr__(self, item):
+        return getattr(os, item)
+
+
+class HardlinkFallbackTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.output = self.root / "out.ged"
+        self.tree = parse_gedcom(SYNTHETIC)
+
+    def test_unsupported_hardlink_falls_back_to_exclusive_create(self):
+        fake_os = _PosixOs()
+        with (
+            patch("open_genealogy.gedcom_writer.os", fake_os),
+            patch.object(fake_os, "link", side_effect=OSError(errno.EPERM, "links unsupported")),
+        ):
+            report = export_gedcom_file(self.tree, self.output)
+        self.assertTrue(self.output.exists())
+        self.assertTrue(report["ok"])
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_other_link_errors_are_not_swallowed(self):
+        fake_os = _PosixOs()
+        with (
+            patch("open_genealogy.gedcom_writer.os", fake_os),
+            patch.object(fake_os, "link", side_effect=OSError(errno.EIO, "io error")),
+            self.assertRaises(OSError),
+        ):
+            export_gedcom_file(self.tree, self.output)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+
+class HardlinkFallbackCleanupTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.output = self.root / "out.ged"
+        self.tree = parse_gedcom(SYNTHETIC)
+
+    def test_enotsup_is_treated_as_unsupported_hardlink(self):
+        fake_os = _PosixOs()
+        with (
+            patch("open_genealogy.gedcom_writer.os", fake_os),
+            patch.object(fake_os, "link", side_effect=OSError(errno.ENOTSUP, "not supported")),
+        ):
+            report = export_gedcom_file(self.tree, self.output)
+        self.assertTrue(report["ok"])
+        self.assertTrue(self.output.exists())
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_failed_fallback_write_removes_partial_output(self):
+        fake_os = _PosixOs()
+        real_fsync = os.fsync
+        calls = []
+
+        def fail_second(fd):
+            calls.append(fd)
+            if len(calls) == 2:
+                raise OSError(errno.EIO, "sync failed")
+            return real_fsync(fd)
+
+        with (
+            patch("open_genealogy.gedcom_writer.os", fake_os),
+            patch.object(fake_os, "link", side_effect=OSError(errno.EPERM, "no links")),
+            patch.object(fake_os, "fsync", side_effect=fail_second),
+            self.assertRaises(OSError),
+        ):
+            export_gedcom_file(self.tree, self.output)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.root.glob("*.tmp")), [])

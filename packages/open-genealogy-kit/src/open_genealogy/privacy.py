@@ -1182,7 +1182,7 @@ class _TreeScrubber:
                 if not owners or any(word not in self.given_names(xref) for xref in owners):
                     self.withheld_givens.update(_given_forms(word))
         self.all_hidden_givens.update(self.withheld_givens)
-        self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens - shown_surnames
+        self.unique_withheld_givens: set[str] = self.withheld_givens - self.shown_givens
         # Shared SOUR/NOTE/OBJE/REPO records have no single subject: match every hidden
         # person's given-name forms (including nicknames); if a dead person shares that
         # given name, still match after a kin word (e.g. "His daughter Alice", "His son Bill").
