@@ -253,6 +253,27 @@ class CliWorkflows(unittest.TestCase):
             with self.subTest(option=option, value=value):
                 self.invoke("validate", TREE, option, value, "--json", status=2)
 
+    def test_validate_summary_only_keeps_exit_codes_and_drops_issues(self):
+        path = str(FIXTURES / "broken_tree.ged")
+        whole = json.loads(self.invoke("validate", path, "--json"))
+        brief = json.loads(self.invoke("validate", path, "--summary-only", "--json"))
+        self.assertFalse(brief["ok"])
+        self.assertEqual(brief, {"ok": whole["ok"], "summary": whole["summary"]})
+        self.assertNotIn("issues", brief)
+        self.assertNotIn("pagination", brief)
+        self.assertEqual(json.loads(self.invoke("validate", path, "--summary-only", "--json", "--strict", status=3)), brief)
+        self.assertEqual(
+            json.loads(self.invoke("validate", path, "--summary-only", "--severity", "warning", "--limit", "1", "--json")),
+            brief,
+        )
+        good = json.loads(self.invoke("validate", TREE, "--summary-only", "--json", "--strict"))
+        self.assertTrue(good["ok"])
+        self.assertEqual(good["summary"], json.loads(self.invoke("validate", TREE, "--json"))["summary"])
+        text = self.invoke("validate", TREE, "--summary-only", "--format", "text")
+        self.assertIn("Individuals: 6", text)
+        self.assertIn("Summary:", text)
+        self.assertNotIn("Issues:", text)
+
     def test_audit_counts_the_whole_tree_and_bounds_even_a_single_large_finding(self):
         rows = (f"0 @I{i}@ INDI\n1 NAME Test /Duplicate/\n1 BIRT\n2 DATE 1840\n1 DEAT Y\n" for i in range(2000))
         tree = "0 HEAD\n1 GEDC\n2 VERS 7.0\n" + "".join(rows)
