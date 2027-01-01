@@ -1098,6 +1098,11 @@ def _blockers(db: sqlite3.Connection, original: sqlite3.Row) -> list[str]:
     cited = {c["citation_id"] for c in delta.get("changes", []) if c["kind"] == "citation"}
     if original["action"] in ("record_gps_assertion", "import_batch"):
         cited.update(json.loads(original["citation_ids_json"]))
+    retired_refs = set(cited) | {original["event_id"]}
+    if original["action"] == "import_batch":
+        retired_refs.update(
+            row[0] for row in db.execute("SELECT record_id FROM import_records WHERE batch_id=?", (delta.get("batch_id"),))
+        )
     payload = json.loads(original["payload_json"] or "{}")
     assertions = set(payload.get("assertion_ids", []))
     if "assertion_id" in payload:
@@ -1112,14 +1117,59 @@ def _blockers(db: sqlite3.Connection, original: sqlite3.Row) -> list[str]:
     conflicts = []
     for row in later:
         later_payload = json.loads(row["payload_json"] or "{}")
+        later_refs = later_payload.get("evidence_refs")
+        later_refs = set(later_refs) if isinstance(later_refs, list) else set()
         targets = retiring_people if row["action"] == "resolve_duplicate" else affected
         if (
             not targets.isdisjoint(json.loads(row["entity_ids_json"]))
             or not assertions.isdisjoint(later_payload.get("assertion_ids", []))
             or not cited.isdisjoint(json.loads(row["citation_ids_json"]))
+            or not retired_refs.isdisjoint(later_refs)
         ):
             conflicts.append(row["event_id"])
     return conflicts
+
+
+def _restore_cycles(db: sqlite3.Connection, original: sqlite3.Row, changes: list[dict[str, Any]]) -> list[str]:
+    """Name events whose active parent links would close a loop if a relationship is restored."""
+    parents: dict[str, list[tuple[str, str]]] = {}
+    for rel_id, child, parent in db.execute(
+        "SELECT rel_id, child_entity_id, parent_entity_id FROM relationships WHERE active=1"
+    ):
+        parents.setdefault(child, []).append((parent, rel_id))
+    crossed: set[str] = set()
+    for change in changes:
+        if change.get("kind") != "relationship" or change.get("after") is None:
+            continue
+        child, parent = change["child_id"], change["parent_id"]
+        stack: list[tuple[str, frozenset[str]]] = [(parent, frozenset())]
+        seen = {parent}
+        while stack:
+            current, trail = stack.pop()
+            if current == child:
+                crossed.update(trail)
+                break
+            for ancestor, rel_id in parents.get(current, ()):
+                if ancestor not in seen:
+                    seen.add(ancestor)
+                    stack.append((ancestor, trail | {rel_id}))
+    if not crossed:
+        return []
+    events: list[str] = []
+    for event_id, delta_json in db.execute(
+        """SELECT e.event_id, e.delta_json FROM audit_events e
+           WHERE e.seq > ? AND e.action IN ('apply_proposal', 'undo_event')
+             AND NOT EXISTS (SELECT 1 FROM audit_events u WHERE u.undo_of_event_id = e.event_id)
+           ORDER BY e.seq""",
+        (original["seq"],),
+    ):
+        delta = json.loads(delta_json)
+        if any(
+            change.get("kind") == "relationship" and change.get("rel_id") in crossed and change.get("after") is not None
+            for change in delta.get("changes", [])
+        ):
+            events.append(event_id)
+    return events or sorted(crossed)
 
 
 def _undo_batch(
@@ -1213,6 +1263,8 @@ def undo_event(
         rationale = decision(db, reasoning, [event_id] if evidence_refs is None else evidence_refs)
         if blockers := _blockers(db, original):
             return {"ok": False, "error": "undo_conflict", "blocking_event_ids": blockers}
+        if inverse["op"] == "apply_changes" and (cycles := _restore_cycles(db, original, inverse["changes"])):
+            return {"ok": False, "error": "undo_conflict", "blocking_event_ids": cycles}
         proposal_id = original["proposal_id"]
         event = _append_event(
             db,

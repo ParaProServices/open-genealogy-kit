@@ -9,7 +9,7 @@ from typing import Any
 
 from ._workspace_research import _json, citation_values, entity, grade, references, required
 from .epistemic import RESEARCH_STAGES, _refuse_unknown_fields, _would_create_parent_cycle
-from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
+from .gedcom import _NEGATIVE_MARKERS, _split_name, parse_genealogy_date
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
 _EVENT_TAGS = {
@@ -88,6 +88,17 @@ def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
             if key == "research_status" and value not in RESEARCH_STAGES:
                 raise ValueError("Invalid research_status.")
             person[key] = value
+    if "name" in changes:
+        display, given, surname = _split_name(person["name"])
+        if not display:
+            raise ValueError("Provide a name.")
+        for part, expected in (("given_name", given), ("surname", surname)):
+            if part in changes and person[part] != expected:
+                raise ValueError(f"{part} does not match the edited name.")
+        person["name"], person["given_name"], person["surname"] = display, given, surname
+        public = person.get("public")
+        if isinstance(public, dict):
+            person["public"] = {**public, "name": display, "given_name": given, "surname": surname}
 
 
 def _updates(op: dict[str, Any], keys: set[str]) -> dict[str, Any]:

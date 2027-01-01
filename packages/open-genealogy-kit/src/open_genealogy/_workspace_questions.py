@@ -66,6 +66,21 @@ def _generations(
     return depths
 
 
+def _parent_slots(parents: set[str], duplicate_pairs: list[tuple[str, str]]) -> int:
+    """Count parent slots, treating an open or same-person duplicate pair as one candidate."""
+    roots = {parent: parent for parent in parents}
+
+    def find(parent: str) -> str:
+        while roots[parent] != parent:
+            parent = roots[parent]
+        return parent
+
+    for a, b in duplicate_pairs:
+        if a in roots and b in roots:
+            roots[find(a)] = find(b)
+    return len({find(parent) for parent in parents})
+
+
 _CLAIMS = {
     "birth_date": "date of birth",
     "birth_place": "place of birth",
@@ -99,10 +114,17 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
             if rank == ranks[child]:
                 parents[child].add(parent)
     depths = _generations(parents, people, root)
+    duplicate_pairs = [
+        (a, b)
+        for a, b in db.execute(
+            """SELECT entity_a,entity_b FROM duplicate_resolutions
+               WHERE active=1 AND ruling IN ('pending_review','same_person')"""
+        )
+    ]
     walls, conflicts, missing, gaps, duplicates = [], [], [], [], []
     for key in sorted(depths, key=lambda k: (depths[k], k)):
         label = people[key]
-        if len(parents[key]) < 2:
+        if _parent_slots(parents[key], duplicate_pairs) < 2:
             who = "both parents" if not parents[key] else "the missing parent"
             walls.append(
                 f"Generation {depths[key]} · {label} — Who can identify {who}? "

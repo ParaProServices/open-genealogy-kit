@@ -13,6 +13,7 @@ import pytest
 from open_genealogy import workspace as ws
 from open_genealogy.cli import main
 from open_genealogy.epistemic import summarize_negative_coverage
+from open_genealogy.gedcom import parse_gedcom
 from open_genealogy.ingest import import_gedcom
 
 TREE = """0 HEAD
@@ -156,7 +157,12 @@ def test_import_research_review_resolve_undo_reopen(db):
     diff = proposed["dry_run_diff"]
     assert not diff["conflict"] and not diff["conflicts"]
     assert diff["modified"] == [
-        {"kind": "entity", "entity_id": SUBJECT, "before": {"name": "Mica Fable"}, "after": {"name": "Mika Fable"}}
+        {
+            "kind": "entity",
+            "entity_id": SUBJECT,
+            "before": {"name": "Mica Fable", "given_name": "Mica"},
+            "after": {"name": "Mika Fable", "given_name": "Mika"},
+        }
     ]
     assert diff["evidence_refs"] == refs and diff["reasoning"] == "Compare spelling on the original."
     assert canonical(db) == old
@@ -618,6 +624,88 @@ def test_invalid_coverage_or_evidence_is_atomic(db):
     assert canonical(db) == before and ws.verify_audit_chain(db)["event_count"] == 1
 
 
+def test_approved_name_edit_syncs_name_parts_and_public_view(tmp_path):
+    path = tmp_path / "private-note.sqlite"
+    source = tmp_path / "private-note.ged"
+    source_text = (
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME Holden /Quarterly/\n1 DEAT Y\n"
+        "1 NOTE HiddenPrivateText\n2 RESN privacy\n"
+        "0 @P2@ INDI\n1 NAME Mica /Fable/\n1 DEAT Y\n0 TRLR\n"
+    )
+    source.write_text(source_text, encoding="utf-8")
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+    # A parsed tree caches the public view of restricted lines; keep it on the entity to exercise the sync.
+    parsed = parse_gedcom(source_text)
+    with closing(sqlite3.connect(path)) as conn:
+        stored = json.loads(conn.execute("SELECT canonical_json FROM entities WHERE entity_id='E000001'").fetchone()[0])
+        stored["public"] = parsed.individuals["@P1@"]["public"]
+        conn.execute("UPDATE entities SET canonical_json=? WHERE entity_id='E000001'", (json.dumps(stored),))
+        conn.commit()
+    before = person(path, "E000001")
+    assert before["notes"] == ["HiddenPrivateText"] and before["public"]["notes"] == []
+    assert before["public"]["name"] == "Holden Quarterly"
+    with pytest.raises(ValueError):
+        ws.propose_edit(
+            path,
+            entity_id="E000001",
+            changes={"name": "Holden /Quarterly/", "given_name": "Wrong"},
+            reasoning="The parts disagree with the name.",
+            evidence_refs=REFS,
+        )
+    approve(path, "Holden /Quarterly-Reed/", key="E000001")
+    after = person(path, "E000001")
+    assert (after["name"], after["given_name"], after["surname"]) == (
+        "Holden Quarterly-Reed",
+        "Holden",
+        "Quarterly-Reed",
+    )
+    assert (after["public"]["name"], after["public"]["given_name"], after["public"]["surname"]) == (
+        "Holden Quarterly-Reed",
+        "Holden",
+        "Quarterly-Reed",
+    )
+    assert ws.workspace_entities(path)["entities"][0]["name"] == "Holden Quarterly-Reed"
+    approve(path, "Mica /Fable-Stone/", key="E000002")
+    edited = person(path, "E000002")
+    assert (edited["name"], edited["given_name"], edited["surname"]) == (
+        "Mica Fable-Stone",
+        "Mica",
+        "Fable-Stone",
+    )
+
+
+def test_missing_parent_question_collapses_duplicate_parent_pair(tmp_path):
+    path = tmp_path / "parents.sqlite"
+    source = tmp_path / "parents.ged"
+    source.write_text(
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME Ash /Rowan/\n1 BIRT\n2 DATE 1750\n1 FAMS @F1@\n"
+        "0 @P2@ INDI\n1 NAME Ash /Rowan/\n1 BIRT\n2 DATE 1750\n1 FAMS @F1@\n"
+        "0 @P3@ INDI\n1 NAME Wren /Rowan/\n1 BIRT\n2 DATE 1780\n1 FAMC @F1@\n"
+        "0 @F1@ FAM\n1 HUSB @P1@\n1 WIFE @P2@\n1 CHIL @P3@\n0 TRLR\n",
+        encoding="utf-8",
+    )
+    ws.init_workspace(path)
+    assert import_gedcom(path, source)["counts"]["pending_duplicates"] == 1
+    assert rows(path, "SELECT res_id,ruling FROM duplicate_resolutions WHERE active=1") == [
+        {"res_id": "D000001", "ruling": "pending_review"}
+    ]
+
+    def wren_walls():
+        return [
+            line for line in ws.build_questions_report(path).splitlines() if "Wren Rowan" in line and "Who can identify" in line
+        ]
+
+    assert len(wren_walls()) == 1 and "Who can identify the missing parent?" in wren_walls()[0]
+    ruled = ws.resolve_duplicate(path, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
+    assert len(wren_walls()) == 1 and "Who can identify the missing parent?" in wren_walls()[0]
+    assert ws.undo_event(path, ruled["event_id"], **REVIEW)["ok"]
+    ws.resolve_duplicate(path, "D000001", ruling="distinct_people", evidence_refs=REFS, **REVIEW)
+    assert wren_walls() == []
+
+
 def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, monkeypatch):
     monkeypatch.setattr("socket.socket", lambda *a, **k: pytest.fail("Reports must be offline"))
     ws.record_gps_assertion(db, SUBJECT, claim_type="birth_date", value="1873", source_citation="PrivateCitation", **REVIEW)
@@ -828,6 +916,94 @@ def test_undo_add_person_deactivates_pending_duplicates_referencing_retired_enti
             (new_entity_id, new_entity_id),
         ).fetchone()[0]
     assert active_for_retired == 0
+
+
+def test_undo_unlink_refuses_to_restore_link_that_would_create_ancestry_cycle(db):
+    links = rows(db, "SELECT rel_id, child_entity_id, parent_entity_id FROM relationships WHERE active=1")
+    assert [(link["child_entity_id"], link["parent_entity_id"]) for link in links] == [(SUBJECT, PARENT)]
+    staged = ws.propose_edit(
+        db,
+        {"operations": [{"op": "unlink_parent", "rel_id": links[0]["rel_id"]}]},
+        reasoning="Withdraw the parent link pending review.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, staged["proposal_id"], **REVIEW)
+    assert rows(db, "SELECT rel_id FROM relationships WHERE active=1") == []
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            """INSERT INTO relationships
+               (rel_id, child_entity_id, parent_entity_id, parent_kind, status, basis, citation_ids_json, active)
+               VALUES ('L900001', ?, ?, 'unknown', 'candidate', 'unverified', '[]', 1)""",
+            (PARENT, SUBJECT),
+        )
+        conn.commit()
+    before_head = ws.verify_audit_chain(db)
+    refused = ws.undo_event(db, approved["event_id"], **REVIEW)
+    assert refused["ok"] is False and refused["error"] == "undo_conflict"
+    assert rows(db, "SELECT rel_id FROM relationships WHERE active=1") == [{"rel_id": "L900001"}]
+    assert ws.verify_audit_chain(db) == before_head
+
+
+def test_undo_unlink_names_undo_event_that_restored_a_blocking_link(db):
+    links = rows(db, "SELECT rel_id FROM relationships WHERE active=1")
+    staged = ws.propose_edit(
+        db,
+        {"operations": [{"op": "unlink_parent", "rel_id": links[0]["rel_id"]}]},
+        reasoning="Withdraw the parent link pending review.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, staged["proposal_id"], **REVIEW)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            """INSERT INTO relationships
+               (rel_id, child_entity_id, parent_entity_id, parent_kind, status, basis, citation_ids_json, active)
+               VALUES ('L900001', ?, ?, 'unknown', 'candidate', 'unverified', '[]', 1)""",
+            (PARENT, SUBJECT),
+        )
+        conn.commit()
+    reverse_unlink = ws.approve_proposal(
+        db,
+        ws.propose_edit(
+            db,
+            {"operations": [{"op": "unlink_parent", "rel_id": "L900001"}]},
+            reasoning="Remove the reversed link while its evidence is checked.",
+            evidence_refs=REFS,
+        )["proposal_id"],
+        **REVIEW,
+    )
+    restored = ws.undo_event(db, reverse_unlink["event_id"], **REVIEW)
+    assert restored["ok"]
+    before_head = ws.verify_audit_chain(db)
+    refused = ws.undo_event(db, approved["event_id"], **REVIEW)
+    assert refused["ok"] is False and refused["error"] == "undo_conflict"
+    assert refused["blocking_event_ids"] == [restored["event_id"]]
+    assert rows(db, "SELECT child_entity_id, parent_entity_id FROM relationships WHERE active=1") == [
+        {"child_entity_id": PARENT, "parent_entity_id": SUBJECT}
+    ]
+    assert ws.verify_audit_chain(db) == before_head
+
+
+def test_undo_import_blocks_when_a_later_edit_cites_a_record_from_the_batch(db, tmp_path):
+    source = tmp_path / "second.ged"
+    source.write_text(
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n0 @Q1@ INDI\n1 NAME Wren /Ash/\n1 DEAT Y\n0 TRLR\n",
+        encoding="utf-8",
+    )
+    second = import_gedcom(db, source)
+    new_entity = rows(db, "SELECT entity_id FROM entities WHERE created_batch_id=?", second["batch_id"])[0]["entity_id"]
+    staged = ws.propose_edit(
+        db,
+        entity_id=new_entity,
+        changes={"name": "Wren /Ashby/"},
+        reasoning="Surname spelled out in the first batch record.",
+        evidence_refs=["R000002"],
+    )
+    edit = ws.approve_proposal(db, staged["proposal_id"], **REVIEW)
+    first_batch = rows(db, "SELECT batch_id FROM import_batches ORDER BY batch_id")[0]["batch_id"]
+    refused = ws.undo_import_batch(db, first_batch, **REVIEW)
+    assert refused["ok"] is False and refused["error"] == "undo_conflict"
+    assert refused["blocking_event_ids"] == [edit["event_id"]]
+    assert rows(db, "SELECT active FROM import_batches WHERE batch_id=?", first_batch) == [{"active": 1}]
 
 
 def test_resolved_gps_conflict_closes_prior_entries_and_reopens_on_later_conflict(db):
