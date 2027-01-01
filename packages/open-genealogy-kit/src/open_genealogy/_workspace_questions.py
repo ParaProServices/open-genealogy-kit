@@ -122,6 +122,30 @@ _CLAIMS = {
 }
 
 
+def _duplicate_representatives(db: sqlite3.Connection) -> dict[str, str]:
+    """Map entities in pending or same-person duplicate pairs to one shared representative."""
+    roots: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        root = key
+        while (parent := roots.get(root, root)) != root:
+            root = parent
+        while key != root:
+            nxt = roots.get(key, key)
+            roots[key] = root
+            key = nxt
+        return root
+
+    for a, b in db.execute(
+        """SELECT entity_a, entity_b FROM duplicate_resolutions
+           WHERE active=1 AND ruling IN ('pending_review','same_person')"""
+    ):
+        left, right = find(a), find(b)
+        if left != right:
+            roots[max(left, right)] = min(left, right)
+    return {key: find(key) for key in list(roots)}
+
+
 def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bool) -> dict[str, list[str]]:  # noqa: C901 - Collect prioritized research questions from one snapshot.
     people = _people(db, cutoff, redact)
     parents: dict[str, set[str]] = defaultdict(set)
@@ -140,12 +164,16 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
                 ranks[child] = rank
             if rank == ranks[child]:
                 parents[child].add(parent)
+    representatives = _duplicate_representatives(db)
     depths = _generations(parents, people, root)
     walls, conflicts, missing, gaps, duplicates = [], [], [], [], []
     for key in sorted(depths, key=lambda k: (depths[k], k)):
         label = people[key]
-        if len(parents[key]) < 2:
-            who = "both parents" if not parents[key] else "the missing parent"
+        # Two parents under a pending or same_person duplicate ruling may be one person, so
+        # they fill a single parent slot and the child still asks for the missing parent.
+        slots = {representatives.get(parent, parent) for parent in parents[key]}
+        if len(slots) < 2:
+            who = "both parents" if not slots else "the missing parent"
             walls.append(
                 f"Generation {depths[key]} · {label} — Who can identify {who}? "
                 "Does anyone have a birth entry, letter or family register naming them?"

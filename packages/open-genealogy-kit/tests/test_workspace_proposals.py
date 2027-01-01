@@ -764,6 +764,62 @@ def test_invalid_coverage_or_evidence_is_atomic(db):
     assert canonical(db) == before and ws.verify_audit_chain(db)["event_count"] == 1
 
 
+def test_missing_parent_wall_counts_duplicate_parent_pair_as_one_slot(tmp_path):
+    ged = (
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME John /Smith/\n1 BIRT\n2 DATE 1880\n1 FAMS @F1@\n"
+        "0 @P2@ INDI\n1 NAME Jon /Smith/\n1 BIRT\n2 DATE 1880\n1 FAMS @F1@\n"
+        "0 @P3@ INDI\n1 NAME Child /Smith/\n1 BIRT\n2 DATE 1905\n1 FAMC @F1@\n"
+        "0 @F1@ FAM\n1 HUSB @P1@\n1 WIFE @P2@\n1 CHIL @P3@\n0 TRLR\n"
+    )
+    facts = [
+        {"type": "birth_year", "value": "1880", "source_id": "register"},
+        {"type": "residence", "value": "Example Valley", "source_id": "directory"},
+    ]
+
+    def open_workspace(name):
+        path = tmp_path / name
+        source = tmp_path / f"{name}.ged"
+        source.write_text(ged, encoding="utf-8")
+        ws.init_workspace(path)
+        assert import_gedcom(path, source)["counts"]["pending_duplicates"] == 1
+        return path
+
+    def child_walls(path):
+        return [
+            line
+            for line in ws.build_questions_report(path).splitlines()
+            if "Child Smith" in line and "Who can identify" in line
+        ]
+
+    pending = open_workspace("pending.sqlite")
+    walls = child_walls(pending)
+    assert len(walls) == 1 and "the missing parent" in walls[0]
+
+    resolved = open_workspace("same.sqlite")
+    ws.resolve_duplicate(
+        resolved,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=facts,
+        evidence_refs=["R000001"],
+        **REVIEW,
+    )
+    walls = child_walls(resolved)
+    assert len(walls) == 1 and "the missing parent" in walls[0]
+
+    distinct = open_workspace("distinct.sqlite")
+    ws.resolve_duplicate(
+        distinct,
+        "D000001",
+        ruling="distinct_people",
+        corroborating_facts=[],
+        evidence_refs=["R000001"],
+        **REVIEW,
+    )
+    assert child_walls(distinct) == []
+
+
 def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, monkeypatch):
     monkeypatch.setattr("socket.socket", lambda *a, **k: pytest.fail("Reports must be offline"))
     ws.record_gps_assertion(db, SUBJECT, claim_type="birth_date", value="1873", source_citation="PrivateCitation", **REVIEW)
