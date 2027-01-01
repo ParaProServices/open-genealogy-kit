@@ -287,8 +287,10 @@ def build_questions_report(
         return render_questions(db, root_entity_id, fmt, living_cutoff, redact_living is not False)
 
 
-def write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None:
+def write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None:
     """Publish only a finished UTF-8 file in the destination directory."""
+    if type(force) is not bool:
+        raise ValueError("force must be a boolean.")
     workspace = _workspace_path(db_path)
     raw = str(output)
     if "\0" in raw or raw.replace("/", "\\").startswith(("\\\\", "\\??\\")):
@@ -312,6 +314,8 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
             prefix = previous.read(128).replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\n\r")
         if prefix.startswith((b"0 HEAD", b"SQLite format 3")):
             raise ValueError("A report cannot replace a GEDCOM or SQLite file.")
+        if not force:
+            raise FileExistsError("Output already exists. Use --force to replace an existing report file.")
     temp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=parent, delete=False) as temp:

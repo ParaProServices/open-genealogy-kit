@@ -699,8 +699,28 @@ def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path,
 
     monkeypatch.setattr(os, "replace", failed_replace)
     with pytest.raises(OSError):
-        ws.write_questions_report(db, output, "incomplete")
+        ws.write_questions_report(db, output, "incomplete", force=True)
     assert output.read_text() == "complete" and set(tmp_path.iterdir()) == files
+
+
+def test_questions_report_requires_force_to_replace_existing_file(db, tmp_path, capsys):
+    output = tmp_path / "questions.md"
+    output.write_text("unrelated", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="--force"):
+        ws.write_questions_report(db, output, "complete")
+    assert output.read_text(encoding="utf-8") == "unrelated"
+    with pytest.raises(ValueError, match="boolean"):
+        ws.write_questions_report(db, output, "complete", force=1)
+    ws.write_questions_report(db, output, "complete", force=True)
+    assert output.read_text(encoding="utf-8") == "complete"
+    assert main(["workspace", "questions", str(db), "-o", str(output)]) == 1
+    assert json.loads(capsys.readouterr().err)["error"] == (
+        "Output already exists. Use --force to replace an existing report file."
+    )
+    assert output.read_text(encoding="utf-8") == "complete"
+    assert main(["workspace", "questions", str(db), "-o", str(output), "--force"]) == 0
+    capsys.readouterr()
+    assert output.read_text(encoding="utf-8") == ws.build_questions_report(db)
 
 
 def test_report_allows_symlinked_ancestors_but_refuses_leaf_links(db, tmp_path):
