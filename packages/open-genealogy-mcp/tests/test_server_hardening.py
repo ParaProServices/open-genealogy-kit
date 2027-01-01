@@ -842,6 +842,21 @@ def test_an_answer_about_an_ordinary_tree_fits_into_a_chat_app(name, arguments, 
     assert len(json.dumps(result)) < CHAT_APP_LIMIT
 
 
+def test_the_catalogue_answer_summarises_when_full_and_keeps_every_id():
+    srv = server.GenealogyMCPServer()
+    srv.negotiated_protocol = "2025-11-25"
+    short = srv.handle_request(tool("archives_list_open", {}))["result"]
+    assert len(json.dumps(short)) < CHAT_APP_LIMIT
+    assert short["structuredContent"] == json.loads(short["content"][0]["text"])
+    brief = short["structuredContent"]
+    assert brief["summary"] is True and brief["count"] == len(brief["archives"])
+    full = srv.handle_request(tool("archives_list_open", {"summary": False}))["result"]
+    whole = full["structuredContent"]
+    assert "summary" not in whole
+    assert [e["id"] for e in brief["archives"]] == [e["id"] for e in whole["archives"]]
+    assert "homepage" in whole["archives"][0] and "homepage" not in brief["archives"][0]
+
+
 def test_a_long_land_transcription_does_not_crowd_out_the_audit():
     srv = server.GenealogyMCPServer()
     srv.negotiated_protocol = "2025-11-25"
