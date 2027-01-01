@@ -112,6 +112,15 @@ Section 1 prints every public function with its real signature; arguments after 
   - Validates whether an X-chromosome inheritance path (sequence of `"M"`/`"F"` from tester to ancestor) is biologically possible (no consecutive `"M" -> "M"` father-to-son transfers).
   - The size of the answer does not follow the size of `path`. `blocked_hops` lists at most `MAX_REPORTED_BLOCKED_HOPS` hops, earliest first, and `blocked_hops_truncated` is True when there were more; `blocked_hop_count` is always the number found in the whole path, and `possible` is read from that count. `explanation` writes the path out in full up to `MAX_PATH_STEPS_WRITTEN_OUT` entries and otherwise names how many there were. A path of ordinary length is answered exactly as before.
 
+### `claim_check.py`
+- `parse_report(text: str) -> list[Any]`
+- `parse_catalogue(text: str) -> dict[str, Any]`
+- `check_claim(subject: str, field: str, value: str, citations: Sequence[str], catalogue: Mapping[str, Mapping[str, Any]], *, record_type: str | None = None, quote: str | None = None, online: bool = False) -> dict[str, Any]`
+- `check_report(claims: list[Any], catalogue: Mapping[str, Mapping[str, Any]], *, online: bool = False) -> dict[str, Any]`
+  - Pass a JSON list or Markdown with fenced `claims` blocks to `parse_report`. Supply an independently reviewed JSON object to `parse_catalogue`. Duplicate keys are invalid.
+  - Each report row requires string `subject`, `field`, `value`, `record_type` and a list of citation IDs in `citations`. An optional `quote` must occur verbatim in the transcript. The one-claim helper can also check just the subject and field when no type is supplied.
+  - The catalogue maps IDs to records with `record_id`, `subject`, `record_type`, string `fields` and optional `transcript`, or to a single `derived_from` ID. Circular and missing targets contribute no evidence. Use opaque IDs. Online checks run only catalogue-supplied lookups via `query_open_archive`. See the kit README for the schema and example.
+
 ### `citations.py`
 - `format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]`
   - Evidence Explained-style formatter. A footnote has up to three layers, separated by semicolons: the record; the place where it was used; the source that a website names for it ("citing ...").
@@ -246,7 +255,7 @@ Every command writes one UTF-8 JSON object to stdout by default. `--json` reques
 
 With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates`, `blocking_event_ids` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
 
-`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
+`--strict` checks the entire result. `audit`, `claim-check` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
 
 - `open-genealogy export-gedcom [FILE] -o OUTPUT --gedcom-version {5.5.1,7.0} [--root XREF] [--direction {ancestors,descendants,both}] [--max-generations N] [--living-cutoff YEARS] [--reference-year YEAR] [--no-redact] [--overwrite]`
   - The living cutoff is at least 110 years. Both `--no-redact` and `--overwrite` require their full spelling. The source is always protected. The JSON report goes to standard output.
@@ -300,6 +309,7 @@ The following keys identify each result. See the module descriptions above for t
 | `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
 | `export-gedcom` | `ok`, `output_path`, `bytes_written`, `version`, `redact_living`, `counts`, `redacted_individuals`, `warnings` |
 | `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
+| `claim-check REPORT --catalogue FILE [--online]` | `ok` and ordered `claims` with citation IDs by reason. A conflicting field wins over support (`contradicted`). Otherwise an exact match is `supported`, resolved records without support are `unsupported`, and no usable record is `unverifiable`. Duplicate or unusable citations fail strict mode even alongside support. The independence score counts distinct supporting record IDs divided by supporting citations, or zero without support. |
 | `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
 | `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
 | `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |
