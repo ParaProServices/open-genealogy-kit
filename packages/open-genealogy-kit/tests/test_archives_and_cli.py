@@ -432,6 +432,10 @@ class TestCatalogueFacts(unittest.TestCase):
         ie_ids = {entry["id"] for entry in list_open_archives(region="IE")["archives"]}
         self.assertIn("tailte_eireann_archives", ie_ids)
         self.assertIn("irish_military_archives_mspc", ie_ids)
+        self.assertIsNone(self.by_id["tailte_eireann_archives"]["search_url_template"])
+        self.assertEqual(self.by_id["tailte_eireann_archives"]["access_mode"], "manual_only")
+        pa_ids = {entry["id"] for entry in list_open_archives(region="US-PA")["archives"]}
+        self.assertIn("villanova_digital_library_irish", pa_ids)
 
 
 class TestArchiveCsv(unittest.TestCase):

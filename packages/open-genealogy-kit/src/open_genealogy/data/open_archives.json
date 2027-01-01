@@ -2918,21 +2918,24 @@
         "archival",
         "historical"
       ],
-      "access_mode": "web_search_url",
+      "access_mode": "manual_only",
       "status": "link_out_only",
       "automation_allowed": false,
       "automation_prohibited": false,
       "homepage": "https://tailte.ie/our-archives/collections/",
       "api_base_url": null,
       "docs_url": "https://tailte.ie/our-archives/collections/",
-      "search_url_template": "https://tailte.ie/our-archives/collections/",
+      "search_url_template": null,
       "allowed_hosts": [
         "tailte.ie"
       ],
       "auth": "none",
       "rate_limit_rpm": 10,
       "cache_policy": "link_out_only",
-      "license_tos": "Official Irish Valuation Office (Tailte Eireann) archive covering post-Griffith's Valuation Revision Books from the mid-1850s onward. 2027-01-01 check: HTTP 200; link out only",
+      "license_tos": "Official Irish Valuation Office (Tailte Eireann) archive covering post-Griffith's Valuation Revision Books from the mid-1850s onward. 2027-01-01 check: HTTP 200; collections guide only (records are consulted in person by appointment, not via an online name search)",
+      "gotchas": [
+        "Valuation Revision Books for the Republic of Ireland are consulted in person by appointment at Tailte Eireann rather than through a free online name search."
+      ],
       "verified_date": "2027-01-01",
       "automation_decision": "manual-only",
       "licence_scope": "link_out_only"
@@ -3052,7 +3055,7 @@
     {
       "id": "villanova_digital_library_irish",
       "name": "Villanova University Digital Library — Irish-American Newspapers",
-      "region": "IE",
+      "region": "US-PA",
       "tier": "B",
       "categories": [
         "newspapers",
