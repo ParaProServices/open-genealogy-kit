@@ -430,6 +430,30 @@ def test_cycles_across_proposed_links_are_refused(db):
     assert ws.workspace_summary(db)["counts"]["relationships"] == 1
 
 
+def test_compatible_date_refinements_do_not_open_a_gps_conflict(db):
+    ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="2 FEB 1871",
+        source_citation="Fictional parish register of Example Valley, page 2.",
+        **REVIEW,
+    )
+    assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id=SUBJECT)
+    ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="3 MAR 1872",
+        source_citation="Fictional civil register of Example Valley, page 3.",
+        **REVIEW,
+    )
+    assert "conflicting evidence for date of birth" in ws.build_questions_report(db, root_entity_id=SUBJECT)
+    result = json.loads(rows(db, "SELECT result_json FROM gps_evaluations ORDER BY eval_id DESC LIMIT 1")[0]["result_json"])
+    conflict = next(item for item in result["conflicts"] if item["claim_type"] == "birth_date")
+    assert conflict["values"] == ["1871", "3 mar 1872"]
+
+
 def test_unexplained_date_conflict_prevents_same_person_ruling(db):
     pending = ws.propose_edit(
         db, entity_id="E000003", changes={"birth_year": 1895}, reasoning="Check an alternative date.", evidence_refs=REFS
