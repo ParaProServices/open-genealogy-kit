@@ -995,6 +995,10 @@ def build_tool_definitions(
                         "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration.",
                     },
                     "api_only": {"type": "boolean", "default": False},
+                    "summary": {
+                        "type": "boolean",
+                        "description": "One short record per archive instead of the full entry. When left out, short records are used automatically once the full list is longer than many chat apps take.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -1710,11 +1714,30 @@ class GenealogyMCPServer:
             return kit.land_records.build_land_search_links(**filters)
 
         if name == "archives_list_open":
-            _check_allowed_keys(args, {"region", "category", "api_only"})
+            _check_allowed_keys(args, {"region", "category", "api_only", "summary"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
             category = _require_str(args["category"], "category") if args.get("category") is not None else None
             api_only = _require_bool(args.get("api_only", False), "api_only")
-            return kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
+            summary = _require_bool(args["summary"], "summary") if args.get("summary") is not None else None
+            listed = kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
+            full_size = len(json.dumps(listed, ensure_ascii=False, separators=(",", ":")))
+            if summary is True or (summary is None and full_size > MAX_PAGE_CHARS):
+                keep = ("id", "name", "region", "categories", "tier", "access_mode", "automation_allowed")
+                listed["archives"] = [{key: entry[key] for key in keep if key in entry} for entry in listed["archives"]]
+                listed["summary"] = True
+                if summary is True and full_size <= MAX_PAGE_CHARS:
+                    listed["summary_note"] = (
+                        "Each archive shows its main facts only, as requested (summary=true). "
+                        "For full records, pass summary=false, filter by region or category so the slice fits, "
+                        "or run: open-genealogy archives list (package open-genealogy-kit)."
+                    )
+                else:
+                    listed["summary_note"] = (
+                        "The full list is longer than many chat apps take, so each archive shows its main facts only. "
+                        "Filter by region or category for full records, pass summary=false when your client accepts the full answer, "
+                        "or run: open-genealogy archives list (package open-genealogy-kit)."
+                    )
+            return listed
 
         if name == "archives_build_search_urls":
             _check_allowed_keys(args, {"surname", "given_name", "birth_year", "location", "region"})
