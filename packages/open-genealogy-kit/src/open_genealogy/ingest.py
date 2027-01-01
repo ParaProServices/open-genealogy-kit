@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from collections import Counter
@@ -257,6 +258,11 @@ def _name_keys(person: dict[str, Any]) -> tuple[str | None, str | None]:
     return name or None, sounds
 
 
+def _close_years(one: Any, other: Any) -> bool:
+    """True when two recorded years are both ints within the namesake tolerance."""
+    return type(one) is int and type(other) is int and abs(one - other) <= 2
+
+
 @dataclass
 class _Batch:
     db: sqlite3.Connection
@@ -375,7 +381,39 @@ class _Batch:
                 "budget": MAX_MATCH_CANDIDATES + 1,
             },
         )
-        for index, other in enumerate(rows):
+        born = record.canonical.get("birth_year")
+        died = record.canonical.get("death_year")
+        candidates = [dict(other) for other in rows]
+        seen = {candidate["entity_id"] for candidate in candidates}
+        # Entities added through workspace proposals have no import_records row, so compare
+        # their current canonical name and dates here with the same rules as the query above.
+        for row in self.db.execute(
+            """SELECT e.entity_id, e.canonical_json FROM entities e
+               WHERE e.kind='INDI' AND e.active=1 AND e.entity_id<>?
+                 AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.entity_id=e.entity_id AND r.active=1)
+               ORDER BY e.entity_id""",
+            (record.entity_id,),
+        ):
+            if row["entity_id"] in seen:
+                continue
+            person = json.loads(row["canonical_json"])
+            other_name, other_sounds = _name_keys(person)
+            exact = other_name is not None and other_name == name
+            phonetic = sounds is not None and other_sounds == sounds and other_name != name
+            near = _close_years(person.get("birth_year"), born) or _close_years(person.get("death_year"), died)
+            if not exact and not (phonetic and near):
+                continue
+            candidates.append(
+                {
+                    "entity_id": row["entity_id"],
+                    "exact_match": int(exact),
+                    "birth_year": person.get("birth_year"),
+                    "death_year": person.get("death_year"),
+                }
+            )
+            seen.add(row["entity_id"])
+        candidates.sort(key=lambda candidate: (-candidate["exact_match"], candidate["entity_id"]))
+        for index, other in enumerate(candidates):
             if index == MAX_MATCH_CANDIDATES:
                 self.truncated = True
                 break

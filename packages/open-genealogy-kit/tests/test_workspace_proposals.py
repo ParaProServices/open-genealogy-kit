@@ -546,6 +546,54 @@ def test_same_person_refuses_corroborating_birth_date_outside_both_candidates(db
     assert any(item.startswith("birth_date_outside_candidates:") for item in audit["conflicting_facts"])
 
 
+@pytest.mark.parametrize(
+    ("changes", "line", "detector"),
+    [
+        ({"name": "Quincy Thistlewood", "birth_year": 1880}, "Quincy /Thistlewood/", "name"),
+        (
+            {"name": "John Smith", "given_name": "John", "surname": "Smith", "birth_year": 1880},
+            "Jon /Smyth/",
+            "soundex_and_date",
+        ),
+    ],
+)
+def test_import_matches_namesake_against_proposal_added_person(db, tmp_path, changes, line, detector):
+    proposal = ws.propose_edit(
+        db, {"op": "add_person", **changes}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+    )
+    added = proposal["dry_run_diff"]["added"][0]["entity_id"]
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    nl = chr(10)
+    source = tmp_path / "namesake.ged"
+    source.write_text(
+        nl.join(
+            [
+                "0 HEAD",
+                "1 SOUR FamilySearch",
+                "1 GEDC",
+                "2 VERS 7.0",
+                "0 @P@ INDI",
+                f"1 NAME {line}",
+                "1 BIRT",
+                "2 DATE 1881",
+                "0 TRLR",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    result = import_gedcom(db, source)
+    found = rows(
+        db,
+        "SELECT entity_a, entity_b, source_detector, ruling FROM duplicate_resolutions WHERE entity_a=? OR entity_b=?",
+        added,
+        added,
+    )
+    assert result["counts"]["pending_duplicates"] == 1
+    assert len(found) == 1 and added in (found[0]["entity_a"], found[0]["entity_b"])
+    assert found[0]["source_detector"] == detector and found[0]["ruling"] == "pending_review"
+
+
 def test_year_fields_replay_in_the_same_order_after_canonical_serialization(db):
     pending = ws.propose_edit(
         db,
