@@ -76,8 +76,9 @@ def _parent_slots(parents: set[str], duplicate_pairs: list[tuple[str, str]]) -> 
         return parent
 
     for a, b in duplicate_pairs:
-        if a in roots and b in roots:
-            roots[find(a)] = find(b)
+        roots.setdefault(a, a)
+        roots.setdefault(b, b)
+        roots[find(a)] = find(b)
     return len({find(parent) for parent in parents})
 
 

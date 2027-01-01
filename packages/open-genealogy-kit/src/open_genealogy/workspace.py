@@ -1100,9 +1100,9 @@ def _blockers(db: sqlite3.Connection, original: sqlite3.Row) -> list[str]:
         cited.update(json.loads(original["citation_ids_json"]))
     retired_refs = set(cited) | {original["event_id"]}
     if original["action"] == "import_batch":
-        retired_refs.update(
-            row[0] for row in db.execute("SELECT record_id FROM import_records WHERE batch_id=?", (delta.get("batch_id"),))
-        )
+        inverse = json.loads(original["inverse_delta_json"] or "{}")
+        batch_id = delta.get("batch_id") or inverse.get("batch_id")
+        retired_refs.update(row[0] for row in db.execute("SELECT record_id FROM import_records WHERE batch_id=?", (batch_id,)))
     payload = json.loads(original["payload_json"] or "{}")
     assertions = set(payload.get("assertion_ids", []))
     if "assertion_id" in payload:
@@ -1139,9 +1139,12 @@ def _restore_cycles(db: sqlite3.Connection, original: sqlite3.Row, changes: list
         parents.setdefault(child, []).append((parent, rel_id))
     crossed: set[str] = set()
     for change in changes:
-        if change.get("kind") != "relationship" or change.get("after") is None:
+        if change.get("kind") != "relationship" or change.get("before") is not None or change.get("after") is None:
+            continue  # Only an inactive link coming back can close a loop.
+        child, parent, rel_id = change["child_id"], change["parent_id"], change["rel_id"]
+        if child == parent:
+            crossed.add(rel_id)
             continue
-        child, parent = change["child_id"], change["parent_id"]
         stack: list[tuple[str, frozenset[str]]] = [(parent, frozenset())]
         seen = {parent}
         while stack:
@@ -1149,10 +1152,11 @@ def _restore_cycles(db: sqlite3.Connection, original: sqlite3.Row, changes: list
             if current == child:
                 crossed.update(trail)
                 break
-            for ancestor, rel_id in parents.get(current, ()):
+            for ancestor, link_id in parents.get(current, ()):
                 if ancestor not in seen:
                     seen.add(ancestor)
-                    stack.append((ancestor, trail | {rel_id}))
+                    stack.append((ancestor, trail | {link_id}))
+        parents.setdefault(child, []).append((parent, rel_id))
     if not crossed:
         return []
     events: list[str] = []

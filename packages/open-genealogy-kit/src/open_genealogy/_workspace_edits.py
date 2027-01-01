@@ -75,6 +75,7 @@ def _event(person: dict[str, Any], event_type: str, changes: dict[str, Any]) -> 
 
 def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
     _refuse_unknown_fields("person", changes, _PERSON_FIELDS)
+    original_name = person.get("name")
     # Replaying sorted JSON at approval must build the same event order as staging.
     for key, value in sorted(changes.items()):
         if key in {"birth_year", "death_year"}:
@@ -92,13 +93,16 @@ def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
         display, given, surname = _split_name(person["name"])
         if not display:
             raise ValueError("Provide a name.")
-        for part, expected in (("given_name", given), ("surname", surname)):
-            if part in changes and person[part] != expected:
-                raise ValueError(f"{part} does not match the edited name.")
-        person["name"], person["given_name"], person["surname"] = display, given, surname
-        public = person.get("public")
-        if isinstance(public, dict):
-            person["public"] = {**public, "name": display, "given_name": given, "surname": surname}
+        if display != original_name:
+            for part, expected in (("given_name", given), ("surname", surname)):
+                if part in changes and person[part] != expected:
+                    raise ValueError(f"{part} does not match the edited name.")
+            person["name"], person["given_name"], person["surname"] = display, given, surname
+            public = person.get("public")
+            if isinstance(public, dict):
+                person["public"] = {**public, "name": display, "given_name": given, "surname": surname}
+        else:
+            person["name"] = display
 
 
 def _updates(op: dict[str, Any], keys: set[str]) -> dict[str, Any]:

@@ -650,7 +650,7 @@ def test_approved_name_edit_syncs_name_parts_and_public_view(tmp_path):
         ws.propose_edit(
             path,
             entity_id="E000001",
-            changes={"name": "Holden /Quarterly/", "given_name": "Wrong"},
+            changes={"name": "Holden /Quarterly-Reed/", "given_name": "Wrong"},
             reasoning="The parts disagree with the name.",
             evidence_refs=REFS,
         )
@@ -674,6 +674,38 @@ def test_approved_name_edit_syncs_name_parts_and_public_view(tmp_path):
         "Mica",
         "Fable-Stone",
     )
+
+
+def test_unchanged_name_keeps_explicit_name_parts(tmp_path):
+    path = tmp_path / "explicit-parts.sqlite"
+    source = tmp_path / "explicit-parts.ged"
+    source.write_text(
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME John /Smythe/\n2 GIVN Johnny\n2 SURN Smythe\n1 DEAT Y\n0 TRLR\n",
+        encoding="utf-8",
+    )
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+    before = person(path, "E000001")
+    assert (before["name"], before["given_name"], before["surname"]) == ("John Smythe", "Johnny", "Smythe")
+    staged = ws.propose_edit(
+        path,
+        entity_id="E000001",
+        changes={"name": "John /Smythe/", "sex": "M"},
+        reasoning="The marker gives the sex and repeats the name.",
+        evidence_refs=REFS,
+    )
+    ws.approve_proposal(path, staged["proposal_id"], **REVIEW)
+    after = person(path, "E000001")
+    assert (after["name"], after["given_name"], after["surname"]) == ("John Smythe", "Johnny", "Smythe")
+    assert after["sex"] == "M"
+
+
+def test_parent_slots_follow_chained_duplicate_rulings():
+    from open_genealogy._workspace_questions import _parent_slots
+
+    assert _parent_slots({"A", "B"}, [("A", "X"), ("X", "B")]) == 1
+    assert _parent_slots({"A", "B"}, [("A", "X")]) == 2
 
 
 def test_missing_parent_question_collapses_duplicate_parent_pair(tmp_path):
@@ -981,6 +1013,71 @@ def test_undo_unlink_names_undo_event_that_restored_a_blocking_link(db):
         {"child_entity_id": PARENT, "parent_entity_id": SUBJECT}
     ]
     assert ws.verify_audit_chain(db) == before_head
+
+
+def test_undo_unlink_detects_self_parent_loop(db):
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            """INSERT INTO relationships
+               (rel_id, child_entity_id, parent_entity_id, parent_kind, status, basis, citation_ids_json, active)
+               VALUES ('L900002', ?, ?, 'unknown', 'candidate', 'unverified', '[]', 1)""",
+            (SUBJECT, SUBJECT),
+        )
+        conn.commit()
+    staged = ws.propose_edit(
+        db,
+        {"operations": [{"op": "unlink_parent", "rel_id": "L900002"}]},
+        reasoning="Withdraw the impossible self link.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, staged["proposal_id"], **REVIEW)
+    before_head = ws.verify_audit_chain(db)
+    refused = ws.undo_event(db, approved["event_id"], **REVIEW)
+    assert refused["ok"] is False and refused["error"] == "undo_conflict"
+    assert refused["blocking_event_ids"] == ["L900002"]
+    assert rows(db, "SELECT rel_id FROM relationships WHERE active=1 AND rel_id='L900002'") == []
+    assert ws.verify_audit_chain(db) == before_head
+
+
+def test_undo_refuses_two_restored_links_that_together_close_a_cycle(tmp_path):
+    path = tmp_path / "joint-cycle.sqlite"
+    source = tmp_path / "joint-cycle.ged"
+    source.write_text(
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME Alder /Trunk/\n1 DEAT Y\n"
+        "0 @P2@ INDI\n1 NAME Birch /Trunk/\n1 DEAT Y\n"
+        "0 @P3@ INDI\n1 NAME Cedar /Trunk/\n1 DEAT Y\n"
+        "0 @F1@ FAM\n1 HUSB @P3@\n1 CHIL @P2@\n"
+        "0 @F2@ FAM\n1 HUSB @P1@\n1 CHIL @P3@\n0 TRLR\n",
+        encoding="utf-8",
+    )
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+    links = rows(path, "SELECT rel_id FROM relationships WHERE active=1 ORDER BY rel_id")
+    assert len(links) == 2
+    staged = ws.propose_edit(
+        path,
+        {"operations": [{"op": "unlink_parent", "rel_id": link["rel_id"]} for link in links]},
+        reasoning="Withdraw both links pending review.",
+        evidence_refs=REFS,
+    )
+    unlinked = ws.approve_proposal(path, staged["proposal_id"], **REVIEW)
+    assert rows(path, "SELECT rel_id FROM relationships WHERE active=1") == []
+    staged_link = ws.propose_edit(
+        path,
+        {"operations": [{"op": "link_parent", "child_id": "E000001", "parent_id": "E000002"}]},
+        reasoning="The later record names Birch as Alder's parent.",
+        evidence_refs=REFS,
+    )
+    linked = ws.approve_proposal(path, staged_link["proposal_id"], **REVIEW)
+    before_head = ws.verify_audit_chain(path)
+    refused = ws.undo_event(path, unlinked["event_id"], **REVIEW)
+    assert refused["ok"] is False and refused["error"] == "undo_conflict"
+    assert refused["blocking_event_ids"] == [linked["event_id"]]
+    assert rows(path, "SELECT child_entity_id, parent_entity_id FROM relationships WHERE active=1") == [
+        {"child_entity_id": "E000001", "parent_entity_id": "E000002"}
+    ]
+    assert ws.verify_audit_chain(path) == before_head
 
 
 def test_undo_import_blocks_when_a_later_edit_cites_a_record_from_the_batch(db, tmp_path):
