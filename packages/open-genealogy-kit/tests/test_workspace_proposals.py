@@ -773,6 +773,32 @@ def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     assert "Cinder" not in ws.build_questions_report(db)
 
 
+def test_custom_living_cutoff_uses_range_upper_bound_of_linked_records(db, tmp_path):
+    year = date.today().year
+    source = tmp_path / "fiction3.ged"
+    nl = chr(10)
+    head = nl.join(
+        [
+            "0 HEAD",
+            "1 SOUR FamilySearch",
+            "1 GEDC",
+            "2 VERS 7.0",
+            "0 @P@ INDI",
+            "1 _FSFTID ZZZZ-ZZ2",
+            "1 NAME Ember /Synthetic/",
+            "1 BIRT",
+            "2 DATE ",
+        ]
+    )
+    source.write_text(head + str(year - 120) + nl + "0 TRLR" + nl, encoding="utf-8")
+    import_gedcom(db, source)
+    source.write_text(head + f"BET {year - 120} AND {year - 114}" + nl + "0 TRLR" + nl, encoding="utf-8")
+    import_gedcom(db, source)
+    assert "Ember" in ws.build_questions_report(db)
+    assert "Ember" in ws.build_questions_report(db, living_cutoff=114)
+    assert "Ember" not in ws.build_questions_report(db, living_cutoff=115)
+
+
 def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path, monkeypatch):
     output = tmp_path / "questions.md"
     ws.write_questions_report(db, output, "complete")
