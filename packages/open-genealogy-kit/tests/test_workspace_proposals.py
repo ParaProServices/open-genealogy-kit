@@ -862,6 +862,27 @@ def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, 
     assert search["search_id"] not in ws.build_questions_report(db)
 
 
+def test_approved_edit_refreshes_cached_redaction_for_a_living_person(db):
+    def shown(key):
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == key)
+
+    assert shown(LIVING)["name"] == "Living" and shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 2
+    proposal = ws.propose_edit(
+        db,
+        entity_id=LIVING,
+        changes={"death_year": 2020},
+        reasoning="Transcribed the fictional death register.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert shown(LIVING)["name"] == "Secret Livetest" and not shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 1
+    assert ws.undo_event(db, approved["event_id"], **REVIEW)["ok"]
+    assert shown(LIVING)["name"] == "Living" and shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 2
+
+
 def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     source = tmp_path / "fiction2.ged"
     record = (

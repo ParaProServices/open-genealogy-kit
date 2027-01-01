@@ -10,6 +10,7 @@ from typing import Any
 from ._workspace_research import _json, citation_values, entity, grade, references, required
 from .epistemic import RESEARCH_STAGES, _refuse_unknown_fields, _would_create_parent_cycle
 from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
+from .privacy import redact_person
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
 _EVENT_TAGS = {
@@ -352,6 +353,20 @@ def plan_edits(db: sqlite3.Connection, delta: dict[str, Any] | None) -> Plan:
     return plan
 
 
+def _refresh_redaction(db: sqlite3.Connection, entity_id: str) -> None:
+    """Re-evaluate the import-time redaction cache so an approved edit is not masked by a stale name."""
+    row = db.execute("SELECT canonical_json FROM entities WHERE entity_id=? AND active=1", (entity_id,)).fetchone()
+    if not row:
+        return
+    view = redact_person(json.loads(row["canonical_json"]))
+    for record_id, cached in db.execute(
+        "SELECT record_id, redaction FROM import_records WHERE entity_id=? AND active=1", (entity_id,)
+    ).fetchall():
+        fresh = view["name"] if view["redacted"] else ("Private" if cached == "Private" else None)
+        if fresh != cached:
+            db.execute("UPDATE import_records SET redaction=? WHERE record_id=?", (fresh, record_id))
+
+
 def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str) -> None:
     key, before, after = change["entity_id"], change["before"], change["after"]
     if before is None:
@@ -361,6 +376,7 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
             "INSERT INTO entities(entity_id,kind,canonical_json,research_status,updated_rev) VALUES (?,'INDI',?,?,?)",
             (key, _json(person), stage, revision),
         )
+        _refresh_redaction(db, key)
     else:
         row = db.execute("SELECT * FROM entities WHERE entity_id=? AND active=1", (key,)).fetchone()
         if not row:
@@ -380,6 +396,7 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
             "UPDATE entities SET canonical_json=?,research_status=?,updated_rev=? WHERE entity_id=?",
             (_json(person), stage, revision, key),
         )
+        _refresh_redaction(db, key)
 
 
 def _apply_relationship(db: sqlite3.Connection, change: dict[str, Any]) -> None:
