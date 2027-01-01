@@ -93,15 +93,16 @@ def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
         display, given, surname = _split_name(person["name"])
         if not display:
             raise ValueError("Provide a name.")
+        for part, expected in (("given_name", given), ("surname", surname)):
+            if part in changes and person[part] != expected:
+                raise ValueError(f"{part} does not match the edited name.")
         if display != original_name:
-            for part, expected in (("given_name", given), ("surname", surname)):
-                if part in changes and person[part] != expected:
-                    raise ValueError(f"{part} does not match the edited name.")
             person["name"], person["given_name"], person["surname"] = display, given, surname
             public = person.get("public")
             if isinstance(public, dict):
                 person["public"] = {**public, "name": display, "given_name": given, "surname": surname}
         else:
+            # Unchanged display name: keep existing explicit parts unless changes supplied them.
             person["name"] = display
 
 

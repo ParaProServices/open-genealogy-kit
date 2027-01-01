@@ -701,6 +701,27 @@ def test_unchanged_name_keeps_explicit_name_parts(tmp_path):
     assert after["sex"] == "M"
 
 
+def test_unchanged_name_still_rejects_mismatched_explicit_parts(tmp_path):
+    path = tmp_path / "mismatch.sqlite"
+    source = tmp_path / "mismatch.ged"
+    source.write_text(
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME John /Smythe/\n2 GIVN Johnny\n2 SURN Smythe\n1 DEAT Y\n0 TRLR\n",
+        encoding="utf-8",
+    )
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+    with pytest.raises(ValueError, match="given_name does not match the edited name"):
+        ws.propose_edit(
+            path,
+            entity_id="E000001",
+            changes={"name": "John /Smythe/", "given_name": "Jane"},
+            reasoning="The marker gives a conflicting given name.",
+            evidence_refs=REFS,
+        )
+    assert person(path, "E000001")["given_name"] == "Johnny"
+
+
 def test_parent_slots_follow_chained_duplicate_rulings():
     from open_genealogy._workspace_questions import _parent_slots
 
