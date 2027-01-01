@@ -18,6 +18,7 @@ from .gedcom import (
     MAX_GEDCOM_BYTES,
     MAX_MATCH_CANDIDATES,
     GedcomTree,
+    _duplicate_candidate_groups,
     _extract_text_with_cont,
     _Node,
     _parse_event,
@@ -25,6 +26,7 @@ from .gedcom import (
     _read_records,
     _restriction,
     decode_gedcom,
+    diff_trees,
     soundex,
 )
 from .privacy import _FamilyLinks, _fold_text, _is_restricted, redact_person
@@ -310,7 +312,9 @@ class _Batch:
                 self._pending(record, other, "ambiguous_external_id")
             self.truncated |= len(matches) > MAX_MATCH_CANDIDATES
 
-    def _pending(self, record: _Record, other_id: str, detector: str, other: sqlite3.Row | None = None) -> None:
+    def _pending(
+        self, record: _Record, other_id: str, detector: str, other: sqlite3.Row | dict[str, Any] | None = None
+    ) -> None:
         assert record.entity_id is not None
         pair = sorted((record.entity_id, other_id))
         if self.db.execute("SELECT 1 FROM duplicate_resolutions WHERE entity_a=? AND entity_b=? AND active=1", pair).fetchone():
@@ -422,6 +426,75 @@ class _Batch:
             self._pending(record, other["entity_id"], detector, other)
             if self.truncated and self.counts["pending_duplicates"] == before >= MAX_PENDING_DUPLICATES_PER_IMPORT:
                 break
+
+    def _workspace_tree(self, version: str) -> GedcomTree:
+        """Active people and families the workspace held before this batch, keyed by entity ID."""
+
+        def rows(kind: str) -> dict[str, dict[str, Any]]:
+            return {
+                entity_id: json.loads(canonical)
+                for entity_id, canonical in self.db.execute(
+                    """SELECT entity_id, canonical_json FROM entities
+                       WHERE kind=? AND active=1 AND (created_batch_id IS NULL OR created_batch_id<>?)
+                       ORDER BY entity_id""",
+                    (kind, self.batch_id),
+                )
+            }
+
+        return GedcomTree(version=version, individuals=rows("INDI"), families=rows("FAM"))
+
+    def store_duplicate_candidates(self, tree: GedcomTree) -> None:
+        """Seed pending candidates from validate_gedcom duplicate groups and from diff_trees against the workspace."""
+
+        def usable(person: dict[str, Any]) -> bool:
+            # Placeholder names and numbered labels have no phonetic key; never seed them.
+            name, sounds = _name_keys(person)
+            return name is not None and sounds is not None
+
+        for group in _duplicate_candidate_groups(tree.individuals):
+            members = [
+                record
+                for _year, xref in group
+                if (record := self.by_xref.get(xref)) is not None
+                and record.kind == "INDI"
+                and record.entity_id is not None
+                and usable(record.canonical)
+            ]
+            for other in members[1:]:
+                if other.entity_id is not None:
+                    self._pending(
+                        members[0],
+                        other.entity_id,
+                        "validate_gedcom",
+                        {
+                            "birth_year": other.canonical.get("birth_year"),
+                            "death_year": other.canonical.get("death_year"),
+                        },
+                    )
+        workspace_tree = self._workspace_tree(tree.version)
+        if not workspace_tree.individuals:
+            return
+        report = diff_trees(tree, workspace_tree, redact_living=False)
+        for match in report["matched"]:
+            record = self.by_xref.get(match["xref_a"])
+            other_id = match["xref_b"]
+            other = workspace_tree.individuals.get(other_id) or {}
+            if (
+                record is None
+                or record.kind != "INDI"
+                or record.entity_id is None
+                or record.entity_id == other_id
+                or not usable(record.canonical)
+                or not usable(other)
+            ):
+                continue
+            self._pending(
+                record,
+                other_id,
+                "diff_trees",
+                {"birth_year": other.get("birth_year"), "death_year": other.get("death_year")},
+            )
+        self.truncated |= bool(report.get("truncated"))
 
     def store_records(self, records: list[_Record], text: str, roots: list[_Node]) -> None:
         uses = Counter((r.kind, key) for r in records for key in r.keys)
@@ -670,6 +743,7 @@ def import_gedcom(
             ),
         )
         batch.store_records(records, text, roots)
+        batch.store_duplicate_candidates(tree)
         batch.store_evidence(records)
         batch.store_relationships(tree)
         counts = {
