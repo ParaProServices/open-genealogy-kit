@@ -857,6 +857,17 @@ def test_the_catalogue_answer_summarises_when_full_and_keeps_every_id():
     assert "homepage" in whole["archives"][0] and "homepage" not in brief["archives"][0]
 
 
+def test_explicit_summary_on_a_filtered_slice_does_not_claim_the_list_was_too_long():
+    srv = server.GenealogyMCPServer()
+    srv.negotiated_protocol = "2025-11-25"
+    asked = srv.handle_request(tool("archives_list_open", {"region": "AR", "summary": True}))["result"]["structuredContent"]
+    assert asked["summary"] is True and 0 < asked["count"] < 20
+    assert "longer than many chat apps" not in asked["summary_note"]
+    assert "as requested" in asked["summary_note"]
+    assert "summary=false" in asked["summary_note"]
+    assert "homepage" not in asked["archives"][0]
+
+
 def test_a_long_land_transcription_does_not_crowd_out_the_audit():
     srv = server.GenealogyMCPServer()
     srv.negotiated_protocol = "2025-11-25"

@@ -1,7 +1,7 @@
 # Interface Contract: `open_genealogy` Core <-> `open_genealogy_mcp` & Multi-Host Plugins
 
 Version: `0.2.0` (2026-12-29).
-The [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog (84 sources total) and, with GEDCOM export, bring the server to 19 offline read-only tools.
+The [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog, which held 67 sources before #51 and 84 after it, and, with GEDCOM export, bring the server to 19 offline read-only tools.
 Every function of `open_genealogy` that builds a result returns JSON-serializable `dict[str, Any]` (or a dataclass providing `.to_dict()`) so both CLI (`--json`) and MCP tools share one deterministic contract with zero duplicate business logic. Small helpers return a plain value, as printed below.
 
 Section 1 prints every public function with its real signature; arguments after `*` must be named. `test_audit_core_contract.py` compares them with the code.

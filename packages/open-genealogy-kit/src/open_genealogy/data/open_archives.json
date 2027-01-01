@@ -2233,7 +2233,7 @@
       "automation_prohibited": false,
       "homepage": "https://dp.la/",
       "api_base_url": "https://api.dp.la/v2/items",
-      "docs_url": "https://dp.la/developers",
+      "docs_url": "https://pro.dp.la/developers",
       "search_url_template": "https://dp.la/",
       "allowed_hosts": [
         "dp.la",
@@ -2242,7 +2242,7 @@
       "auth": "manual_review",
       "rate_limit_rpm": 0,
       "cache_policy": "manual_tos_review",
-      "license_tos": "Aggregates US library, archive and museum items; API v2 needs a free key (per issue). 2026-12-31 check: robots.txt disallows /search, sets Crawl-delay: 2 and blocks GPTBot and ClaudeBot; dp.la/developers returned 403 and /robots /api.dp.la returned 404, so API terms were not read. Hold until the developer terms are checked in a browser",
+      "license_tos": "Aggregates US library, archive and museum items; API v2 needs a free key (per issue). 2026-12-31 check: robots.txt disallows /search, sets Crawl-delay: 2 and blocks GPTBot and ClaudeBot; dp.la/developers returned 404 (the developer portal moved to pro.dp.la/developers, which returned 403 to scripted urllib) and /robots and /api.dp.la returned 404, so API terms were not read. Hold until the developer terms are checked in a browser",
       "verified_date": "2026-12-31",
       "automation_decision": "hold",
       "licence_scope": "manual_tos_review"
