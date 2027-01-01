@@ -472,6 +472,80 @@ def test_unexplained_date_conflict_prevents_same_person_ruling(db):
     )["ok"]
 
 
+@pytest.mark.parametrize(("sex_a", "sex_b"), [("M", "F"), ("F", "M")])
+def test_same_person_requires_explanation_for_conflicting_sex(db, sex_a, sex_b):
+    for key, sex in ((SUBJECT, sex_a), ("E000003", sex_b)):
+        pending = ws.propose_edit(
+            db, entity_id=key, changes={"sex": sex}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+        )
+        ws.approve_proposal(db, pending["proposal_id"], **REVIEW)
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The register recorded the sex of the wrong sibling.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert f"sex: {sex_a} vs {sex_b}" in audit["conflicting_facts"]
+
+
+@pytest.mark.parametrize(("sex_a", "sex_b"), [("M", "U"), ("F", "X"), ("M", "M")])
+def test_same_person_accepts_matching_or_unknown_sex_codes(db, sex_a, sex_b):
+    for key, sex in ((SUBJECT, sex_a), ("E000003", sex_b)):
+        pending = ws.propose_edit(
+            db, entity_id=key, changes={"sex": sex}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+        )
+        ws.approve_proposal(db, pending["proposal_id"], **REVIEW)
+    assert ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)[
+        "ok"
+    ]
+
+
+def test_same_person_refuses_entities_already_linked_as_parent_and_child(db):
+    pending = ws.propose_edit(
+        db,
+        {"op": "link_parent", "child_id": "E000003", "parent_id": SUBJECT},
+        reasoning="Linked the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, pending["proposal_id"], **REVIEW)["ok"]
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The parent link belongs to a different child of the same name.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert any(item.startswith("parent_child_link:") for item in audit["conflicting_facts"])
+
+
+def test_same_person_refuses_corroborating_birth_date_outside_both_candidates(db):
+    facts = [{"type": "birth_date", "value": "1895", "source_id": "register"}, FACTS[1]]
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=facts, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=facts,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The certificate year was misread as 1895 in the fictional transcript.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert any(item.startswith("birth_date_outside_candidates:") for item in audit["conflicting_facts"])
+
+
 def test_year_fields_replay_in_the_same_order_after_canonical_serialization(db):
     pending = ws.propose_edit(
         db,

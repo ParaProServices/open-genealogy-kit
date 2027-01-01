@@ -13,6 +13,7 @@ from .citations import format_citation
 from .epistemic import (
     _has_information,
     _refuse_unknown_fields,
+    _written_date,
     evaluate_disambiguation,
     grade_epistemic_claim,
     summarize_negative_coverage,
@@ -403,6 +404,49 @@ def _fact(fact: Any) -> tuple[str, str, str] | None:
     return key, normalized, _fold_text(source).rstrip(".")
 
 
+_KNOWN_SEX = frozenset({"M", "F"})
+_EVENT_DATE_FACTS = {"birth_date": "birth", "death_date": "death"}
+
+
+def _sex_code(value: Any) -> str:
+    text = value.strip().upper() if isinstance(value, str) else ""
+    return text if text in _KNOWN_SEX else ""
+
+
+def _identity_conflicts(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    candidates: list[dict[str, Any]],
+    matching: list[tuple[str, str, str]],
+) -> list[str]:
+    """Conflicts implied by workspace state or by the reviewer's own corroborating facts."""
+    conflicts: list[str] = []
+    sex_a, sex_b = (_sex_code(candidate.get("sex")) for candidate in candidates)
+    if sex_a and sex_b and sex_a != sex_b:
+        conflicts.append(f"sex: {sex_a} vs {sex_b}")
+    pair = (row["entity_a"], row["entity_b"])
+    linked = db.execute(
+        """SELECT rel_id FROM relationships
+           WHERE active=1 AND status<>'disputed'
+             AND ((child_entity_id=? AND parent_entity_id=?) OR (child_entity_id=? AND parent_entity_id=?))
+           ORDER BY rel_id LIMIT 1""",
+        (pair[0], pair[1], pair[1], pair[0]),
+    ).fetchone()
+    if linked:
+        conflicts.append(f"parent_child_link: {pair[0]} and {pair[1]} are already linked by {linked['rel_id']}")
+    for key, value, _ in matching:
+        event = _EVENT_DATE_FACTS.get(key)
+        claim = _year_range(value) if event else None
+        if not event or claim is None:
+            continue
+        written = [_written_date(candidate, event) for candidate in candidates]
+        spans = [_year_range(text) if text is not None else None for text in written]
+        if any(span is None or not (claim[1] < span[0] or claim[0] > span[1]) for span in spans):
+            continue
+        conflicts.append(f"{key}_outside_candidates: {value} (a {written[0] or 'unknown'} vs b {written[1] or 'unknown'})")
+    return conflicts
+
+
 def disambiguate(
     db: sqlite3.Connection,
     row: sqlite3.Row,
@@ -415,20 +459,22 @@ def disambiguate(
     candidates = []
     for key in ("entity_a", "entity_b"):
         person = json.loads(entity(db, row[key])["canonical_json"])
-        candidates.append({k: person.get(k) for k in ("name", "birth_year", "death_year", "birth", "death")})
+        candidates.append({k: person.get(k) for k in ("name", "sex", "birth_year", "death_year", "birth", "death")})
     names = {" ".join(re.findall(r"\w+", _fold_text(c["name"]))) for c in candidates}
     matching = [item for fact in facts if (item := _fact(fact)) and item[1] not in names]
     if ruling == "same_person" and not any(
         a != b and x != y and (not s and not t or s and t and s != t) for a, x, s in matching for b, y, t in matching
     ):
         raise ValueError("same_person requires at least 2 independent corroborating facts beyond name.")
+    conflicting = json.loads(row["conflicting_facts_json"] or "[]")
+    conflicting.extend(_identity_conflicts(db, row, candidates, matching))
     audit = evaluate_disambiguation(
         {
             "candidate_a": candidates[0],
             "candidate_b": candidates[1],
             "ruling": ruling,
             "matching_facts": [f"{key} {value}" for key, value, _ in matching],
-            "conflicting_facts": json.loads(row["conflicting_facts_json"] or "[]"),
+            "conflicting_facts": conflicting,
             "conflict_explanation": conflict_explanation,
         }
     )
