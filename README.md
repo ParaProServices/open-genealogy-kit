@@ -38,7 +38,7 @@ Check the referenced records before editing. A missing citation is a warning. Th
 
 Keep editing in Gramps or maintaining your tree in [webtrees](https://webtrees.net/gedcom/). Run the kit on an export before you share it or after you import another branch. Compare two exports to spot changes, check where the evidence runs out, then review the original records before making corrections in your genealogy app.
 
-- **Local by default.** The first install may download packages. After installation the CLI and read-only MCP server can audit GEDCOM 5.5.1 and 7.0 files and browse 84 archives and directories offline. Both packages use the Python standard library. Live public archive queries require explicit opt-in.
+- **Local by default.** The first install may download packages. After installation the CLI and read-only MCP server can audit GEDCOM 5.5.1 and 7.0 files and browse 102 archives and directories offline. Both packages use the Python standard library. Live public archive queries require explicit opt-in.
 - **Review before sharing.** By default the kit hides people who may be living, including those with unknown birth dates and no death evidence. The 110-year rule is a precaution. Inspect the report for sensitive relationships and places. A cloud assistant has its own data handling policies.
 - **Limits.** The kit flags possible duplicates and gaps. It cannot prove a relationship, correct the source GEDCOM or keep an atlas in sync with later edits. Export again after a change.
 
@@ -167,7 +167,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `dna_shared_cm_relationships` | Yes | Offline Shared cM Project v4 (March 2020) relative likelihoods, half-relationships, and endogamy warnings; not posterior probabilities |
 | `dna_check_xdna_path` | Yes | Verify biological validity of X-chromosome inheritance paths (no `M -> M` hops) |
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
-| `archives_list_open` | Yes | Browse 84 archives and directories in 21 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
+| `archives_list_open` | Yes | Browse 102 archives and directories in 21 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
 | `archives_build_search_urls` | Yes | Generate search links for a name (or the start page where a site has no linkable search), without a network call |
 | `land_search_links` | Yes | Build offline BLM GLO land patent, NARA land-entry file, Five Tribes allotment, and county deed links with citation stubs |
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
@@ -190,7 +190,7 @@ column joins multiple categories with semicolons, automation shows the catalogue
 decision, and url points to the homepage. Formula-like cells get a leading
 apostrophe. The default output remains JSON.
 
-**Coverage (84 Sources, 21 Countries)**
+**Coverage (102 Sources, 21 Countries)**
 
 Every entry has a tier (A+ to D; D means that automated access is forbidden or refused), an automation verdict and the date on which its official page was last read (`verified_date`). Trove and FactGrid could not be opened live in the review of 2026-12-25; they keep the date of the check before it and were compared with archived copies of their pages.
 - **US & Five Tribes / Oklahoma**: NARA Catalog AWS S3 bulk + API v2, NARA 1950 Census S3, **Dawes / Five Civilized Tribes NAIDs** (`608958`, `251747`, `617283`, `649436`, `652462`, `650814`, `559520`), **Guion Miller Eastern Cherokee NAIDs** (`301643`, `300330`, `300329`), Library of Congress / Chronicling America, Oklahoma Historical Society Indian Pioneer Histories, Oklahoma Digital Prairie, BLM GLO, WikiTree.

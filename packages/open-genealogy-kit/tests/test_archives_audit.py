@@ -243,6 +243,7 @@ class CatalogueTests(unittest.TestCase):
             return {entry["region"] for entry in archives.list_open_archives(region=asked)["archives"]}
 
         self.assertEqual(regions("US-OK"), {"GLOBAL", "US", "US-OK"})
-        self.assertEqual(regions("us-ny"), {"GLOBAL", "US"})  # a state without an archive of its own in the catalogue
+        self.assertEqual(regions("us-ny"), {"GLOBAL", "US", "US-NY"})
+        self.assertEqual(regions("us-wy"), {"GLOBAL", "US"})  # a state without an archive of its own in the catalogue
         self.assertLessEqual({"GLOBAL", "US", "US-OK", "US-TX"}, regions("US"))
         self.assertEqual(regions("global"), {"GLOBAL"})

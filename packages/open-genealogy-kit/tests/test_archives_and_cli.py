@@ -391,6 +391,48 @@ class TestCatalogueFacts(unittest.TestCase):
         line = next(line for line in text.splitlines() if "Strict ToS Compliance" in line)
         self.assertEqual(set(re.findall(r"`([^`:]+)`", line)), blocked)
 
+    def test_part6_free_newspaper_and_regional_portals_verified(self) -> None:
+        part6_manual = (
+            "the_ancestor_hunt_newspapers",
+            "dan_munz_global_sources_directory",
+            "gateway_oklahoma_history",
+            "ok2explore_vital",
+            "carlisle_indian_school_drc",
+            "kshs_digital_newspapers",
+            "ohio_memory_newspapers",
+            "ny_state_military_museum_cw",
+            "shsmo_missouri_newspapers",
+            "mo_digital_heritage_deaths",
+            "portal_to_texas_history",
+            "the_gazette_uk_ie",
+            "tailte_eireann_archives",
+            "irish_military_archives_mspc",
+        )
+        part6_hold = (
+            "nyc_municipal_archives_vital",
+            "nys_historic_newspapers",
+            "ohio_history_death_index",
+            "villanova_digital_library_irish",
+        )
+        for aid in part6_manual:
+            self.assertEqual(self.by_id[aid]["automation_decision"], "manual-only", aid)
+            self.assertFalse(self.by_id[aid]["automation_prohibited"], aid)
+        for aid in part6_hold:
+            self.assertEqual(self.by_id[aid]["automation_decision"], "hold", aid)
+            self.assertEqual(self.by_id[aid]["status"], "manual_tos_review_required", aid)
+        part6_all = set(part6_manual) | set(part6_hold)
+        other_homepages = {entry["homepage"] for aid, entry in self.by_id.items() if aid not in part6_all}
+        part6_homepages = [self.by_id[aid]["homepage"] for aid in part6_all]
+        self.assertEqual(len(part6_homepages), len(set(part6_homepages)), "duplicate homepage among Part 6 entries")
+        self.assertTrue(set(part6_homepages).isdisjoint(other_homepages), "Part 6 homepage duplicates an existing entry")
+        ok_ids = {entry["id"] for entry in list_open_archives(region="US-OK")["archives"]}
+        self.assertIn("gateway_oklahoma_history", ok_ids)
+        self.assertIn("oklahoma_historical_society_iph", ok_ids)
+        self.assertIn("the_ancestor_hunt_newspapers", ok_ids)
+        ie_ids = {entry["id"] for entry in list_open_archives(region="IE")["archives"]}
+        self.assertIn("tailte_eireann_archives", ie_ids)
+        self.assertIn("irish_military_archives_mspc", ie_ids)
+
 
 class TestArchiveCsv(unittest.TestCase):
     def test_filtered_csv_follows_catalogue_order(self):

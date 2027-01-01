@@ -49,3 +49,10 @@
 - **Author:** Blaine T. Bettinger, March 2020, https://thegeneticgenealogist.com
 - **License:** Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/ (stated on https://dnapainter.com/tools/sharedcmv4, read on 2026-12-25)
 - **Used in:** `packages/open-genealogy-kit/src/open_genealogy/data/shared_cm_v4.json`, the ranges behind `dna_shared_cm_relationships`
+
+---
+
+## 5. Community Archive Directories & Research Guidance (Part 6, verified 2027-01-01)
+
+- **Dan Munz — Global Genealogy Sources Directory:** https://gist.github.com/danmunz/85b7725536aed8730d5b7f25018d78c2 (curated directory and AI search guidance; credits `ParaProServices/open-genealogy-kit` and upstream community repositories; inspired our undigitized archival file-title search, military unit diary, and source-acknowledgment guidance, including `@Uuuutya`'s archival file-title search tip)
+- **Kenneth R. Marks — *The Ancestor Hunt*:** https://theancestorhunt.com/newspaper-research-links.html (curated directory of 89,000+ free online historical newspaper titles across the U.S., Canada, and Europe)
