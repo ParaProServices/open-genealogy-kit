@@ -476,23 +476,23 @@ class _Batch:
             return
         report = diff_trees(tree, workspace_tree, redact_living=False)
         for match in report["matched"]:
-            record = self.by_xref.get(match["xref_a"])
+            new_record = self.by_xref.get(match["xref_a"])
             other_id = match["xref_b"]
-            other = workspace_tree.individuals.get(other_id) or {}
+            other_person = workspace_tree.individuals.get(other_id) or {}
             if (
-                record is None
-                or record.kind != "INDI"
-                or record.entity_id is None
-                or record.entity_id == other_id
-                or not usable(record.canonical)
-                or not usable(other)
+                new_record is None
+                or new_record.kind != "INDI"
+                or new_record.entity_id is None
+                or new_record.entity_id == other_id
+                or not usable(new_record.canonical)
+                or not usable(other_person)
             ):
                 continue
             self._pending(
-                record,
+                new_record,
                 other_id,
                 "diff_trees",
-                {"birth_year": other.get("birth_year"), "death_year": other.get("death_year")},
+                {"birth_year": other_person.get("birth_year"), "death_year": other_person.get("death_year")},
             )
         self.truncated |= bool(report.get("truncated"))
 
