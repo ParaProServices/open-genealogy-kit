@@ -22,7 +22,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Never
 
-from . import __version__
+from . import __version__, _brick_wall
 from . import workspace as ws
 from ._installation import _doctor, _read_sample
 from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
@@ -673,6 +673,15 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_del.add_argument("--expected-revision", default=None)
     p_del.add_argument("--dry-run", action="store_true")
 
+    wall = sub.add_parser("brick-wall", allow_abbrev=False, help="Review a shared family question offline")
+    wall_sub = wall.add_subparsers(dest="action", required=True)
+    prepare = wall_sub.add_parser("prepare", allow_abbrev=False, help="Review and save a new local exchange file")
+    prepare.add_argument("draft", type=Path)
+    prepare.add_argument("-o", "--output", required=True, type=Path)
+    merge = wall_sub.add_parser("merge", allow_abbrev=False, help="Compare replies against the current local plan")
+    merge.add_argument("plan", type=Path)
+    merge.add_argument("replies", type=Path, nargs="*")
+
     p_ws = sub.add_parser("workspace", allow_abbrev=False, help="Manage a private local SQLite research workspace")
     ws_sub = p_ws.add_subparsers(dest="workspace_cmd", required=True)
     ws_sub.add_parser("init", allow_abbrev=False, help="Create a database that stores living people unredacted")
@@ -757,7 +766,7 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         command.add_argument(
             "--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)"
         )
-    for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
+    for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values(), prepare, merge):
         command.add_argument(
             "--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format"
         )
@@ -995,6 +1004,11 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
             )
         elif args.command == "pii-scan":
             result = scan_path_for_pii(args.target, denylist=args.denylist, max_file_bytes=MAX_GEDCOM_BYTES)
+        elif args.command == "brick-wall":
+            if args.action == "prepare":
+                result = _brick_wall.prepare(args.draft, args.output)
+            else:
+                result = _brick_wall.merge(args.plan, args.replies)
         elif args.command == "workspace":
             result = _workspace_command(args)
             if args.workspace_cmd == "questions" and args.output is None and not args.as_json:

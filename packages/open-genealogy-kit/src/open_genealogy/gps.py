@@ -80,6 +80,16 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
     ``derived_from`` names the source id of that record. Authored works (online trees, family
     histories) count only with primary information: they retell other sources, and often each other.
     """
+    eligible = [
+        item
+        for item in items
+        if _norm(item.get("source_type")) != "authored" or _norm(item.get("information_type")) == "primary"
+    ]
+    return len(_source_groups(eligible))
+
+
+def _source_groups(items: list[dict[str, Any]], *, match_trees: bool = False) -> list[list[int]]:
+    """Group positions by common origin. The exchange also flags identical tree assertions as possible copies."""
     # The answer is the number of groups that the shared keys join up, found by keeping, for each key,
     # which group it belongs to. Written as a list of key-sets rescanned for every entry instead, a
     # ledger of n entries costs n * groups, so this is the same count arrived at in one pass.
@@ -93,11 +103,12 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
             leader[key], key = root, leader[key]
         return root
 
-    for item in items:
-        if _norm(item.get("source_type")) == "authored" and _norm(item.get("information_type")) != "primary":
-            continue
+    anchors: dict[int, tuple[str, str]] = {}
+    for index, item in enumerate(items):
         named = (("id", "source_id"), ("id", "derived_from"), ("text", "citation"))
         keys = {(kind, name) for kind, k in named if (name := " ".join(_norm(item.get(k)).split()).rstrip("."))}
+        if match_trees and item["kind"] == "tree":
+            keys.add(("tree", " ".join(_norm(item["claim"]).split()).rstrip(".")))
         joined = None
         for key in keys:  # one entry's own keys name one source, so they all join each other
             leader.setdefault(key, key)
@@ -106,7 +117,12 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
                 joined = root
             elif root != joined:
                 leader[root] = joined
-    return len({group_of(key) for key in leader})
+        if joined is not None:
+            anchors[index] = joined
+    groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for index, key in anchors.items():
+        groups[group_of(key)].append(index)
+    return list(groups.values())
 
 
 def _support(items: list[dict[str, Any]], originals_extant: bool) -> tuple[int, bool]:
