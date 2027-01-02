@@ -86,9 +86,9 @@ class WallTests(unittest.TestCase):
         self.assertEqual(
             report["candidates"],
             [
-                {"candidate": 2, "for": [21], "against": []},
-                {"candidate": 3, "for": [10], "against": [21]},
-                {"candidate": 4, "for": [], "against": [21]},
+                {"candidate": 2, "records": {"for": [21], "against": []}, "trees": {"for": [], "against": []}},
+                {"candidate": 3, "records": {"for": [], "against": [21]}, "trees": {"for": [10], "against": []}},
+                {"candidate": 4, "records": {"for": [], "against": [21]}, "trees": {"for": [], "against": []}},
             ],
         )
         self.assertEqual(report["challenge_target"], 2)
@@ -109,7 +109,7 @@ class WallTests(unittest.TestCase):
         contrary.update(source_id=31, citation="Millwick estate file 8")
         self.challenge.update(status="found", findings=[contrary])
         self.reply["results"].append(self.challenge)
-        self.assertEqual(self.merge()["candidates"][0]["against"], [31])
+        self.assertEqual(self.merge()["candidates"][0]["records"]["against"], [31])
         contrary["stance"] = "for"
         self.merge(status=1)
         contrary.update(stance="against", candidate=4)
@@ -149,7 +149,8 @@ class WallTests(unittest.TestCase):
         report = self.merge()
         self.assertIn("untrusted", report["review"].lower())
         self.assertEqual(
-            report["claims"][4], {"task": 1, "entry": 1, "source_id": 21, "candidate": 2, "stance": "for", "confidence": "high"}
+            report["claims"][4],
+            {"task": 1, "entry": 1, "source_id": 21, "kind": "record", "candidate": 2, "stance": "for", "confidence": "high"},
         )
         claim["instructions"] = "Secret"
         self.merge(status=1)
@@ -261,3 +262,104 @@ class WallTests(unittest.TestCase):
         self.plan["people"].append({"id": 5, "name": "Edna Vale", "birth_year": 1841})
         self.prepare()
         self.assertEqual(json.loads(self.out.read_text()), self.plan)
+
+    def test_hidden_names_match_whole_values_and_words_only(self):
+        shown = self.plan["people"] + [{"id": 5, "name": "Joann Vale", "birth_year": 1840}]
+        for name in ("Art", "Ida", "Start", "Ann Vale"):
+            with self.subTest(name=name):
+                self.out = self.root / name
+                self.plan["people"] = shown + [{"id": 6, "name": name, "living": True}]
+                self.prepare()
+                self.assertEqual(json.loads(self.out.read_text())["people"], shown)
+                self.invoke("merge", self.write("local", self.plan), self.out)
+
+    def test_hidden_names_still_caught_in_nested_values(self):
+        for name, mention in (("Art", "Art."), ("Ann Vale", "Vale, Ann"), ("William Grove", "Bill Grove")):
+            with self.subTest(name=name):
+                self.plan["people"] = self.reply["people"] + [{"id": 5, "name": name, "living": True}]
+                self.write("plan", self.plan)
+                self.reply["results"][0]["findings"][0]["claim"] = "Roll of " + mention
+                self.merge(status=1)
+                self.plan["tasks"][0]["forms"].append(mention)
+                self.prepare(status=1)
+                self.plan["tasks"][0]["forms"].pop()
+
+    def test_repeated_spelling_inside_one_task(self):
+        self.plan["tasks"][0]["forms"].extend(["Fénn Vale", " FENN  VALE "])
+        self.prepare()
+        self.invoke("merge", self.out)
+        self.plan["tasks"][1].update(record_set="Birth register", forms=["fenn vale"])
+        self.invoke("merge", self.write("overlap", self.plan), status=1)
+
+    def test_invisible_characters_in_prepare_and_merge(self):
+        for char in "\u034f\u3164\u2800\u115f\u1160\uffa0\u180b\u180f\ufe00\ufe0f\U000e0100\U000e01ef":
+            with self.subTest(code=hex(ord(char)), action="merge"):
+                self.reply["results"][0]["findings"][0]["claim"] = f"A{char}B"
+                self.merge(status=1)
+            with self.subTest(code=hex(ord(char)), action="prepare"):
+                self.out = self.root / hex(ord(char))
+                self.plan["question"] = f"A{char}B"
+                self.prepare(status=1)
+                self.assertFalse(self.out.exists())
+        self.plan["question"] = "Café Cafe\u0301 한글 日本語 العربية हिन्दी"
+        self.out = self.root / "scripts"
+        self.prepare()
+        self.invoke("merge", self.out)
+
+    def test_matching_tree_claims_need_the_same_candidate_and_stance(self):
+        b, c = self.plan["facts"][2:]
+        del b["derived_from"], c["derived_from"]
+        b["candidate"] = 2
+        c["stance"] = "against"
+        report = self.invoke("merge", self.write("distinct", self.plan))
+        self.assertEqual(report["source_groups"], [[1], [10], [11], [12]])
+
+    def test_tree_copy_variants_without_provenance(self):
+        for tree in self.plan["facts"][2:]:
+            del tree["derived_from"]
+        for variant in ("Iven was Fenn’s father.", "Íven was Fenn's father.", "Iven was Fenn's father!"):
+            with self.subTest(variant=variant):
+                self.plan["facts"][2]["claim"] = variant
+                report = self.invoke("merge", self.write("copies", self.plan))
+                self.assertEqual(report["source_groups"], [[1], [10, 11, 12]])
+
+    def test_gps_does_not_match_by_tree_wording(self):
+        from open_genealogy.gps import _independent_sources, _source_groups
+
+        rows = self.plan["facts"][1:]
+        for row in rows:
+            row.pop("derived_from", None)
+        self.assertEqual(_source_groups(rows), [[0], [1], [2]])
+        self.assertEqual(_independent_sources(rows), 3)
+        rows[1]["derived_from"] = 10
+        rows[2]["citation"] = rows[1]["citation"].upper() + "."
+        self.assertEqual(_independent_sources(rows), 1)
+
+    def test_source_id_cannot_mean_two_things_across_helpers(self):
+        first = self.write("first", self.reply)
+        contrary = finding(2, "against", "Different father on this entry.")
+        self.challenge.update(status="found", findings=[contrary])
+        second = self.plan | {"results": [self.challenge]}
+        self.invoke("merge", self.base, first, self.write("second", second))
+        for change in ({"kind": "tree"}, {"citation": "Millwick births 1842 entry 10"}):
+            with self.subTest(change=change):
+                self.challenge["findings"] = [contrary | change]
+                self.invoke("merge", self.base, first, self.write("second", second), status=1)
+
+    def test_prepare_refuses_conflicting_source_ids(self):
+        self.plan["facts"][1]["source_id"] = 1
+        self.prepare(status=1)
+        self.assertFalse(self.out.exists())
+
+    def test_tree_and_record_support_are_separate_even_when_linked(self):
+        copy = finding(2, "for", "Copied the register.")
+        copy.update(source_id=22, kind="tree", citation="Vale tree 4", derived_from=21)
+        self.reply["results"][0]["findings"].append(copy)
+        report = self.merge()
+        self.assertEqual(
+            [c["kind"] for c in report["claims"]], ["record", "tree", "tree", "tree", "record", "record", "record", "tree"]
+        )
+        self.assertEqual(report["candidates"][0]["records"]["for"], [21])
+        self.assertEqual(report["candidates"][0]["trees"]["for"], [21])
+        self.assertEqual(report["candidates"][1]["records"]["for"], [])
+        self.assertEqual(report["candidates"][1]["trees"]["for"], [10])
