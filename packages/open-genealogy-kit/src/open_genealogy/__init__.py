@@ -8,13 +8,16 @@ from .atlas import build_atlas_payload, export_atlas_html, render_atlas_html
 from .citations import SUPPORTED_SOURCE_TYPES, format_citation
 from .dna import analyze_shared_cm, check_xdna_inheritance
 from .epistemic import (
+    DELETION_PROOF_LEVELS,
     EPISTEMIC_BASES,
     EPISTEMIC_STATUSES,
     PARENT_KINDS,
+    PROMOTION_PROOF_LEVELS,
     RESEARCH_STAGES,
     acquire_integration_lock,
     apply_atomic_delta,
     apply_delta_file,
+    assess_proof_checklist,
     compute_revision,
     evaluate_blind_verification,
     evaluate_disambiguation,
@@ -46,16 +49,19 @@ __version__ = "0.2.0"
 
 __all__ = [
     "__version__",
+    "DELETION_PROOF_LEVELS",
     "EPISTEMIC_BASES",
     "EPISTEMIC_STATUSES",
     "GedcomTree",
     "PARENT_KINDS",
+    "PROMOTION_PROOF_LEVELS",
     "RESEARCH_STAGES",
     "SUPPORTED_SOURCE_TYPES",
     "acquire_integration_lock",
     "analyze_shared_cm",
     "apply_atomic_delta",
     "apply_delta_file",
+    "assess_proof_checklist",
     "build_ahnentafel_tracker",
     "build_archive_search_urls",
     "build_atlas_payload",

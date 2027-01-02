@@ -45,10 +45,35 @@ class WallTests(unittest.TestCase):
                 ],
             },
             {"task": 3, "helper": 1, "status": "could_not_open", "findings": []},
-            {"task": 4, "helper": 1, "status": "nothing_found", "findings": []},
+            {
+                "task": 4,
+                "helper": 1,
+                "status": "nothing_found",
+                "findings": [],
+                "receipt": {
+                    "query": "Fenn Vale",
+                    "place": "Millwick",
+                    "start": 1842,
+                    "end": 1842,
+                    "control_hit": "Found Pell Vale at West Wharf in 1842 directory.",
+                },
+            },
             {"task": 5, "helper": 1, "status": "not_searched", "findings": []},
         ]
-        self.challenge = {"task": 2, "helper": 2, "target": 2, "status": "nothing_found", "findings": []}
+        self.challenge = {
+            "task": 2,
+            "helper": 2,
+            "target": 2,
+            "status": "nothing_found",
+            "findings": [],
+            "receipt": {
+                "query": "Fenn Vale",
+                "place": "Millwick",
+                "start": 1842,
+                "end": 1860,
+                "control_hit": "Found Orin Vale estate file index 1858.",
+            },
+        }
 
     def write(self, name, data):
         path = self.root / name
@@ -106,8 +131,13 @@ class WallTests(unittest.TestCase):
 
     def test_disproof_only(self):
         contrary = finding(2, "against", "Index names another father.")
-        contrary.update(source_id=31, citation="Millwick estate file 8")
+        contrary.update(
+            source_id=31,
+            citation="Millwick estate file 8",
+            subject_link={"source_id": 1, "basis": "Same East Mill residence."},
+        )
         self.challenge.update(status="found", findings=[contrary])
+        self.challenge.pop("receipt", None)
         self.reply["results"].append(self.challenge)
         self.assertEqual(self.merge()["candidates"][0]["records"]["against"], [31])
         contrary["stance"] = "for"
@@ -339,6 +369,7 @@ class WallTests(unittest.TestCase):
         first = self.write("first", self.reply)
         contrary = finding(2, "against", "Different father on this entry.")
         self.challenge.update(status="found", findings=[contrary])
+        self.challenge.pop("receipt", None)
         second = self.plan | {"results": [self.challenge]}
         self.invoke("merge", self.base, first, self.write("second", second))
         for change in ({"kind": "tree"}, {"citation": "Millwick births 1842 entry 10"}):

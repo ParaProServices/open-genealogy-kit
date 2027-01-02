@@ -8,7 +8,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._workspace_research import _json, citation_values, entity, grade, references, required
-from .epistemic import RESEARCH_STAGES, _refuse_unknown_fields, _would_create_parent_cycle
+from .epistemic import (
+    _HIGH_STATUSES,
+    RESEARCH_STAGES,
+    _biological_chronology_issue,
+    _biological_chronology_warning,
+    _refuse_unknown_fields,
+    _would_create_parent_cycle,
+)
 from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
@@ -116,7 +123,11 @@ class Plan:
     assertions: set[str] = field(default_factory=set)
     citations: set[str] = field(default_factory=set)
     grades: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[dict[str, str]] = field(default_factory=list)
     allocations: list[tuple[str, str]] = field(default_factory=list)
+    unlinked_high_confidence: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    _citation_types: dict[str, str] = field(default_factory=dict)
+    _staged_rel_checks: list[tuple[str, str, str, str, str, list[str]]] = field(default_factory=list)
     _people: dict[str, dict[str, Any]] = field(default_factory=dict)
     _parents: dict[str, dict[str, Any]] | None = None
     _counters: dict[str, int] = field(default_factory=dict)
@@ -221,8 +232,24 @@ class Plan:
         self.once(rel_id)
         self.entities.update((child, parent))
         updated = None
+        extra: dict[str, Any] = {}
         if op["op"] == "unlink_parent":
             _refuse_unknown_fields("unlink_parent", op, ("op", "rel_id"))
+            assert old is not None
+            children_by_parent: dict[str, set[str]] = {}
+            for c_id, info in self._parents.items():
+                for link in info["parents"]:
+                    children_by_parent.setdefault(link["parent_id"], set()).add(c_id)
+            seen_desc: set[str] = set()
+            stack = list(children_by_parent.get(child, ()))
+            while stack:
+                cur = stack.pop()
+                if cur not in seen_desc:
+                    seen_desc.add(cur)
+                    stack.extend(children_by_parent.get(cur, ()))
+            extra["affected_descendants"] = len(seen_desc)
+            if old["status"] in _HIGH_STATUSES:
+                self.unlinked_high_confidence.append((rel_id, old["status"], list(old["citations"])))
         else:
             _refuse_unknown_fields("relationship", updates, _REL_FIELDS)
             values = {
@@ -236,6 +263,9 @@ class Plan:
             refs = values["citations"]
             refs = [] if refs == [] else references(self.db, refs, citations_only=True)
             audit = grade(rel_id, values["status"], values["basis"], refs, values["parent_kind"])
+            self._staged_rel_checks.append(
+                (child, parent, audit["parent_kind"], audit["effective_status"], audit["basis"], list(refs))
+            )
             self.grades.append(audit)
             self.citations.update(refs)
             updated = {
@@ -249,10 +279,20 @@ class Plan:
             if link in parents or _would_create_parent_cycle(self._parents, child, parent):
                 raise ValueError("Duplicate parent link or ancestry cycle.")
             parents.append(link)
+            if old is not None and old["status"] in _HIGH_STATUSES and updated["status"] not in _HIGH_STATUSES:
+                self.unlinked_high_confidence.append((rel_id, old["status"], list(old["citations"])))
         if updated == old:
             raise ValueError("The relationship would not change.")
         self.changes.append(
-            {"kind": "relationship", "rel_id": rel_id, "child_id": child, "parent_id": parent, "before": old, "after": updated}
+            {
+                "kind": "relationship",
+                "rel_id": rel_id,
+                "child_id": child,
+                "parent_id": parent,
+                "before": old,
+                "after": updated,
+                **extra,
+            }
         )
 
     def edit_citation(self, op: dict[str, Any]) -> None:
@@ -265,8 +305,13 @@ class Plan:
                 raise ValueError("Expected an active citation.")
             self.once(key)
             old = {field: row[field] for field in _CITATION_FIELDS}
+            src_text = (
+                updates["source_citation"]
+                if "source_citation" in updates
+                else (json.loads(row["fields_json"]).get("footnote") or row["formatted_footnote"])
+            )
             updated = citation_values(
-                updates.get("source_citation"),
+                src_text,
                 updates.get("source_type", row["source_type"]),
                 preserve_unknown="source_type" not in updates,
             )
@@ -280,6 +325,7 @@ class Plan:
             ):
                 self.assertions.add(assertion)
                 self.entities.add(person)
+            self._citation_types[key] = updated["source_type"]
             self.changes.append({"kind": "citation", "citation_id": key, "before": old, "after": updated})
         else:
             _refuse_unknown_fields(
@@ -303,6 +349,7 @@ class Plan:
             else:
                 key = self.allocate("C")
                 updated = citation_values(op.get("source_citation"), op.get("source_type", "derivative"))
+                self._citation_types[key] = updated["source_type"]
                 self.changes.append({"kind": "citation", "citation_id": key, "before": None, "after": updated})
             self.changes.append(
                 {
@@ -315,12 +362,87 @@ class Plan:
             )
         self.citations.add(key)
 
+    def _validate_rel_citations(self, status: str, basis: str, refs: list[str]) -> None:
+        if not refs:
+            return
+        placeholders = ",".join("?" for _ in refs)
+        db_types = {
+            r["citation_id"]: r["source_type"]
+            for r in self.db.execute(
+                f"SELECT citation_id, source_type FROM citations WHERE citation_id IN ({placeholders}) AND active=1",
+                refs,
+            )
+        }
+        cit_types = {r: self._citation_types.get(r, db_types.get(r)) for r in refs}
+        record_refs = [r for r in refs if cit_types.get(r) in {"original", "derivative"}]
+        if status in _HIGH_STATUSES and not record_refs:
+            raise ValueError("High-confidence relationship status cannot rest solely on authored or unclassified sources.")
+        if basis == "primary_record" and not any(cit_types.get(r) == "original" for r in refs):
+            raise ValueError("Basis 'primary_record' requires at least one 'original' source citation.")
+        if basis == "multi_source_corroborated" and len(record_refs) < 2:
+            raise ValueError("Basis 'multi_source_corroborated' requires at least 2 distinct non-authored citations.")
+
+    def finalize_checks(self) -> None:
+        """Re-check citation source_types and biological chronology against the finalized staged state."""
+        for child, parent, parent_kind, status, basis, refs in self._staged_rel_checks:
+            self._validate_rel_citations(status, basis, refs)
+            if parent_kind == "biological":
+                if _biological_chronology_issue(self.person(child), self.person(parent)):
+                    raise ValueError("Chronologically impossible biological parent link.")
+                if warn_msg := _biological_chronology_warning(self.person(child), self.person(parent)):
+                    self.warnings.append(
+                        {"code": "young_biological_parent_conflict", "severity": "warning", "message": warn_msg}
+                    )
+
+        # Re-check active relationships referencing any citation whose source_type changed in this delta.
+        if self._citation_types:
+            touched_rels = {c["rel_id"] for c in self.changes if c["kind"] == "relationship"}
+            for row in self.db.execute("SELECT rel_id, status, basis, citation_ids_json FROM relationships WHERE active=1"):
+                if row["rel_id"] in touched_rels:
+                    continue
+                refs = json.loads(row["citation_ids_json"])
+                if any(r in self._citation_types for r in refs):
+                    self._validate_rel_citations(row["status"], row["basis"], refs)
+
+        # Also check existing active biological relationships for any entity whose dates were edited in this delta.
+        edited_people = {c["entity_id"] for c in self.changes if c["kind"] == "entity" and c["entity_id"].startswith("E")}
+        if edited_people:
+            unlinked = {c["rel_id"] for c in self.changes if c["kind"] == "relationship" and c["after"] is None}
+            placeholders = ",".join("?" for _ in edited_people)
+            params = [*edited_people, *edited_people]
+            for row in self.db.execute(
+                f"SELECT rel_id, child_entity_id, parent_entity_id FROM relationships WHERE active=1 "
+                f"AND parent_kind='biological' AND (child_entity_id IN ({placeholders}) OR parent_entity_id IN ({placeholders}))",
+                params,
+            ):
+                if row["rel_id"] in unlinked:
+                    continue
+                if _biological_chronology_issue(self.person(row["child_entity_id"]), self.person(row["parent_entity_id"])):
+                    raise ValueError("Chronologically impossible biological parent link.")
+                if warn_msg := _biological_chronology_warning(
+                    self.person(row["child_entity_id"]), self.person(row["parent_entity_id"])
+                ):
+                    self.warnings.append(
+                        {"code": "young_biological_parent_conflict", "severity": "warning", "message": warn_msg}
+                    )
+
+    def all_unsourced_candidate_unlinks(self) -> bool:
+        """True when every staged change unlinks a non-high-confidence relationship that has zero citations."""
+        return bool(self.changes) and all(
+            c["kind"] == "relationship"
+            and c["after"] is None
+            and c["before"] is not None
+            and c["before"]["status"] not in _HIGH_STATUSES
+            and not c["before"]["citations"]
+            for c in self.changes
+        )
+
     def diff(self) -> dict[str, Any]:
         return {
             "added": [c for c in self.changes if c["before"] is None],
             "modified": [c for c in self.changes if c["before"] is not None and c["after"] is not None],
             "removed": [c for c in self.changes if c["after"] is None],
-            "epistemic_warnings": [issue for audit in self.grades for issue in audit["issues"]],
+            "epistemic_warnings": [*(issue for audit in self.grades for issue in audit["issues"]), *self.warnings],
         }
 
     def inverse(self) -> list[dict[str, Any]]:
@@ -349,6 +471,7 @@ def plan_edits(db: sqlite3.Connection, delta: dict[str, Any] | None) -> Plan:
             plan.edit_citation(op)
         else:
             raise ValueError("Unsupported workspace edit operation.")
+    plan.finalize_checks()
     return plan
 
 
