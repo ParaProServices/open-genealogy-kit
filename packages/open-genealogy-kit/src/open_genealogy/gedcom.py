@@ -495,16 +495,8 @@ def _extract_text_with_cont(node: _Node) -> str:
     return "".join(parts).strip()
 
 
-def _parse_name(raw_name: str, name_node: _Node) -> tuple[str, str, str]:
-    """Parse GEDCOM NAME into (display_name, given_name, surname)."""
-    givn = ""
-    surn = ""
-    for child in name_node.children:
-        if child.tag == "GIVN":
-            givn = _extract_text_with_cont(child) or givn
-        elif child.tag == "SURN":
-            surn = _extract_text_with_cont(child) or surn
-
+def _split_name(raw_name: str, givn: str = "", surn: str = "") -> tuple[str, str, str]:
+    """Split a NAME value into (display_name, given_name, surname); explicit GIVN/SURN win."""
     slash_m = re.search(r"/([^/]*)/", raw_name)
     if slash_m:
         if not surn:
@@ -522,6 +514,18 @@ def _parse_name(raw_name: str, name_node: _Node) -> tuple[str, str, str]:
                 givn = " ".join(tokens[:-1])
                 surn = tokens[-1]
     return display or f"{givn} {surn}".strip(), givn, surn
+
+
+def _parse_name(raw_name: str, name_node: _Node) -> tuple[str, str, str]:
+    """Parse GEDCOM NAME into (display_name, given_name, surname)."""
+    givn = ""
+    surn = ""
+    for child in name_node.children:
+        if child.tag == "GIVN":
+            givn = _extract_text_with_cont(child) or givn
+        elif child.tag == "SURN":
+            surn = _extract_text_with_cont(child) or surn
+    return _split_name(raw_name, givn, surn)
 
 
 def _is_other_name(node: _Node, text: str) -> bool:

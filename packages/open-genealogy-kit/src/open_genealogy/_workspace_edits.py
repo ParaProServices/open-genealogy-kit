@@ -16,7 +16,7 @@ from .epistemic import (
     _refuse_unknown_fields,
     _would_create_parent_cycle,
 )
-from .gedcom import _NEGATIVE_MARKERS, parse_gedcom, parse_genealogy_date
+from .gedcom import _NEGATIVE_MARKERS, _split_name, parse_gedcom, parse_genealogy_date
 from .privacy import _FamilyLinks, redact_person
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
@@ -84,6 +84,7 @@ def _event(person: dict[str, Any], event_type: str, changes: dict[str, Any]) -> 
 
 def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
     _refuse_unknown_fields("person", changes, _PERSON_FIELDS)
+    original_name = person.get("name")
     # Replaying sorted JSON at approval must build the same event order as staging.
     for key, value in sorted(changes.items()):
         if key in {"birth_year", "death_year"}:
@@ -97,6 +98,21 @@ def _person_fields(person: dict[str, Any], changes: dict[str, Any]) -> None:
             if key == "research_status" and value not in RESEARCH_STAGES:
                 raise ValueError("Invalid research_status.")
             person[key] = value
+    if "name" in changes:
+        display, given, surname = _split_name(person["name"])
+        if not display:
+            raise ValueError("Provide a name.")
+        for part, expected in (("given_name", given), ("surname", surname)):
+            if part in changes and person[part] != expected:
+                raise ValueError(f"{part} does not match the edited name.")
+        if display != original_name:
+            person["name"], person["given_name"], person["surname"] = display, given, surname
+            public = person.get("public")
+            if isinstance(public, dict):
+                person["public"] = {**public, "name": display, "given_name": given, "surname": surname}
+        else:
+            # Unchanged display name: keep existing explicit parts unless changes supplied them.
+            person["name"] = display
 
 
 def _updates(op: dict[str, Any], keys: set[str]) -> dict[str, Any]:
