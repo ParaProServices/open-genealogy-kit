@@ -465,6 +465,33 @@ def test_compatible_date_refinements_do_not_open_a_gps_conflict(db):
     assert conflict["values"] == ["1871", "3 mar 1872"]
 
 
+@pytest.mark.parametrize("bounds", ["BET 1868 AND 1872", "FROM 1869 TO 1873", "BET JAN 1871 AND DEC 1871"])
+def test_explicit_date_ranges_accept_a_compatible_refinement(db, bounds):
+    ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value=bounds,
+        source_citation="Fictional parish register of Example Valley, page 2.",
+        **REVIEW,
+    )
+    assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id=SUBJECT)
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        ["BET 3 FEB 1872 AND 15 FEB 1872", "2 FEB 1872"],
+        ["BET 1 FEB 1872 AND 15 FEB 1872", "2 FEB 1872", "5 FEB 1872"],
+        ["BET 1860 AND 1874", "BET 1870 AND 1880", "2 FEB 1864", "5 FEB 1878"],
+    ],
+)
+def test_explicit_date_ranges_preserve_disjoint_precise_evidence(dates):
+    assertions = [{"claim_type": "birth_date", "value": value} for value in dates]
+    _collapse_compatible_dates(assertions)
+    assert [entry["value"] for entry in assertions] == dates
+
+
 def test_unexplained_date_conflict_prevents_same_person_ruling(db):
     pending = ws.propose_edit(
         db, entity_id="E000003", changes={"birth_year": 1895}, reasoning="Check an alternative date.", evidence_refs=REFS

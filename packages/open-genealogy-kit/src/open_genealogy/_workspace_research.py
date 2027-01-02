@@ -17,7 +17,7 @@ from .epistemic import (
     grade_epistemic_claim,
     summarize_negative_coverage,
 )
-from .gedcom import _parse_single_date_part, _year_range
+from .gedcom import MAX_DATE_LEN, _cmp_tuple, _parse_single_date_part, _year_range, parse_genealogy_date
 from .gps import (
     VALID_EVIDENCE_TYPES,
     VALID_INFO_TYPES,
@@ -203,26 +203,66 @@ def coverage(db: sqlite3.Connection, entity_id: str) -> tuple[list[str], list[di
     return ids, entries
 
 
+_DateBound = tuple[int, int, int]
+_DatedClaim = tuple[_DateBound, _DateBound, dict[str, Any]]
+
+
+def _date_bounds(text: str) -> tuple[str, _DateBound, _DateBound] | None:
+    text = text.strip()
+    if len(text) > MAX_DATE_LEN:
+        return None
+    text = " ".join(text.upper().split())
+    prefix, _, tail = text.partition(" ")
+    if prefix in ("BET", "FROM"):
+        # Let the GEDCOM parser reject truncated, reversed, or otherwise invalid ranges.
+        parsed = parse_genealogy_date(text)
+        if not parsed["valid"] or parsed["qualifier"] not in ("between", "from_to"):
+            return None
+        first, _, last = tail.partition(" AND " if prefix == "BET" else " TO ")
+    else:
+        first = last = text
+    start, start_end, _, start_calendar, start_month, start_day = _parse_single_date_part(first)
+    end_start, end, _, end_calendar, end_month, end_day = _parse_single_date_part(last)
+    calendar = start_calendar or "gregorian"
+    if start is None or end is None or start != start_end or end != end_start or calendar != (end_calendar or "gregorian"):
+        return None
+    return calendar, _cmp_tuple(start, start_month, start_day), _cmp_tuple(end, end_month, end_day, upper=True)
+
+
+def _collapse_date_group(items: list[_DatedClaim]) -> None:
+    items.sort(key=lambda item: item[0])
+    offset = 0
+    while offset < len(items):
+        first, high, _ = items[offset]
+        common_high = high
+        end = offset + 1
+        while end < len(items) and items[end][0] <= high:
+            upper = items[end][1]
+            high, common_high = max(high, upper), min(common_high, upper)
+            end += 1
+        if items[end - 1][0] <= common_high:
+            compatible = items[offset:end]
+            # Keep an original description in the projection. The evidence rows stay untouched.
+            representative = max((item for item in compatible if item[0] == first), key=lambda item: item[1])[2]["value"]
+            for _, _, entry in compatible:
+                entry["value"] = representative
+        # A chain of overlaps without a common date has conflicting evidence.
+        offset = end
+
+
 def _collapse_compatible_dates(assertions: list[dict[str, Any]]) -> None:
-    # Compare exact dates at their recorded precision. A broad date must not join
-    # two conflicting dates, and ranges or estimated dates keep their wording.
-    groups: dict[tuple[str, str, int], list[tuple[int | None, int | None, dict[str, Any]]]] = {}
+    groups: dict[tuple[str, str], list[_DatedClaim]] = {}
     for entry in assertions:
         claim = _norm(entry["claim_type"])
         value = entry["value"]
         if not claim.endswith("_date") or not isinstance(value, (str, int)) or isinstance(value, bool):
             continue
-        start, end, _, calendar, month, day = _parse_single_date_part(str(value))
-        if start is not None and start == end:
-            groups.setdefault((claim, calendar or "gregorian", start), []).append((month, day, entry))
+        bounds = _date_bounds(str(value))
+        if bounds is not None:
+            calendar, first, last = bounds
+            groups.setdefault((claim, calendar), []).append((first, last, entry))
     for items in groups.values():
-        months = {month for month, _, _ in items if month is not None}
-        days = {day for _, day, _ in items if day is not None}
-        if len(months) > 1 or len(days) > 1:
-            continue
-        _, _, coarsest = min(items, key=lambda item: (item[0] is not None, item[1] is not None))
-        for _, _, entry in items:
-            entry["value"] = coarsest["value"]
+        _collapse_date_group(items)
 
 
 def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, Any]]) -> dict[str, Any]:
