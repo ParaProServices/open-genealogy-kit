@@ -529,13 +529,20 @@ def test_documents_name_files_that_exist():
 
 
 def test_every_command_of_the_kit_quickstart_runs(tmp_path, monkeypatch):
-    commands = re.findall(
-        r"^open-genealogy (.+)$", (ROOT / "packages/open-genealogy-kit/README.md").read_text(encoding="utf-8"), re.M
-    )
+    readme = (ROOT / "packages/open-genealogy-kit/README.md").read_text(encoding="utf-8")
+    commands = re.findall(r"^open-genealogy (.+)$", readme, re.M)
+    section = readme.split("## Check an agent report", 1)[1].split("## License", 1)[0]
+    sources, claims = re.findall(r"```json\n(.*?)\n```", section, re.S)
+    (tmp_path / "sources.json").write_text(sources, encoding="utf-8")
+    (tmp_path / "claims.json").write_text(claims, encoding="utf-8")
     assert len(commands) > 2
     (tmp_path / "family.ged").write_text("0 HEAD\n0 @I1@ INDI\n1 NAME Ann /Example/\n1 DEAT Y\n0 TRLR\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert [command for command in commands if cli.main(command.split()) != 0] == []
+    (check,) = [command for command in commands if command.startswith("claim-check ")]
+    assert cli.main([*check.split(), "--strict"]) == 3
+    (tmp_path / "claims.json").write_text(json.dumps(json.loads(claims)[:1]), encoding="utf-8")
+    assert cli.main([*check.split(), "--strict"]) == 0
 
 
 def test_places_skill_example_exports_its_unlocated_record(tmp_path, monkeypatch):
