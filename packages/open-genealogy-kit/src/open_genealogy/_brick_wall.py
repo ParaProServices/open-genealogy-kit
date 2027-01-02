@@ -52,7 +52,9 @@ def _validate(value: Any, rule: Row, path: str = "exchange") -> None:
     elif isinstance(value, str):
         _check(value.isprintable() and len(value.strip()) >= rule.get("minLength", 1), error)
         _check(
-            not re.search(r"\b(?:\w*dna|centimorgans?|haplogroup\w*|genotypes?|rs\d+|\d+\s*cm)\b", _fold_text(value)),
+            not re.search(
+                r"\b(?:(?:mt|[xy]|at)?dna|centimorgans?|haplogroup\w*|genotypes?|rs\d+|\d+\s*cm)\b", _fold_text(value)
+            ),
             "Leave genetic data out.",
         )
     elif "minimum" in rule:
@@ -165,7 +167,7 @@ def _report(plan: Row, results: dict[int, Row]) -> Row:
     supported = {p for p in sides if sides[p]["for"]}
     conflicts = [p for p in sorted(supported) if len(supported) > 1 or sides[p]["against"]]
     return {
-        "review": "Untrusted claims. Check originals. People decide.",
+        "review": "Untrusted. Check each source.",
         "searches": searches,
         "challenge_target": target,
         "source_groups": sorted(groups),

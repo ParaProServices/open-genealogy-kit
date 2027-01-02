@@ -250,3 +250,14 @@ class WallTests(unittest.TestCase):
         report = self.invoke("merge", self.write("chain", self.plan))
         self.assertEqual(report["source_groups"], [[1], [10, 11, 12]])
         self.assertEqual(report["conflicts"], [])
+
+    def test_returned_plan_is_a_standalone_exchange(self):
+        first = self.write("returned", self.reply)
+        self.assertEqual(self.invoke("merge", first), self.merge())
+        self.reply["results"].append(self.reply["results"][0])
+        self.merge(status=1)
+
+    def test_ordinary_name_suffix_is_not_genetic_data(self):
+        self.plan["people"].append({"id": 5, "name": "Edna Vale", "birth_year": 1841})
+        self.prepare()
+        self.assertEqual(json.loads(self.out.read_text()), self.plan)
