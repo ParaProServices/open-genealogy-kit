@@ -18,9 +18,9 @@ from open_genealogy import _brick_wall
 from open_genealogy import workspace as ws
 from open_genealogy.epistemic import (
     apply_atomic_delta,
+    assess_proof_checklist,
     evaluate_blind_verification,
     evaluate_disambiguation,
-    evaluate_strict_proof_gate,
     grade_epistemic_claim,
 )
 from open_genealogy.ingest import import_gedcom
@@ -109,10 +109,10 @@ def test_brick_wall_paraphrased_copied_trees_stay_p0_lead_only(tmp_path: Path) -
     report = _brick_wall.merge(path, [])
     by_cand = {item["candidate"]: item for item in report["proof_assessment"]}
 
-    assert by_cand[3]["proof_level"] == "P0_lead_only"
+    assert by_cand[3]["proof_level"] == "lead"
     assert by_cand[3]["tree_only"] is True
+    assert by_cand[3]["trees_status"] == "leads only, no count"
     assert "tree_only_no_records" in by_cand[3]["promotion_blocked_reasons"]
-    assert "multiple_trees_unverified_independence" in by_cand[3]["promotion_blocked_reasons"]
     assert "human_original_image_review_required" in by_cand[3]["promotion_blocked_reasons"]
 
 
@@ -136,7 +136,7 @@ def test_brick_wall_unchallenged_single_record_capped_at_p1_candidate(tmp_path: 
     report = _brick_wall.merge(path, [])
     cand2 = report["proof_assessment"][0]
     assert cand2["candidate"] == 2
-    assert cand2["proof_level"] == "P1_candidate"
+    assert cand2["proof_level"] == "supported"
     assert cand2["challenge_completed"] is False
     assert "single_record_source" in cand2["promotion_blocked_reasons"]
     assert "challenge_not_completed" in cand2["promotion_blocked_reasons"]
@@ -144,7 +144,7 @@ def test_brick_wall_unchallenged_single_record_capped_at_p1_candidate(tmp_path: 
 
 
 def test_brick_wall_two_independent_records_progression_p2_to_p3_and_disputed(tmp_path: Path) -> None:
-    """Two independent records reach P2 before challenge, P3 after completed challenge, disputed on conflict."""
+    """Two independent records (with original_image) reach documented before challenge, proven after receipted challenge."""
     plan = _load_plan()
     plan["facts"] = [plan["facts"][0]]
     plan["results"] = [
@@ -153,15 +153,17 @@ def test_brick_wall_two_independent_records_progression_p2_to_p3_and_disputed(tm
             "helper": 1,
             "status": "found",
             "findings": [
-                _finding(21, 2, "for", "Millwick births 1842 entry 9", "Birth entry names Orin."),
-                _finding(22, 2, "for", "Millwick parish rates 1845 p. 3", "Rate book names Orin household."),
+                _finding(21, 2, "for", "Millwick births 1842 entry 9", "Birth entry names Orin.", kind="original_image"),
+                _finding(
+                    22, 2, "for", "Millwick parish rates 1845 p. 3", "Rate book names Orin household.", kind="original_image"
+                ),
             ],
         }
     ]
     p2_path = tmp_path / "p2.json"
     p2_path.write_text(json.dumps(plan), encoding="utf8")
     p2_report = _brick_wall.merge(p2_path, [])
-    assert p2_report["proof_assessment"][0]["proof_level"] == "P2_corroborated"
+    assert p2_report["proof_assessment"][0]["proof_level"] == "documented"
     assert "challenge_not_completed" in p2_report["proof_assessment"][0]["promotion_blocked_reasons"]
 
     # Blocked challenge (could_not_open) still does NOT satisfy challenge_completed
@@ -169,39 +171,48 @@ def test_brick_wall_two_independent_records_progression_p2_to_p3_and_disputed(tm
     blocked["results"].append({"task": 2, "helper": 2, "target": 2, "status": "could_not_open", "findings": []})
     blocked_path = tmp_path / "blocked.json"
     blocked_path.write_text(json.dumps(blocked), encoding="utf8")
-    assert _brick_wall.merge(blocked_path, [])["proof_assessment"][0]["proof_level"] == "P2_corroborated"
+    assert _brick_wall.merge(blocked_path, [])["proof_assessment"][0]["proof_level"] == "documented"
 
-    # Completed challenge with nothing_found reaches P3 (still requires human image review for P4)
+    # Completed challenge with receipted nothing_found reaches 'proven' (still requires human image review for 'confirmed')
     p3 = deepcopy(plan)
-    p3["results"].append({"task": 2, "helper": 2, "target": 2, "status": "nothing_found", "findings": []})
-    p3_path = tmp_path / "p3.json"
-    p3_path.write_text(json.dumps(p3), encoding="utf8")
-    p3_entry = _brick_wall.merge(p3_path, [])["proof_assessment"][0]
-    assert p3_entry["proof_level"] == "P3_challenged_corroborated"
-    assert p3_entry["challenge_completed"] is True
-    assert p3_entry["promotion_blocked_reasons"] == ["human_original_image_review_required"]
-
-    # Counter-record from challenger flips candidate to disputed
-    disputed = deepcopy(plan)
-    disputed["results"].append(
+    p3["results"].append(
         {
             "task": 2,
             "helper": 2,
             "target": 2,
-            "status": "found",
-            "findings": [_finding(31, 2, "against", "Millwick estate 8", "Orin died childless.")],
+            "status": "nothing_found",
+            "findings": [],
+            "receipt": {
+                "query": "Fenn Vale",
+                "place": "Millwick",
+                "start": 1842,
+                "end": 1860,
+                "control_hit": "Found Pell Vale estate index entry 1851.",
+            },
         }
     )
+    p3_path = tmp_path / "p3.json"
+    p3_path.write_text(json.dumps(p3), encoding="utf8")
+    p3_entry = _brick_wall.merge(p3_path, [])["proof_assessment"][0]
+    assert p3_entry["proof_level"] == "proven"
+    assert p3_entry["challenge_completed"] is True
+    assert p3_entry["promotion_blocked_reasons"] == ["human_original_image_review_required"]
+
+    # Linked counter-record from challenger flips candidate to disputed
+    disputed = deepcopy(plan)
+    against_finding = _finding(31, 2, "against", "Millwick estate 8", "Orin died childless.", kind="original_image")
+    against_finding["subject_link"] = {"source_id": 1, "basis": "Same East Mill household."}
+    disputed["results"].append({"task": 2, "helper": 2, "target": 2, "status": "found", "findings": [against_finding]})
     disp_path = tmp_path / "disputed.json"
     disp_path.write_text(json.dumps(disputed), encoding="utf8")
     disp_entry = _brick_wall.merge(disp_path, [])["proof_assessment"][0]
     assert disp_entry["proof_level"] == "disputed"
     assert "unresolved_conflict" in disp_entry["promotion_blocked_reasons"]
 
-    # Purely opposed candidate (0 'for', >=1 'against') gets 'opposed', never 'tree_only_no_records' or 'unresolved_conflict'
+    # Purely opposed candidate (0 'for', >=1 linked 'against') gets 'opposed'
     opposed_plan = deepcopy(plan)
     opposed_plan["results"][0]["findings"].append(
-        _finding(21, 4, "against", "Millwick births 1842 entry 9", "Father is not Pell.")
+        _finding(21, 4, "against", "Millwick births 1842 entry 9", "Father is not Pell.", kind="original_image")
     )
     opp_path = tmp_path / "opposed.json"
     opp_path.write_text(json.dumps(opposed_plan), encoding="utf8")
@@ -343,7 +354,7 @@ def test_atomic_delta_blocks_chronologically_impossible_biological_parent() -> N
     assert r_dead["ok"] is False
     assert "chronologically_impossible_parent" in {i["code"] for i in r_dead["issues"]}
 
-    # Parent age < 12 years (parent born 1835, child born 1842 -> 7 yrs) -> blocked
+    # Parent age < 12 years (parent born 1835, child born 1842 -> 7 yrs) -> warning (kit heuristic conflict, not hard stop)
     snap_young_age = deepcopy(snap)
     snap_young_age["people"]["P0005"] = {"id": "P0005", "name": "Too Young", "birth_year": 1835, "parents": []}
     r_too_young = apply_atomic_delta(
@@ -362,8 +373,8 @@ def test_atomic_delta_blocks_chronologically_impossible_biological_parent() -> N
             ]
         },
     )
-    assert r_too_young["ok"] is False
-    assert "chronologically_impossible_parent" in {i["code"] for i in r_too_young["issues"]}
+    assert r_too_young["ok"] is True
+    assert "young_biological_parent_conflict" in {i["code"] for i in r_too_young["issues"]}
 
     # Posthumous father (died 1841, child born 1842) -> allowed
     r_post = apply_atomic_delta(
@@ -385,103 +396,82 @@ def test_atomic_delta_blocks_chronologically_impossible_biological_parent() -> N
     assert r_post["ok"] is True
 
 
-def test_evaluate_strict_proof_gate_promotion_and_deletion_levels() -> None:
-    """Explicit named proof tiers P0-P4 (promotion) and D0-D3 (deletion)."""
-    # Promotion P0: authored/tree only
-    p0 = evaluate_strict_proof_gate(
+def test_assess_proof_checklist_promotion_and_deletion_levels() -> None:
+    """Unified proof levels (lead..confirmed, rollback..refute_confirmed); self-reported checklist never returns allowed."""
+    p0 = assess_proof_checklist(
         action="promote_parent",
         independent_non_authored_sources=0,
         has_original_primary=False,
         authored_only=True,
     )
-    assert p0["level"] == "P0_lead_only"
-    assert p0["allowed"] is False
+    assert p0["level"] == "lead"
+    assert "allowed" not in p0
 
-    # Promotion P1: single record
-    p1 = evaluate_strict_proof_gate(
-        action="promote_parent",
-        independent_non_authored_sources=1,
-        has_original_primary=True,
+    p1 = assess_proof_checklist(action="promote_parent", independent_non_authored_sources=1, has_original_primary=True)
+    assert p1["level"] == "supported"
+
+    p2 = assess_proof_checklist(
+        action="promote_parent", independent_non_authored_sources=2, has_original_primary=True, blind_verified=False
     )
-    assert p1["level"] == "P1_candidate"
-    assert p1["allowed"] is False
+    assert p2["level"] == "documented"
 
-    # Promotion P2: 2 independent records + original/primary, no blind verification yet
-    p2 = evaluate_strict_proof_gate(
-        action="promote_parent",
-        independent_non_authored_sources=2,
-        has_original_primary=True,
-        blind_verified=False,
-    )
-    assert p2["level"] == "P2_corroborated"
-    assert p2["allowed"] is False
-
-    # Promotion P3: blind verified, awaiting human approval
-    p3 = evaluate_strict_proof_gate(
+    p3 = assess_proof_checklist(
         action="promote_parent",
         independent_non_authored_sources=2,
         has_original_primary=True,
         blind_verified=True,
         human_approved=False,
     )
-    assert p3["level"] == "P3_blind_verified"
-    assert p3["allowed"] is False
+    assert p3["level"] == "proven"
     assert p3["human_decision_required"] is True
 
-    # Promotion P4: all programmatic + blind + human checks satisfied
-    p4 = evaluate_strict_proof_gate(
+    p4 = assess_proof_checklist(
         action="promote_parent",
         independent_non_authored_sources=2,
         has_original_primary=True,
         blind_verified=True,
         human_approved=True,
     )
-    assert p4["level"] == "P4_accepted"
-    assert p4["allowed"] is True
+    assert p4["level"] == "confirmed"
+    assert p4["self_reported_only"] is True
+    assert p4["missing_steps"] == []
 
-    # Deletion D1: pruning candidate link
-    d1 = evaluate_strict_proof_gate(
-        action="delete_link",
-        prior_status="candidate",
-        has_refuting_evidence=True,
-        human_approved=True,
-    )
-    assert d1["level"] == "D1_prune_candidate"
-    assert d1["allowed"] is True
+    # Deletion levels mirror target proof level
+    d1 = assess_proof_checklist(action="delete_link", prior_status="candidate", human_approved=True)
+    assert d1["level"] == "prune_lead" and d1["missing_steps"] == []
 
-    # Deletion D2: refuting verified link blocked without new refuting evidence + blind + human
-    d2_blocked = evaluate_strict_proof_gate(
+    d_likely = assess_proof_checklist(action="delete_link", prior_status="likely", has_refuting_evidence=False)
+    assert d_likely["level"] == "refute_supported"
+    assert "missing_refuting_evidence" in d_likely["missing_steps"]
+
+    d_doc = assess_proof_checklist(action="delete_link", prior_status="documented", has_refuting_evidence=False)
+    assert d_doc["level"] == "refute_documented"
+    assert "missing_blind_second_verification" in d_doc["missing_steps"]
+
+    d2_blocked = assess_proof_checklist(
         action="delete_link",
         prior_status="verified",
         has_refuting_evidence=False,
         blind_verified=False,
         human_approved=False,
     )
-    assert d2_blocked["level"] == "D2_refute_verified"
-    assert d2_blocked["allowed"] is False
-    assert "missing_refuting_evidence" in d2_blocked["blockers"]
+    assert d2_blocked["level"] == "refute_confirmed"
+    assert "missing_refuting_evidence" in d2_blocked["missing_steps"]
 
-    d2_ok = evaluate_strict_proof_gate(
+    d2_ok = assess_proof_checklist(
         action="delete_link",
         prior_status="verified",
         has_refuting_evidence=True,
         blind_verified=True,
         human_approved=True,
     )
-    assert d2_ok["level"] == "D2_refute_verified"
-    assert d2_ok["allowed"] is True
+    assert d2_ok["level"] == "refute_confirmed" and d2_ok["missing_steps"] == []
 
-    # Deletion D3: unmerge/split requires distinguishing conflict + human approval
-    d3_blocked = evaluate_strict_proof_gate(
-        action="unmerge_entity",
-        has_refuting_evidence=False,
-        human_approved=False,
-    )
-    assert d3_blocked["level"] == "D3_unmerge_split"
-    assert d3_blocked["allowed"] is False
+    d3_blocked = assess_proof_checklist(action="unmerge_entity", has_refuting_evidence=False, human_approved=False)
+    assert d3_blocked["level"] == "refute_confirmed"
+    assert "missing_distinguishing_conflict_evidence" in d3_blocked["missing_steps"]
 
-    # Additional branch coverage: originals_extant=False, unresolved_conflicts, D0 rollback, unsupported action
-    p2_destroyed = evaluate_strict_proof_gate(
+    p2_destroyed = assess_proof_checklist(
         action="promote_person",
         independent_non_authored_sources=2,
         has_original_primary=False,
@@ -489,50 +479,47 @@ def test_evaluate_strict_proof_gate_promotion_and_deletion_levels() -> None:
         blind_verified=True,
         human_approved=True,
     )
-    assert p2_destroyed["level"] == "P4_accepted" and p2_destroyed["allowed"] is True
+    assert p2_destroyed["level"] == "confirmed"
 
-    p_conflict = evaluate_strict_proof_gate(
+    p_conflict = assess_proof_checklist(
         action="merge_entity",
         independent_non_authored_sources=2,
         has_original_primary=True,
         unresolved_conflicts=1,
     )
-    assert p_conflict["level"] == "P1_candidate"
-    assert "unresolved_conflicts" in p_conflict["blockers"]
+    assert p_conflict["level"] == "supported"
+    assert "unresolved_conflicts" in p_conflict["missing_steps"]
 
-    p_no_orig = evaluate_strict_proof_gate(
+    p_no_orig = assess_proof_checklist(
         action="promote_event",
         independent_non_authored_sources=2,
         has_original_primary=False,
         originals_extant=True,
     )
-    assert "missing_original_primary_record" in p_no_orig["blockers"]
+    assert "missing_original_primary_record" in p_no_orig["missing_steps"]
 
-    d0 = evaluate_strict_proof_gate(action="rollback_event", human_approved=False)
-    assert d0["level"] == "D0_reversible_rollback" and d0["allowed"] is False
-    assert evaluate_strict_proof_gate(action="rollback_event", human_approved=True)["allowed"] is True
-
-    d1_missing = evaluate_strict_proof_gate(action="delete_person", prior_status="candidate", has_refuting_evidence=False)
-    assert "missing_refuting_evidence" in d1_missing["blockers"]
+    d0 = assess_proof_checklist(action="rollback_event", human_approved=False)
+    assert d0["level"] == "rollback" and "human_approval_required" in d0["missing_steps"]
+    assert assess_proof_checklist(action="rollback_event", human_approved=True)["missing_steps"] == []
 
     with pytest.raises(ValueError, match="Unsupported"):
-        evaluate_strict_proof_gate(action="unknown_action")
+        assess_proof_checklist(action="unknown_action")
 
-    # Strict type/enum validation & concurrent blocker accumulation
+    # Strict type/enum validation & concurrent missing_steps accumulation
     with pytest.raises(ValueError, match="boolean"):
-        evaluate_strict_proof_gate(action="promote_parent", blind_verified="false", human_approved="false")  # type: ignore[arg-type]
+        assess_proof_checklist(action="promote_parent", blind_verified="false", human_approved="false")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-negative integer"):
-        evaluate_strict_proof_gate(action="promote_parent", independent_non_authored_sources=-1)
+        assess_proof_checklist(action="promote_parent", independent_non_authored_sources=-1)
     with pytest.raises(ValueError, match="non-negative integer"):
-        evaluate_strict_proof_gate(action="promote_parent", independent_non_authored_sources=True)  # type: ignore[arg-type]
+        assess_proof_checklist(action="promote_parent", independent_non_authored_sources=True)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="prior_status"):
-        evaluate_strict_proof_gate(action="delete_link", prior_status="verifed")
+        assess_proof_checklist(action="delete_link", prior_status="verifed")
     with pytest.raises(ValueError, match="string"):
-        evaluate_strict_proof_gate(action=123)  # type: ignore[arg-type]
+        assess_proof_checklist(action=123)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="string"):
-        evaluate_strict_proof_gate(action="delete_link", prior_status=None)  # type: ignore[arg-type]
+        assess_proof_checklist(action="delete_link", prior_status=None)  # type: ignore[arg-type]
 
-    concurrent = evaluate_strict_proof_gate(
+    concurrent = assess_proof_checklist(
         action="promote_parent",
         independent_non_authored_sources=1,
         has_original_primary=False,
@@ -546,7 +533,7 @@ def test_evaluate_strict_proof_gate_promotion_and_deletion_levels() -> None:
         "unresolved_conflicts",
         "missing_blind_second_verification",
         "human_approval_required",
-    } <= set(concurrent["blockers"])
+    } <= set(concurrent["missing_steps"])
 
 
 # ---------------------------------------------------------------------------
@@ -869,17 +856,32 @@ def test_workspace_blocks_agent_self_approval_and_unfounded_verified_unlink(stri
                 proposer_kind="agent",
             )
 
-    # Also verify editing an already-linked biological parent's birth_year into impossibility is blocked
+    # Also verify editing an already-linked biological parent's birth_year into impossible (>= child birth) is blocked,
+    # while age < 12 (1835 vs 1842) emits a warning!
     with pytest.raises(ValueError, match=r"^Chronologically impossible biological parent link\.$"):
         ws.propose_edit(
             strict_db,
             entity_id="E000002",
-            changes={"birth_year": 1835},
-            reasoning="Trying to edit linked biological father to age 7 at child's birth.",
+            changes={"birth_year": 1850},
+            reasoning="Trying to edit linked biological father to birth after child.",
             evidence_refs=[orig1],
             proposer_id="agent-alpha",
             proposer_kind="agent",
         )
+    young_edit = ws.propose_edit(
+        strict_db,
+        entity_id="E000002",
+        changes={"birth_year": 1835},
+        reasoning="Testing under-12 kit heuristic conflict warning on existing linked biological father.",
+        evidence_refs=[orig1],
+        proposer_id="agent-alpha",
+        proposer_kind="agent",
+    )
+    assert any(
+        w["code"] == "young_biological_parent_conflict"
+        for w in ws.diff_proposal(strict_db, young_edit["proposal_id"])["epistemic_warnings"]
+    )
+    ws.reject_proposal(strict_db, young_edit["proposal_id"], reviewer="human-reviewer", reasoning="Reject test edit.")
 
     # Add a grandchild below Mira (E000003) to verify multi-generation BFS affected_descendants == 2
     gc_prop = ws.propose_edit(
@@ -913,7 +915,7 @@ def test_workspace_blocks_agent_self_approval_and_unfounded_verified_unlink(stri
         reviewer="human-reviewer",
     )["citation_id"]
 
-    # Now unlink WITH new refuting evidence succeeds in staging and reports descendant blast radius
+    # Now unlink WITH new refuting evidence + blind second verification succeeds and reports descendant blast radius
     del_prop = ws.propose_edit(
         strict_db,
         {"operations": [{"op": "unlink_parent", "rel_id": rel_id}]},
@@ -921,6 +923,12 @@ def test_workspace_blocks_agent_self_approval_and_unfounded_verified_unlink(stri
         evidence_refs=[refute_cid],
         proposer_id="agent-alpha",
         proposer_kind="agent",
+        verifier_packet={
+            "verifier_id": "agent-beta",
+            "blind": True,
+            "verdict": "confirm",
+            "checked_citations": [refute_cid],
+        },
     )
     diff = ws.diff_proposal(strict_db, del_prop["proposal_id"])
     removed = diff["removed"][0]

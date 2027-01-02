@@ -50,12 +50,31 @@
       "properties": {
         "source_id": {"$ref": "#/$defs/number"},
         "derived_from": {"$ref": "#/$defs/number"},
-        "kind": {"type": "string", "enum": ["record", "tree"]},
+        "kind": {"type": "string", "enum": ["original_image", "index_or_transcript", "record", "tree"]},
         "citation": {"$ref": "#/$defs/text"},
         "claim": {"$ref": "#/$defs/text"},
         "candidate": {"$ref": "#/$defs/number"},
         "stance": {"type": "string", "enum": ["for", "against"]},
-        "confidence": {"type": "string", "enum": ["low", "medium", "high"]}
+        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "subject_link": {
+          "type": "object", "additionalProperties": false,
+          "required": ["source_id", "basis"],
+          "properties": {
+            "source_id": {"$ref": "#/$defs/number"},
+            "basis": {"$ref": "#/$defs/text"}
+          }
+        }
+      }
+    },
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["query", "place", "start", "end", "control_hit"],
+      "properties": {
+        "query": {"$ref": "#/$defs/text"},
+        "place": {"$ref": "#/$defs/text"},
+        "start": {"$ref": "#/$defs/number"},
+        "end": {"$ref": "#/$defs/number"},
+        "control_hit": {"$ref": "#/$defs/text"}
       }
     },
     "result": {
@@ -66,7 +85,8 @@
         "helper": {"$ref": "#/$defs/number"},
         "target": {"$ref": "#/$defs/number"},
         "status": {"type": "string", "enum": ["not_searched", "could_not_open", "nothing_found", "found"]},
-        "findings": {"type": "array", "items": {"$ref": "#/$defs/claim"}}
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+        "receipt": {"$ref": "#/$defs/receipt"}
       }
     }
   }

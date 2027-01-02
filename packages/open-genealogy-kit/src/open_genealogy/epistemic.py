@@ -75,7 +75,16 @@ _STATUS_RANK = {name: idx for idx, name in enumerate(EPISTEMIC_STATUSES)}
 
 # The fields of each JSON object. Remarks go into "notes".
 _CLAIM_FIELDS = ("claim_id", "status", "basis", "parent_kind", "citations", "author_id", "notes")
-_PACKET_FIELDS = ("verifier_id", "blind", "verdict", "recommended_status", "checked_citations", "discrepancies", "notes")
+_PACKET_FIELDS = (
+    "verifier_id",
+    "blind",
+    "verdict",
+    "recommended_status",
+    "checked_citations",
+    "discrepancies",
+    "model_family",
+    "notes",
+)
 _NAMESAKE_FIELDS = (
     "candidate_a",
     "candidate_b",
@@ -173,16 +182,28 @@ def _distinct_citations(citations: list[Any]) -> list[str]:
 
 
 def _biological_chronology_issue(child: dict[str, Any], parent: dict[str, Any]) -> str | None:
-    """Return an error message when biological parent/child dates are chronologically impossible."""
+    """Return an error message when biological parent/child dates are strictly impossible."""
     child_b = _year_range(_written_date(child, "birth"))
     if child_b is None:
         return None
     parent_b = _year_range(_written_date(parent, "birth"))
-    if parent_b is not None and child_b[1] - parent_b[0] < 12:
-        return f"Biological parent birth ({parent_b[0]}) must precede child birth ({child_b[1]}) by at least 12 years."
+    if parent_b is not None and parent_b[0] >= child_b[1]:
+        return f"Biological parent birth ({parent_b[0]}) cannot be in or after child birth ({child_b[1]})."
     parent_d = _year_range(_written_date(parent, "death"))
     if parent_d is not None and parent_d[1] < child_b[0] - 1:
         return f"Biological parent death ({parent_d[1]}) precedes child birth ({child_b[0]}) by more than 1 year."
+    return None
+
+
+def _biological_chronology_warning(child: dict[str, Any], parent: dict[str, Any]) -> str | None:
+    """Return a kit-heuristic warning when biological parent age at child's birth is under 12 years."""
+    child_b = _year_range(_written_date(child, "birth"))
+    parent_b = _year_range(_written_date(parent, "birth"))
+    if child_b is None or parent_b is None:
+        return None
+    gap = child_b[1] - parent_b[0]
+    if 0 < gap < 12:
+        return "Biological parent age under 12 years (kit heuristic conflict; verify dates and explain before confirmation)."
     return None
 
 
@@ -457,7 +478,9 @@ def evaluate_blind_verification(  # noqa: C901 - Collect all verification failur
         effective_status = recommended
 
     has_errors = any(i["severity"] == "error" for i in issues)
-    return {
+    raw_mf = verifier_packet.get("model_family")
+    model_family = _normalize_actor_id(raw_mf) if isinstance(raw_mf, str) else ""
+    result: dict[str, Any] = {
         "claim_id": claim_audit["claim_id"],
         "accepted": (not has_errors) and verdict == "confirm",
         "verdict": verdict,
@@ -468,6 +491,9 @@ def evaluate_blind_verification(  # noqa: C901 - Collect all verification failur
         "discrepancy_count": len(discrepancies),
         "issues": issues,
     }
+    if model_family:
+        result["model_family"] = model_family
+    return result
 
 
 def _facts(value: Any) -> list[Any]:
@@ -868,6 +894,16 @@ def apply_atomic_delta(  # noqa: C901 - Check all operations against a single st
                     }
                 )
                 continue
+            if parent_kind == "biological" and (
+                warn_msg := _biological_chronology_warning(people[child_id], people[parent_id])
+            ):
+                issues.append(
+                    {
+                        "code": "young_biological_parent_conflict",
+                        "severity": "warning",
+                        "message": warn_msg,
+                    }
+                )
             audit = grade_epistemic_claim(
                 {
                     "claim_id": f"link:{child_id}->{parent_id}",
@@ -949,18 +985,19 @@ def apply_delta_file(
 
 
 PROMOTION_PROOF_LEVELS: tuple[str, ...] = (
-    "P0_lead_only",
-    "P1_candidate",
-    "P2_corroborated",
-    "P3_blind_verified",
-    "P4_accepted",
+    "lead",
+    "supported",
+    "documented",
+    "proven",
+    "confirmed",
 )
 
 DELETION_PROOF_LEVELS: tuple[str, ...] = (
-    "D0_reversible_rollback",
-    "D1_prune_candidate",
-    "D2_refute_verified",
-    "D3_unmerge_split",
+    "rollback",
+    "prune_lead",
+    "refute_supported",
+    "refute_documented",
+    "refute_confirmed",
 )
 
 _PROMOTION_ACTIONS = frozenset({"promote_person", "promote_parent", "promote_event", "merge_entity"})
@@ -979,7 +1016,7 @@ def _require_non_negative_int(value: Any, name: str) -> int:
     return value
 
 
-def _evaluate_promotion_gate(
+def _assess_promotion_checklist(
     act: str,
     independent_non_authored_sources: int,
     has_original_primary: bool,
@@ -989,86 +1026,94 @@ def _evaluate_promotion_gate(
     blind_verified: bool,
     human_approved: bool,
 ) -> dict[str, Any]:
-    blockers: list[str] = []
+    missing_steps: list[str] = []
     if authored_only or independent_non_authored_sources == 0:
-        blockers.append("authored_or_unsourced_lead_only")
+        missing_steps.append("authored_or_unsourced_lead_only")
     else:
         if independent_non_authored_sources < 2:
-            blockers.append("fewer_than_two_independent_sources")
+            missing_steps.append("fewer_than_two_independent_sources")
         if originals_extant and not has_original_primary:
-            blockers.append("missing_original_primary_record")
+            missing_steps.append("missing_original_primary_record")
     if unresolved_conflicts > 0:
-        blockers.append("unresolved_conflicts")
+        missing_steps.append("unresolved_conflicts")
     if not blind_verified:
-        blockers.append("missing_blind_second_verification")
+        missing_steps.append("missing_blind_second_verification")
     if not human_approved:
-        blockers.append("human_approval_required")
+        missing_steps.append("human_approval_required")
 
     if authored_only or independent_non_authored_sources == 0:
-        level = "P0_lead_only"
+        level = "lead"
     elif independent_non_authored_sources < 2 or (originals_extant and not has_original_primary) or unresolved_conflicts > 0:
-        level = "P1_candidate"
+        level = "supported"
     elif not blind_verified:
-        level = "P2_corroborated"
+        level = "documented"
     elif not human_approved:
-        level = "P3_blind_verified"
+        level = "proven"
     else:
-        level = "P4_accepted"
+        level = "confirmed"
 
     return {
         "action": act,
         "kind": "promotion",
         "level": level,
-        "allowed": level == "P4_accepted",
-        "programmatic_checks_passed": not [b for b in blockers if b != "human_approval_required"],
+        "self_reported_only": True,
+        "enforceable_only_from_records": True,
         "human_decision_required": True,
-        "blockers": blockers,
+        "missing_steps": missing_steps,
     }
 
 
-def _evaluate_deletion_gate(
+def _assess_deletion_checklist(
     act: str,
     prior_status: str,
     has_refuting_evidence: bool,
     blind_verified: bool,
     human_approved: bool,
 ) -> dict[str, Any]:
-    blockers: list[str] = []
+    missing_steps: list[str] = []
     if not isinstance(prior_status, str):
         raise ValueError("prior_status must be a string.")
     prior = prior_status.strip().lower()
     if prior not in EPISTEMIC_STATUSES:
         raise ValueError(f"Unsupported prior_status {prior_status!r}; expected one of {list(EPISTEMIC_STATUSES)}.")
     if act == "rollback_event":
-        level = "D0_reversible_rollback"
+        level = "rollback"
     elif act == "unmerge_entity":
-        level = "D3_unmerge_split"
+        level = "refute_confirmed"
         if not has_refuting_evidence:
-            blockers.append("missing_distinguishing_conflict_evidence")
-    elif prior in _HIGH_STATUSES:
-        level = "D2_refute_verified"
+            missing_steps.append("missing_distinguishing_conflict_evidence")
+    elif prior == "verified":
+        level = "refute_confirmed"
         if not has_refuting_evidence:
-            blockers.append("missing_refuting_evidence")
+            missing_steps.append("missing_refuting_evidence")
         if not blind_verified:
-            blockers.append("missing_blind_second_verification")
-    else:
-        level = "D1_prune_candidate"
+            missing_steps.append("missing_blind_second_verification")
+    elif prior in ("documented", "strongly_supported"):
+        level = "refute_documented"
         if not has_refuting_evidence:
-            blockers.append("missing_refuting_evidence")
+            missing_steps.append("missing_refuting_evidence")
+        if not blind_verified:
+            missing_steps.append("missing_blind_second_verification")
+    elif prior == "likely":
+        level = "refute_supported"
+        if not has_refuting_evidence:
+            missing_steps.append("missing_refuting_evidence")
+    else:
+        level = "prune_lead"
     if not human_approved:
-        blockers.append("human_approval_required")
+        missing_steps.append("human_approval_required")
     return {
         "action": act,
         "kind": "deletion",
         "level": level,
-        "allowed": not blockers,
-        "programmatic_checks_passed": not [b for b in blockers if b != "human_approval_required"],
+        "self_reported_only": True,
+        "enforceable_only_from_records": True,
         "human_decision_required": True,
-        "blockers": blockers,
+        "missing_steps": missing_steps,
     }
 
 
-def evaluate_strict_proof_gate(
+def assess_proof_checklist(
     *,
     action: str,
     independent_non_authored_sources: int = 0,
@@ -1081,10 +1126,11 @@ def evaluate_strict_proof_gate(
     prior_status: str = "candidate",
     has_refuting_evidence: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate an agent-first strict-proof promotion (P0-P4) or deletion (D0-D3) gate.
+    """Compute a self-reported strict-proof checklist for promotions or deletions.
 
-    Separates programmatic checks (source counts, conflicts, blind separation, refutation)
-    from human decisions (visual verification of original images and final tree acceptance).
+    Never returns ``allowed`` because caller booleans are unverified; workspace operations
+    compute and enforce proof levels directly from stored citations, blind verification packets,
+    and review records.
     """
     if not isinstance(action, str):
         raise ValueError("action must be a string.")
@@ -1099,9 +1145,9 @@ def evaluate_strict_proof_gate(
     refuting = _require_strict_bool(has_refuting_evidence, "has_refuting_evidence")
 
     if act in _PROMOTION_ACTIONS:
-        return _evaluate_promotion_gate(act, sources, orig_primary, extant, authored, conflicts, blind, approved)
+        return _assess_promotion_checklist(act, sources, orig_primary, extant, authored, conflicts, blind, approved)
     if act in _DELETION_ACTIONS:
-        return _evaluate_deletion_gate(act, prior_status, refuting, blind, approved)
+        return _assess_deletion_checklist(act, prior_status, refuting, blind, approved)
     raise ValueError(f"Unsupported strict proof action {action!r}.")
 
 

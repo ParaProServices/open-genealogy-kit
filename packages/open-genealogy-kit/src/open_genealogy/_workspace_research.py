@@ -247,10 +247,14 @@ def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, 
         claim_key = _norm(claim) or "(no claim_type)"
         prior = seen_by_claim.setdefault(claim_key, [])
         if row["origin_record_id"] is None and _is_yes(entry["resolved"]) and _is_text(entry["resolution_rationale"], 10):
+            if entry.get("source_id"):
+                entry["resolution_source_ids"] = [entry["source_id"]]
             for previous in prior:
                 if not (_is_yes(previous["resolved"]) and _is_text(previous["resolution_rationale"], 10)):
                     previous["resolved"] = True
                     previous["resolution_rationale"] = entry["resolution_rationale"]
+                    if entry.get("resolution_source_ids"):
+                        previous["resolution_source_ids"] = list(entry["resolution_source_ids"])
         prior.append(entry)
         assertions.append(entry)
     log = [
