@@ -143,7 +143,13 @@ def _results(plan: Row, tasks: dict[int, Row], results: list[Row]) -> int | None
                 "Challenge only the proposed answer.",
             )
         claims.extend(findings)
+    sources: dict[int, tuple[str, str]] = {}
     for claim in claims:
+        identity = (claim["kind"], claim["citation"])
+        _check(
+            sources.setdefault(claim["source_id"], identity) == identity,
+            "One source ID has different kinds or citations. Check the source list.",
+        )
         _check(
             ("candidate" in claim) == ("stance" in claim) and claim.get("candidate", 0) in people,
             "Check candidate and stance. Leave private people out.",
@@ -163,21 +169,30 @@ def _report(plan: Row, results: dict[int, Row]) -> Row:
     claims = [dict(task=i, entry=n, **claim) for i, rows in entries for n, claim in enumerate(rows, 1)]
     groups = [sorted({claims[i]["source_id"] for i in group}) for group in _source_groups(claims, match_trees=True)]
     origin = {source: group[0] for group in groups for source in group}
-    sides: dict[int, dict[str, set[int]]] = defaultdict(lambda: {"for": set(), "against": set()})
+    sides: dict[tuple[int, str, str], set[int]] = defaultdict(set)
     for claim in claims:
         if "candidate" in claim:
-            sides[claim["candidate"]][claim["stance"]].add(origin[claim["source_id"]])
-    supported = {p for p in sides if sides[p]["for"]}
-    conflicts = [p for p in sorted(supported) if len(supported) > 1 or sides[p]["against"]]
+            sides[claim["candidate"], claim["kind"], claim["stance"]].add(origin[claim["source_id"]])
+    supported = {p for p, _, stance in sides if stance == "for"}
+    opposed = {p for p, _, stance in sides if stance == "against"}
+    conflicts = sorted(supported if len(supported) > 1 else supported & opposed)
+
+    def evidence(person: int, kind: str) -> dict[str, list[int]]:
+        return {stance: sorted(sides[person, kind, stance]) for stance in ("for", "against")}
+
     return {
         "review": "Untrusted. Check each source.",
         "searches": searches,
         "challenge_target": target,
         "source_groups": sorted(groups),
         "conflicts": conflicts,
-        "candidates": [{"candidate": p, **{k: sorted(v) for k, v in sides[p].items()}} for p in sorted(sides)],
+        "candidates": [
+            {"candidate": p, "records": evidence(p, "record"), "trees": evidence(p, "tree")}
+            for p in sorted(supported | opposed)
+        ],
         "claims": [
-            {k: c[k] for k in ("task", "entry", "source_id", "candidate", "stance", "confidence") if k in c} for c in claims
+            {k: c[k] for k in ("task", "entry", "source_id", "kind", "candidate", "stance", "confidence") if k in c}
+            for c in claims
         ],
     }
 

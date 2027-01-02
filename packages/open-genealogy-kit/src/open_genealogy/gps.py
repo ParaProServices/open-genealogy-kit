@@ -24,6 +24,7 @@ from collections import defaultdict
 from typing import Any
 
 from .citations import UNFILLED_PLACEHOLDERS
+from .privacy import _fold_text
 
 VALID_SOURCE_TYPES = {"original", "derivative", "authored"}
 # "undetermined": the source does not say who gave the information (most census entries).
@@ -107,8 +108,10 @@ def _source_groups(items: list[dict[str, Any]], *, match_trees: bool = False) ->
     for index, item in enumerate(items):
         named = (("id", "source_id"), ("id", "derived_from"), ("text", "citation"))
         keys = {(kind, name) for kind, k in named if (name := " ".join(_norm(item.get(k)).split()).rstrip("."))}
-        if match_trees and item["kind"] == "tree":
-            keys.add(("tree", " ".join(_norm(item["claim"]).split()).rstrip(".")))
+        if match_trees and item["kind"] == "tree" and "candidate" in item:
+            wording = _fold_text(item["claim"]).replace("’", "'").replace("‘", "'").rstrip(".! ")
+            if wording:
+                keys.add((f"tree:{item['candidate']}:{item['stance']}", wording))
         joined = None
         for key in keys:  # one entry's own keys name one source, so they all join each other
             leader.setdefault(key, key)
