@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -260,11 +260,6 @@ def _name_keys(person: dict[str, Any]) -> tuple[str | None, str | None]:
     return name or None, sounds
 
 
-def _close_years(one: Any, other: Any) -> bool:
-    """True when two recorded years are both ints within the namesake tolerance."""
-    return type(one) is int and type(other) is int and abs(one - other) <= 2
-
-
 @dataclass
 class _Batch:
     db: sqlite3.Connection
@@ -276,6 +271,11 @@ class _Batch:
     link_citations: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
     truncated: bool = False
+    proposed_by_name: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    proposed_by_sound_and_year: dict[tuple[str, str, int], list[dict[str, Any]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    unimported_ids: set[str] = field(default_factory=set)
 
     def _existing(self, record: _Record, key: str) -> list[str]:
         rows = self.db.execute(
@@ -348,6 +348,41 @@ class _Batch:
         )
         self.counts["pending_duplicates"] += 1
 
+    def _index_unimported_people(self) -> None:
+        # Proposal-created people have no indexed import row. Read them once per batch.
+        for entity_id, canonical in self.db.execute(
+            """SELECT e.entity_id, e.canonical_json FROM entities e
+               WHERE e.kind='INDI' AND e.active=1
+                 AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.entity_id=e.entity_id AND r.active=1)
+               ORDER BY e.entity_id"""
+        ):
+            person = json.loads(canonical)
+            name, sounds = _name_keys(person)
+            if name is None:
+                continue
+            candidate = {
+                "entity_id": entity_id,
+                "name_key": name,
+                "birth_year": person.get("birth_year"),
+                "death_year": person.get("death_year"),
+            }
+            self.unimported_ids.add(entity_id)
+            self.proposed_by_name[name].append(candidate)
+            if sounds is not None:
+                for field in ("birth_year", "death_year"):
+                    year = candidate[field]
+                    if type(year) is int:
+                        self.proposed_by_sound_and_year[sounds, field, year].append(candidate)
+
+    def _proposed_namesakes(self, record: _Record, name: str, sounds: str | None) -> Iterator[dict[str, Any]]:
+        yield from self.proposed_by_name.get(name, ())
+        if sounds is not None:
+            for field in ("birth_year", "death_year"):
+                year = record.canonical.get(field)
+                if type(year) is int:
+                    for near in range(year - 2, year + 3):
+                        yield from self.proposed_by_sound_and_year.get((sounds, field, near), ())
+
     def _namesakes(self, record: _Record, name: str, sounds: str | None) -> None:
         if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
             self.truncated = True
@@ -385,37 +420,14 @@ class _Batch:
                 "budget": MAX_MATCH_CANDIDATES + 1,
             },
         )
-        born = record.canonical.get("birth_year")
-        died = record.canonical.get("death_year")
         candidates = [dict(other) for other in rows]
         seen = {candidate["entity_id"] for candidate in candidates}
-        # Entities added through workspace proposals have no import_records row, so compare
-        # their current canonical name and dates here with the same rules as the query above.
-        for row in self.db.execute(
-            """SELECT e.entity_id, e.canonical_json FROM entities e
-               WHERE e.kind='INDI' AND e.active=1 AND e.entity_id<>?
-                 AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.entity_id=e.entity_id AND r.active=1)
-               ORDER BY e.entity_id""",
-            (record.entity_id,),
-        ):
-            if row["entity_id"] in seen:
+        for other in self._proposed_namesakes(record, name, sounds):
+            other_id = other["entity_id"]
+            if other_id in seen or other_id not in self.unimported_ids:
                 continue
-            person = json.loads(row["canonical_json"])
-            other_name, other_sounds = _name_keys(person)
-            exact = other_name is not None and other_name == name
-            phonetic = sounds is not None and other_sounds == sounds and other_name != name
-            near = _close_years(person.get("birth_year"), born) or _close_years(person.get("death_year"), died)
-            if not exact and not (phonetic and near):
-                continue
-            candidates.append(
-                {
-                    "entity_id": row["entity_id"],
-                    "exact_match": int(exact),
-                    "birth_year": person.get("birth_year"),
-                    "death_year": person.get("death_year"),
-                }
-            )
-            seen.add(row["entity_id"])
+            candidates.append({**other, "exact_match": int(other["name_key"] == name)})
+            seen.add(other_id)
         candidates.sort(key=lambda candidate: (-candidate["exact_match"], candidate["entity_id"]))
         for index, other in enumerate(candidates):
             if index == MAX_MATCH_CANDIDATES:
@@ -497,6 +509,7 @@ class _Batch:
         self.truncated |= bool(report.get("truncated"))
 
     def store_records(self, records: list[_Record], text: str, roots: list[_Node]) -> None:
+        self._index_unimported_people()
         uses = Counter((r.kind, key) for r in records for key in r.keys)
         for ordinal, (record, original) in enumerate(zip(records, _original_text(text, roots), strict=True)):
             record.record_id = ws._new_id(self.db, "R")
@@ -555,6 +568,8 @@ class _Batch:
                     for (tag, value), identity in record.ids.items()
                 ),
             )
+            if record.entity_id is not None:
+                self.unimported_ids.discard(record.entity_id)
             if name:
                 self._namesakes(record, name, sounds)
         self.counts["import_records"] = len(records)

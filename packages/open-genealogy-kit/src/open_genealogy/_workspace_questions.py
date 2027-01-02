@@ -123,8 +123,11 @@ _CLAIMS = {
 
 
 def _duplicate_representatives(db: sqlite3.Connection) -> dict[str, str]:
-    """Map entities in pending or same-person duplicate pairs to one shared representative."""
+    """Group duplicate candidates without combining distinct or opposite-sex people."""
     roots: dict[str, str] = {}
+    members: dict[str, set[str]] = {}
+    conflicts: dict[str, set[str]] = defaultdict(set)
+    sexes: dict[str, str] = {}
 
     def find(key: str) -> str:
         root = key
@@ -136,13 +139,39 @@ def _duplicate_representatives(db: sqlite3.Connection) -> dict[str, str]:
             key = nxt
         return root
 
-    for a, b in db.execute(
-        """SELECT entity_a, entity_b FROM duplicate_resolutions
-           WHERE active=1 AND ruling IN ('pending_review','same_person')"""
+    candidates = []
+    for a, b, ruling, sex_a, sex_b in db.execute(
+        """SELECT d.entity_a, d.entity_b, d.ruling,
+                  upper(json_extract(a.canonical_json, '$.sex')),
+                  upper(json_extract(b.canonical_json, '$.sex'))
+           FROM duplicate_resolutions d JOIN entities a ON a.entity_id=d.entity_a
+             JOIN entities b ON b.entity_id=d.entity_b
+           WHERE d.active=1 AND a.active=1 AND b.active=1
+             AND d.ruling IN ('distinct','same_person','pending_review')
+           ORDER BY d.ruling='pending_review', d.entity_a, d.entity_b"""
     ):
+        if ruling == "distinct":
+            conflicts[a].add(b)
+            conflicts[b].add(a)
+            continue
+        for key, sex in ((a, sex_a), (b, sex_b)):
+            if sex in ("M", "F"):
+                sexes[key] = sex
+            members.setdefault(key, {key})
+        candidates.append((a, b))
+    for a, b in candidates:
         left, right = find(a), find(b)
-        if left != right:
-            roots[max(left, right)] = min(left, right)
+        if left == right or (left in sexes and right in sexes and sexes[left] != sexes[right]):
+            continue
+        if conflicts[left] & members[right]:
+            continue
+        if len(members[left]) < len(members[right]):
+            left, right = right, left
+        roots[right] = left
+        members[left].update(members.pop(right))
+        conflicts[left].update(conflicts.pop(right, ()))
+        if right in sexes:
+            sexes[left] = sexes.pop(right)
     return {key: find(key) for key in list(roots)}
 
 

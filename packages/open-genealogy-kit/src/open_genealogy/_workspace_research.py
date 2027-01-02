@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -18,7 +17,7 @@ from .epistemic import (
     grade_epistemic_claim,
     summarize_negative_coverage,
 )
-from .gedcom import _year_range
+from .gedcom import _parse_single_date_part, _year_range
 from .gps import (
     VALID_EVIDENCE_TYPES,
     VALID_INFO_TYPES,
@@ -204,58 +203,26 @@ def coverage(db: sqlite3.Connection, entity_id: str) -> tuple[list[str], list[di
     return ids, entries
 
 
-_DateComponent = tuple[float, float, float, float, list[dict[str, Any]]]
-
-
-def _date_claim_span(claim_type: Any, value: Any) -> tuple[float, float] | None:
-    # Year span of a dated claim value; None when this is not a dated claim it can read.
-    if not _norm(claim_type).endswith("_date") or not isinstance(value, (str, int)) or isinstance(value, bool):
-        return None
-    return _year_range(value) if str(value).strip() else None
-
-
-def _span_text(low: float, high: float) -> str | None:
-    if low == -math.inf and high == math.inf:
-        return None
-    if low == high:
-        return str(int(low))
-    if low == -math.inf:
-        return f"BEF {int(high)}"
-    if high == math.inf:
-        return f"AFT {int(low)}"
-    return f"BET {int(low)} AND {int(high)}"
-
-
 def _collapse_compatible_dates(assertions: list[dict[str, Any]]) -> None:
-    # Give overlapping date claims one shared value, so a refinement is not reported as a conflict.
-    # 1872 and 2 FEB 1872 describe the same year; only disjoint year ranges disagree.
-    groups: dict[str, list[tuple[float, float, dict[str, Any]]]] = {}
+    # Compare exact dates at their recorded precision. A broad date must not join
+    # two conflicting dates, and ranges or estimated dates keep their wording.
+    groups: dict[tuple[str, str, int], list[tuple[int | None, int | None, dict[str, Any]]]] = {}
     for entry in assertions:
-        span = _date_claim_span(entry["claim_type"], entry["value"])
-        if span is not None:
-            groups.setdefault(_norm(entry["claim_type"]), []).append((span[0], span[1], entry))
+        claim = _norm(entry["claim_type"])
+        value = entry["value"]
+        if not claim.endswith("_date") or not isinstance(value, (str, int)) or isinstance(value, bool):
+            continue
+        start, end, _, calendar, month, day = _parse_single_date_part(str(value))
+        if start is not None and start == end:
+            groups.setdefault((claim, calendar or "gregorian", start), []).append((month, day, entry))
     for items in groups.values():
-        components: list[_DateComponent] = []
-        for low, high, entry in items:
-            kept: list[_DateComponent] = []
-            members = [entry]
-            i_low, i_high = low, high
-            for c_low, c_high, c_i_low, c_i_high, c_members in components:
-                if c_low <= high and low <= c_high:
-                    i_low, i_high = max(i_low, c_i_low), min(i_high, c_i_high)
-                    low, high = min(low, c_low), max(high, c_high)
-                    members = [*c_members, *members]
-                else:
-                    kept.append((c_low, c_high, c_i_low, c_i_high, c_members))
-            kept.append((low, high, i_low, i_high, members))
-            components = kept
-        for _c_low, _c_high, i_low, i_high, members in components:
-            if len({str(member["value"]).strip().lower() for member in members}) < 2 or i_low > i_high:
-                continue
-            text = _span_text(i_low, i_high)
-            if text is not None:
-                for member in members:
-                    member["value"] = text
+        months = {month for month, _, _ in items if month is not None}
+        days = {day for _, day, _ in items if day is not None}
+        if len(months) > 1 or len(days) > 1:
+            continue
+        _, _, coarsest = min(items, key=lambda item: (item[0] is not None, item[1] is not None))
+        for _, _, entry in items:
+            entry["value"] = coarsest["value"]
 
 
 def gps_ledger(db: sqlite3.Connection, entity_id: str, searches: list[dict[str, Any]]) -> dict[str, Any]:

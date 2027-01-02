@@ -27,6 +27,7 @@ from ._workspace_research import _json as _json
 from ._workspace_research import _now as _now
 from ._workspace_research import decision, required
 from .epistemic import compute_revision
+from .gedcom_writer import _LINK_UNSUPPORTED, _write_exclusive
 from .pii_guard import _is_link as _is_link
 from .privacy import is_likely_living, redact_person
 
@@ -287,6 +288,18 @@ def build_questions_report(
         return render_questions(db, root_entity_id, fmt, living_cutoff, redact_living is not False)
 
 
+def _publish_new_report(temp: Path, target: Path) -> None:
+    try:
+        try:
+            os.link(temp, target)
+        except OSError as exc:
+            if exc.errno not in _LINK_UNSUPPORTED:
+                raise
+            _write_exclusive(target, temp.read_bytes())
+    except FileExistsError:
+        raise FileExistsError("Output already exists. Use --force to replace an existing report file.") from None
+
+
 def write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None:
     """Publish only a finished UTF-8 file in the destination directory."""
     if type(force) is not bool:
@@ -326,10 +339,7 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str,
         if force:
             os.replace(temp_name, target)
         else:
-            try:
-                os.link(temp_name, target)
-            except FileExistsError:
-                raise FileExistsError("Output already exists. Use --force to replace an existing report file.") from None
+            _publish_new_report(Path(temp_name), target)
     finally:
         if temp_name is not None:
             Path(temp_name).unlink(missing_ok=True)

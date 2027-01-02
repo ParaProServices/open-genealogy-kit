@@ -1,5 +1,6 @@
 """Synthetic workspace lifecycle, decision integrity, privacy, and rollback contracts."""
 
+import errno
 import hashlib
 import json
 import os
@@ -10,7 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from open_genealogy import _workspace_edits as edits
+from open_genealogy import ingest
 from open_genealogy import workspace as ws
+from open_genealogy._workspace_questions import _duplicate_representatives
 from open_genealogy._workspace_research import _collapse_compatible_dates
 from open_genealogy.cli import main
 from open_genealogy.epistemic import summarize_negative_coverage
@@ -1043,6 +1047,135 @@ def test_disjoint_date_claims_with_overlapping_spans_are_not_collapsed():
     ]
     _collapse_compatible_dates(compatible)
     assert [entry["value"] for entry in compatible] == ["1872", "1872"]
+
+
+@pytest.mark.parametrize("retained_cache", [True, False])
+def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path, retained_cache):
+    source = tmp_path / "linked.ged"
+    prefix = (
+        "0 HEAD\n1 SOUR FamilySearch\n1 GEDC\n2 VERS 7.0\n0 @P@ INDI\n"
+        "1 _FSFTID ZZZZ-ZZ3\n1 NAME Rowan /Imaginary/\n1 BIRT\n2 DATE "
+    )
+    source.write_text(prefix + "1890\n1 DEAT\n2 DATE 1960\n0 TRLR\n", encoding="utf-8")
+    import_gedcom(db, source)
+    source.write_text(prefix + "1990\n0 TRLR\n", encoding="utf-8")
+    assert import_gedcom(db, source)["counts"]["linked_entities"] == 1
+    if not retained_cache:
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE import_records SET redaction=NULL WHERE entity_id='E000006'")
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000006",
+        changes={"sex": "F"},
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    shown = next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == "E000006")
+    assert shown["redacted"] and shown["name"] == "Living"
+    assert "Rowan Imaginary" not in ws.build_questions_report(db)
+
+
+@pytest.mark.parametrize("right", ["5 MAR 1872", "5 FEB 1872"])
+def test_date_refinement_preserves_disagreeing_days_and_months(right):
+    original = ["1872", "2 FEB 1872", right]
+    assertions = [{"claim_type": "birth_date", "value": value} for value in original]
+    _collapse_compatible_dates(assertions)
+    assert [entry["value"] for entry in assertions] == original
+
+
+@pytest.mark.parametrize(
+    ("sexes", "pairs"),
+    [
+        (("M", "F", ""), [(0, 1, "pending_review")]),
+        (("M", "F", ""), [(0, 2, "pending_review"), (1, 2, "pending_review")]),
+        (("", "", ""), [(0, 2, "pending_review"), (1, 2, "pending_review"), (0, 1, "distinct")]),
+    ],
+)
+def test_duplicate_parent_slots_respect_recorded_differences(db, sexes, pairs):
+    ids = ["E000001", "E000002", "E000003"]
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("DELETE FROM duplicate_resolutions")
+        for entity_id, sex in zip(ids, sexes, strict=True):
+            canonical_person = person(db, entity_id)
+            canonical_person["sex"] = sex
+            conn.execute("UPDATE entities SET canonical_json=? WHERE entity_id=?", (json.dumps(canonical_person), entity_id))
+        for ordinal, (left, right, ruling) in enumerate(pairs):
+            conn.execute(
+                """INSERT INTO duplicate_resolutions (res_id,entity_a,entity_b,ruling,source_detector)
+                   VALUES (?,?,?,?, 'synthetic')""",
+                (f"D{ordinal + 1:06}", ids[left], ids[right], ruling),
+            )
+        reps = _duplicate_representatives(conn)
+        assert reps.get(ids[0], ids[0]) != reps.get(ids[1], ids[1])
+
+
+def test_import_indexes_people_without_an_import_record_once(db, tmp_path, monkeypatch):
+    name = "Aster Fictional"
+    proposal = ws.propose_edit(
+        db,
+        {"op": "add_person", "name": name, "birth_year": 1880},
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    calls = []
+    original = ingest._name_keys
+
+    def record_name_keys(entry):
+        if entry.get("name") == name:
+            calls.append(name)
+        return original(entry)
+
+    monkeypatch.setattr(ingest, "_name_keys", record_name_keys)
+    source = tmp_path / "batch.ged"
+    records = "".join(f"0 @Q{index}@ INDI\n1 NAME Fiction /Batch{index}/\n" for index in range(8))
+    source.write_text("0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n" + records + "0 TRLR\n", encoding="utf-8")
+    import_gedcom(db, source)
+    assert calls == [name]
+
+
+def test_edit_approval_reads_family_context_once(db, monkeypatch):
+    calls = []
+    original = edits._FamilyLinks
+
+    def record_context(people, families):
+        calls.append(None)
+        return original(people, families)
+
+    monkeypatch.setattr(edits, "_FamilyLinks", record_context)
+    proposal = ws.propose_edit(
+        db,
+        {
+            "operations": [
+                {"op": "update_entity", "entity_id": SUBJECT, "changes": {"sex": "M"}},
+                {"op": "update_entity", "entity_id": PARENT, "changes": {"sex": "F"}},
+            ]
+        },
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("destination_appears", [False, True])
+def test_report_write_supports_filesystems_without_hard_links(db, tmp_path, monkeypatch, destination_appears):
+    output = tmp_path / "questions.md"
+
+    def unsupported_link(_source, _target):
+        if destination_appears:
+            output.write_text("Existing file", encoding="utf-8")
+        raise PermissionError(errno.EACCES, "synthetic filesystem without hard links")
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+    if destination_appears:
+        with pytest.raises(FileExistsError, match="--force"):
+            ws.write_questions_report(db, output, "First line\nSecond line\n")
+        assert output.read_bytes() == b"Existing file"
+    else:
+        ws.write_questions_report(db, output, "First line\nSecond line\n")
+        assert output.read_bytes() == b"First line\nSecond line\n"
 
 
 def test_questions_report_requires_force_to_replace_existing_file(db, tmp_path, capsys):
