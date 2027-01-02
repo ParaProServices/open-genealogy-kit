@@ -1049,8 +1049,7 @@ def test_disjoint_date_claims_with_overlapping_spans_are_not_collapsed():
     assert [entry["value"] for entry in compatible] == ["1872", "1872"]
 
 
-@pytest.mark.parametrize("retained_cache", [True, False])
-def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path, retained_cache):
+def import_linked_records(db, tmp_path, linked_dates):
     source = tmp_path / "linked.ged"
     prefix = (
         "0 HEAD\n1 SOUR FamilySearch\n1 GEDC\n2 VERS 7.0\n0 @P@ INDI\n"
@@ -1058,8 +1057,13 @@ def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path,
     )
     source.write_text(prefix + "1890\n1 DEAT\n2 DATE 1960\n0 TRLR\n", encoding="utf-8")
     import_gedcom(db, source)
-    source.write_text(prefix + "1990\n0 TRLR\n", encoding="utf-8")
+    source.write_text(prefix + linked_dates + "\n0 TRLR\n", encoding="utf-8")
     assert import_gedcom(db, source)["counts"]["linked_entities"] == 1
+
+
+@pytest.mark.parametrize("retained_cache", [True, False])
+def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path, retained_cache):
+    import_linked_records(db, tmp_path, "1990")
     if not retained_cache:
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("UPDATE import_records SET redaction=NULL WHERE entity_id='E000006'")
@@ -1074,6 +1078,26 @@ def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path,
     shown = next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == "E000006")
     assert shown["redacted"] and shown["name"] == "Living"
     assert "Rowan Imaginary" not in ws.build_questions_report(db)
+
+
+def test_undo_restores_the_canonical_mask_without_overwriting_linked_records(db, tmp_path):
+    import_linked_records(db, tmp_path, "1891\n1 DEAT\n2 DATE 1960")
+
+    def shown():
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == "E000006")["name"]
+
+    assert shown() == "Rowan Imaginary"
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000006",
+        changes={"birth_year": 2000},
+        reasoning="Reviewed a fictional conflicting birth entry.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert shown() == "Living"
+    assert ws.undo_event(db, approved["event_id"], **REVIEW)["ok"]
+    assert shown() == "Rowan Imaginary"
 
 
 @pytest.mark.parametrize("right", ["5 MAR 1872", "5 FEB 1872"])
@@ -1160,13 +1184,17 @@ def test_edit_approval_reads_family_context_once(db, monkeypatch):
 
 
 @pytest.mark.parametrize("destination_appears", [False, True])
-def test_report_write_supports_filesystems_without_hard_links(db, tmp_path, monkeypatch, destination_appears):
+@pytest.mark.parametrize("winerror", [None, 1, 50])
+def test_report_write_supports_filesystems_without_hard_links(db, tmp_path, monkeypatch, destination_appears, winerror):
     output = tmp_path / "questions.md"
 
     def unsupported_link(_source, _target):
         if destination_appears:
             output.write_text("Existing file", encoding="utf-8")
-        raise PermissionError(errno.EACCES, "synthetic filesystem without hard links")
+        error = OSError(errno.EACCES if winerror is None else errno.EINVAL, "synthetic filesystem without hard links")
+        if winerror is not None:
+            error.winerror = winerror
+        raise error
 
     monkeypatch.setattr(os, "link", unsupported_link)
     if destination_appears:

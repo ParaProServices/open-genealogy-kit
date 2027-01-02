@@ -522,7 +522,7 @@ def _refresh_redaction(db: sqlite3.Connection, changed: dict[str, bool]) -> None
                 source_mask = None
             elif not original and cached is None:
                 source_mask = _linked_record_mask(raw_node, version)
-            fresh = "Private" if source_mask == "Private" else canonical_mask or source_mask
+            fresh = canonical_mask or source_mask if original else source_mask
             if fresh != cached:
                 db.execute("UPDATE import_records SET redaction=? WHERE record_id=?", (fresh, record_id))
 

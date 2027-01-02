@@ -49,6 +49,7 @@ WINDOWS_ACL_NOTE = (
 )
 _GENESIS = "0" * 64
 _WINDOWS = os.name == "nt"
+_WINDOWS_LINK_UNSUPPORTED = {1, 50}  # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
 
 # Records and facts belong to the batch that supplied them. A later import
 # can refer to an older entity without taking ownership of its canonical data.
@@ -299,7 +300,7 @@ def _publish_new_report(temp: Path, target: Path) -> None:
         try:
             os.link(temp, target)
         except OSError as exc:
-            if exc.errno not in _LINK_UNSUPPORTED:
+            if exc.errno not in _LINK_UNSUPPORTED and getattr(exc, "winerror", None) not in _WINDOWS_LINK_UNSUPPORTED:
                 raise
             _write_exclusive(target, temp.read_bytes())
     except FileExistsError:

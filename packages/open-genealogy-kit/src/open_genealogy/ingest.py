@@ -369,19 +369,19 @@ class _Batch:
             self.unimported_ids.add(entity_id)
             self.proposed_by_name[name].append(candidate)
             if sounds is not None:
-                for field in ("birth_year", "death_year"):
-                    year = candidate[field]
+                for year_field in ("birth_year", "death_year"):
+                    year = candidate[year_field]
                     if type(year) is int:
-                        self.proposed_by_sound_and_year[sounds, field, year].append(candidate)
+                        self.proposed_by_sound_and_year[sounds, year_field, year].append(candidate)
 
     def _proposed_namesakes(self, record: _Record, name: str, sounds: str | None) -> Iterator[dict[str, Any]]:
         yield from self.proposed_by_name.get(name, ())
         if sounds is not None:
-            for field in ("birth_year", "death_year"):
-                year = record.canonical.get(field)
+            for year_field in ("birth_year", "death_year"):
+                year = record.canonical.get(year_field)
                 if type(year) is int:
                     for near in range(year - 2, year + 3):
-                        yield from self.proposed_by_sound_and_year.get((sounds, field, near), ())
+                        yield from self.proposed_by_sound_and_year.get((sounds, year_field, near), ())
 
     def _namesakes(self, record: _Record, name: str, sounds: str | None) -> None:
         if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
