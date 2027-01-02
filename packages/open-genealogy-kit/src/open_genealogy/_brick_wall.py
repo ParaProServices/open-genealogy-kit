@@ -19,6 +19,8 @@ from .privacy import _fold_text, scrub_living_names_in_notes
 Row = dict[str, Any]
 _SCHEMA = json.loads(files("open_genealogy").joinpath("data/brick_wall.schema.json").read_text(encoding="utf8"))
 _TYPES = {"integer": int, "string": str, "object": dict, "array": list, "boolean": bool}
+# Printable blanks, combining grapheme joiner and variation selectors can hide text from review.
+_INVISIBLE = re.compile(r"[\u034f\u115f\u1160\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
 
 
 def _check(ok: bool, message: str) -> None:
@@ -50,7 +52,7 @@ def _validate(value: Any, rule: Row, path: str = "exchange") -> None:
         for i, child in enumerate(value):
             _validate(child, rule["items"], f"{path}[{i}]")
     elif isinstance(value, str):
-        _check(value.isprintable() and len(value.strip()) >= rule.get("minLength", 1), error)
+        _check(value.isprintable() and not _INVISIBLE.search(value) and len(value.strip()) >= rule.get("minLength", 1), error)
         _check(
             not re.search(
                 r"\b(?:(?:mt|[xy]|at)?dna|centimorgans?|haplogroup\w*|genotypes?|rs\d+|\d+\s*cm)\b", _fold_text(value)
@@ -90,10 +92,11 @@ def _guard(data: Row, withheld: list[str]) -> list[str]:
     _check(bool(shown), "No people left after privacy checks.")
     data["people"] = shown
     if names:
-        notes = list(_strings(data))
+        notes = list(_strings(data, include_keys=False))
         folded = [_fold_text(text) for text in notes]
+        patterns = (re.compile(rf"(?<!\w){re.escape(_fold_text(name))}(?!\w)") for name in names)
         _check(
-            not any(name in text for name in map(_fold_text, names) for text in folded)
+            not any(pattern.search(text) for pattern in patterns for text in folded)
             and not scrub_living_names_in_notes({"exchange": {"notes": notes}}, names),
             "Remove references to withheld people before review.",
         )
@@ -111,8 +114,8 @@ def _tasks(rows: list[Row]) -> dict[int, Row]:
     spans: dict[tuple[str, str, str], list[tuple[int, int]]] = defaultdict(list)
     for task in rows:
         _check(task["start"] <= task["end"], "Check task years.")
-        for form in task["forms"]:
-            key = (_fold_text(task["record_set"]), _fold_text(task["place"]), _fold_text(form))
+        for form in set(map(_fold_text, task["forms"])):
+            key = (_fold_text(task["record_set"]), _fold_text(task["place"]), form)
             spans[key].append((task["start"], task["end"]))
     for periods in spans.values():
         periods.sort()
