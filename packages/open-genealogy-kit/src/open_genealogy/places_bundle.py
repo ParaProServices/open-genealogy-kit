@@ -138,17 +138,18 @@ def _life_year(entry: dict[str, Any], reference_year: int) -> tuple[int, bool]:
     return 0, True
 
 
-def _strings(value: Any) -> Iterator[str]:
+def _strings(value: Any, *, include_keys: bool = True) -> Iterator[str]:
     """Inspect even nested survey fields and keys. JSON must round-trip without coercion."""
     if isinstance(value, dict):
         for key, part in value.items():
             if not isinstance(key, str):
                 raise ValueError("Record keys must be strings")
-            yield key
-            yield from _strings(part)
+            if include_keys:
+                yield key
+            yield from _strings(part, include_keys=include_keys)
     elif isinstance(value, list):
         for part in value:
-            yield from _strings(part)
+            yield from _strings(part, include_keys=include_keys)
     elif isinstance(value, str):
         yield value
     elif value is not None and type(value) not in (int, bool) and not (type(value) is float and math.isfinite(value)):
