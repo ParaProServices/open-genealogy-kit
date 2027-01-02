@@ -323,7 +323,13 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str,
             temp.write(report)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, target)
+        if force:
+            os.replace(temp_name, target)
+        else:
+            try:
+                os.link(temp_name, target)
+            except FileExistsError:
+                raise FileExistsError("Output already exists. Use --force to replace an existing report file.") from None
     finally:
         if temp_name is not None:
             Path(temp_name).unlink(missing_ok=True)

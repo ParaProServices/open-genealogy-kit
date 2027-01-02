@@ -10,7 +10,7 @@ from typing import Any
 from ._workspace_research import _json, citation_values, entity, grade, references, required
 from .epistemic import RESEARCH_STAGES, _refuse_unknown_fields, _would_create_parent_cycle
 from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
-from .privacy import redact_person
+from .privacy import _FamilyLinks, redact_person
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
 _EVENT_TAGS = {
@@ -355,14 +355,23 @@ def plan_edits(db: sqlite3.Connection, delta: dict[str, Any] | None) -> Plan:
 
 def _refresh_redaction(db: sqlite3.Connection, entity_id: str) -> None:
     """Re-evaluate the import-time redaction cache so an approved edit is not masked by a stale name."""
-    row = db.execute("SELECT canonical_json FROM entities WHERE entity_id=? AND active=1", (entity_id,)).fetchone()
-    if not row:
+    row = db.execute("SELECT kind, canonical_json FROM entities WHERE entity_id=? AND active=1", (entity_id,)).fetchone()
+    if not row or row["kind"] != "INDI":
         return
-    view = redact_person(json.loads(row["canonical_json"]))
+    individuals = {
+        person_id: json.loads(canonical)
+        for person_id, canonical in db.execute("SELECT entity_id, canonical_json FROM entities WHERE kind='INDI' AND active=1")
+    }
+    families = {
+        family_id: json.loads(canonical)
+        for family_id, canonical in db.execute("SELECT entity_id, canonical_json FROM entities WHERE kind='FAM' AND active=1")
+    }
+    seen_alive = _FamilyLinks(individuals, families).seen_alive.get(entity_id)
+    view = redact_person(json.loads(row["canonical_json"]), seen_alive=seen_alive)
     for record_id, cached in db.execute(
         "SELECT record_id, redaction FROM import_records WHERE entity_id=? AND active=1", (entity_id,)
     ).fetchall():
-        fresh = view["name"] if view["redacted"] else ("Private" if cached == "Private" else None)
+        fresh = "Private" if cached == "Private" else view["name"] if view["redacted"] else None
         if fresh != cached:
             db.execute("UPDATE import_records SET redaction=? WHERE record_id=?", (fresh, record_id))
 

@@ -249,10 +249,10 @@ def _collapse_compatible_dates(assertions: list[dict[str, Any]]) -> None:
                     kept.append((c_low, c_high, c_i_low, c_i_high, c_members))
             kept.append((low, high, i_low, i_high, members))
             components = kept
-        for c_low, c_high, i_low, i_high, members in components:
-            if len({str(member["value"]).strip().lower() for member in members}) < 2:
+        for _c_low, _c_high, i_low, i_high, members in components:
+            if len({str(member["value"]).strip().lower() for member in members}) < 2 or i_low > i_high:
                 continue
-            text = _span_text(i_low, i_high) if i_low <= i_high else _span_text(c_low, c_high)
+            text = _span_text(i_low, i_high)
             if text is not None:
                 for member in members:
                     member["value"] = text

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from open_genealogy import workspace as ws
+from open_genealogy._workspace_research import _collapse_compatible_dates
 from open_genealogy.cli import main
 from open_genealogy.epistemic import summarize_negative_coverage
 from open_genealogy.ingest import import_gedcom
@@ -883,6 +884,66 @@ def test_approved_edit_refreshes_cached_redaction_for_a_living_person(db):
     assert ws.workspace_summary(db)["counts"]["redacted_living"] == 2
 
 
+def test_edit_preserves_family_context_redaction(tmp_path):
+    source = tmp_path / "family.ged"
+    nl = chr(10)
+    records = [
+        "0 HEAD",
+        "1 SOUR Gramps",
+        "1 GEDC",
+        "2 VERS 7.0",
+        "0 @P1@ INDI",
+        "1 NAME Parent /Synthetic/",
+        "1 FAMS @F1@",
+        "0 @P2@ INDI",
+        "1 NAME Child /Synthetic/",
+        "1 BIRT",
+        "2 DATE 2011",
+        "1 FAMC @F1@",
+        "0 @F1@ FAM",
+        "1 HUSB @P1@",
+        "1 CHIL @P2@",
+        "0 TRLR",
+    ]
+    source.write_text(nl.join(records) + nl, encoding="utf-8")
+    path = tmp_path / "family.sqlite"
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+
+    def shown(key):
+        return next(item for item in ws.workspace_entities(path)["entities"] if item["entity_id"] == key)
+
+    parent = shown("E000001")
+    assert parent["name"] == "Living" and parent["redacted"]
+    proposal = ws.propose_edit(
+        path,
+        entity_id="E000001",
+        changes={"name": "Parent Exposed"},
+        reasoning="Transcribed the fictional register.",
+        evidence_refs=REFS,
+    )
+    ws.approve_proposal(path, proposal["proposal_id"], **REVIEW)
+    parent = shown("E000001")
+    assert parent["name"] == "Living" and parent["redacted"]
+
+
+def test_edit_preserves_cached_private_restriction(db):
+    def shown(key):
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == key)
+
+    assert rows(db, "SELECT redaction FROM import_records WHERE entity_id=?", "E000005") == [{"redaction": "Private"}]
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000005",
+        changes={"name": "Withheld Renamed"},
+        reasoning="Transcribed the fictional register.",
+        evidence_refs=REFS,
+    )
+    ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert rows(db, "SELECT redaction FROM import_records WHERE entity_id=?", "E000005") == [{"redaction": "Private"}]
+    assert shown("E000005")["redacted"]
+
+
 def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     source = tmp_path / "fiction2.ged"
     record = (
@@ -950,6 +1011,38 @@ def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path,
     with pytest.raises(OSError):
         ws.write_questions_report(db, output, "incomplete", force=True)
     assert output.read_text() == "complete" and set(tmp_path.iterdir()) == files
+
+
+def test_non_force_report_write_refuses_if_target_appears_after_check(db, tmp_path, monkeypatch):
+    output = tmp_path / "questions.md"
+    files = set(tmp_path.iterdir())
+
+    def raced_link(source, target):
+        Path(target).write_text("racer", encoding="utf-8")
+        raise FileExistsError("target appeared")
+
+    monkeypatch.setattr(os, "link", raced_link)
+    with pytest.raises(FileExistsError, match="--force"):
+        ws.write_questions_report(db, output, "complete")
+    assert output.read_text(encoding="utf-8") == "racer"
+    assert set(tmp_path.iterdir()) == files | {output}
+
+
+def test_disjoint_date_claims_with_overlapping_spans_are_not_collapsed():
+    assertions = [
+        {"claim_type": "birth_date", "value": "1870"},
+        {"claim_type": "birth_date", "value": "1875"},
+        {"claim_type": "birth_date", "value": "BET 1860 AND 1880"},
+    ]
+    _collapse_compatible_dates(assertions)
+    assert [entry["value"] for entry in assertions] == ["1870", "1875", "BET 1860 AND 1880"]
+
+    compatible = [
+        {"claim_type": "birth_date", "value": "1872"},
+        {"claim_type": "birth_date", "value": "2 FEB 1872"},
+    ]
+    _collapse_compatible_dates(compatible)
+    assert [entry["value"] for entry in compatible] == ["1872", "1872"]
 
 
 def test_questions_report_requires_force_to_replace_existing_file(db, tmp_path, capsys):
