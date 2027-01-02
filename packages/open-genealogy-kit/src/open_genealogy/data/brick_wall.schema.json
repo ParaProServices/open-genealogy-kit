@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Family brick wall v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "case", "round", "active", "question", "people", "facts", "tasks", "results"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "case": {"$ref": "#/$defs/number"},
+    "round": {"$ref": "#/$defs/number"},
+    "active": {"type": "boolean", "const": true},
+    "question": {"$ref": "#/$defs/text"},
+    "people": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/person"}},
+    "facts": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+    "tasks": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/task"}},
+    "results": {"type": "array", "items": {"$ref": "#/$defs/result"}}
+  },
+  "$defs": {
+    "number": {"type": "integer", "minimum": 1},
+    "text": {"type": "string", "minLength": 1},
+    "person": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/number"},
+        "name": {"$ref": "#/$defs/text"},
+        "birth_year": {"$ref": "#/$defs/number"},
+        "death_year": {"$ref": "#/$defs/number"},
+        "living": {"type": "boolean"},
+        "restriction": {"$ref": "#/$defs/text"}
+      }
+    },
+    "task": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "helper", "role", "record_set", "place", "start", "end", "forms"],
+      "properties": {
+        "id": {"$ref": "#/$defs/number"},
+        "helper": {"$ref": "#/$defs/number"},
+        "role": {"type": "string", "enum": ["search", "challenge"]},
+        "record_set": {"$ref": "#/$defs/text"},
+        "place": {"$ref": "#/$defs/text"},
+        "start": {"$ref": "#/$defs/number"},
+        "end": {"$ref": "#/$defs/number"},
+        "forms": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
+      }
+    },
+    "claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source_id", "kind", "citation", "claim", "confidence"],
+      "properties": {
+        "source_id": {"$ref": "#/$defs/number"},
+        "derived_from": {"$ref": "#/$defs/number"},
+        "kind": {"type": "string", "enum": ["original_image", "index_or_transcript", "record", "tree"]},
+        "citation": {"$ref": "#/$defs/text"},
+        "claim": {"$ref": "#/$defs/text"},
+        "candidate": {"$ref": "#/$defs/number"},
+        "stance": {"type": "string", "enum": ["for", "against"]},
+        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "subject_link": {
+          "type": "object", "additionalProperties": false,
+          "required": ["source_id", "basis"],
+          "properties": {
+            "source_id": {"$ref": "#/$defs/number"},
+            "basis": {"$ref": "#/$defs/text"}
+          }
+        }
+      }
+    },
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["query", "place", "start", "end", "control_hit"],
+      "properties": {
+        "query": {"$ref": "#/$defs/text"},
+        "place": {"$ref": "#/$defs/text"},
+        "start": {"$ref": "#/$defs/number"},
+        "end": {"$ref": "#/$defs/number"},
+        "control_hit": {"$ref": "#/$defs/text"}
+      }
+    },
+    "result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["task", "helper", "status", "findings"],
+      "properties": {
+        "task": {"$ref": "#/$defs/number"},
+        "helper": {"$ref": "#/$defs/number"},
+        "target": {"$ref": "#/$defs/number"},
+        "status": {"type": "string", "enum": ["not_searched", "could_not_open", "nothing_found", "found"]},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+        "receipt": {"$ref": "#/$defs/receipt"}
+      }
+    }
+  }
+}

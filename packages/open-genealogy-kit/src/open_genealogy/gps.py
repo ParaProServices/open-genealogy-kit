@@ -24,6 +24,7 @@ from collections import defaultdict
 from typing import Any
 
 from .citations import UNFILLED_PLACEHOLDERS
+from .privacy import _fold_text
 
 VALID_SOURCE_TYPES = {"original", "derivative", "authored"}
 # "undetermined": the source does not say who gave the information (most census entries).
@@ -74,12 +75,18 @@ def _result(search: dict[str, Any]) -> str:
 
 
 def _independent_sources(items: list[dict[str, Any]]) -> int:
-    """Count sources: entries that share a source id or a citation text are one source.
+    """Count sources: entries that share a source id, citation text, or (repository, collection, page) are one source.
 
     An index, transcript or abstract is one source with the record it was made from when
     ``derived_from`` names the source id of that record. Authored works (online trees, family
-    histories) count only with primary information: they retell other sources, and often each other.
+    histories) never count as independent sources.
     """
+    eligible = [item for item in items if _norm(item.get("source_type")) != "authored"]
+    return len(_source_groups(eligible))
+
+
+def _source_groups(items: list[dict[str, Any]], *, match_trees: bool = False) -> list[list[int]]:
+    """Group positions by common origin. The exchange also flags identical tree assertions as possible copies."""
     # The answer is the number of groups that the shared keys join up, found by keeping, for each key,
     # which group it belongs to. Written as a list of key-sets rescanned for every entry instead, a
     # ledger of n entries costs n * groups, so this is the same count arrived at in one pass.
@@ -93,11 +100,19 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
             leader[key], key = root, leader[key]
         return root
 
-    for item in items:
-        if _norm(item.get("source_type")) == "authored" and _norm(item.get("information_type")) != "primary":
-            continue
+    anchors: dict[int, tuple[str, str]] = {}
+    for index, item in enumerate(items):
         named = (("id", "source_id"), ("id", "derived_from"), ("text", "citation"))
         keys = {(kind, name) for kind, k in named if (name := " ".join(_norm(item.get(k)).split()).rstrip("."))}
+        repo = " ".join(_norm(item.get("repository")).split()).rstrip(".")
+        coll = " ".join(_norm(item.get("collection")).split()).rstrip(".")
+        page = " ".join(_norm(item.get("page")).split()).rstrip(".")
+        if repo and coll and page:
+            keys.add(("locator", f"{repo}|{coll}|{page}"))
+        if match_trees and item["kind"] == "tree" and "candidate" in item:
+            wording = _fold_text(item["claim"]).replace("’", "'").replace("‘", "'").rstrip(".! ")
+            if wording:
+                keys.add((f"tree:{item['candidate']}:{item['stance']}", wording))
         joined = None
         for key in keys:  # one entry's own keys name one source, so they all join each other
             leader.setdefault(key, key)
@@ -106,7 +121,12 @@ def _independent_sources(items: list[dict[str, Any]]) -> int:
                 joined = root
             elif root != joined:
                 leader[root] = joined
-    return len({group_of(key) for key in leader})
+        if joined is not None:
+            anchors[index] = joined
+    groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for index, key in anchors.items():
+        groups[group_of(key)].append(index)
+    return list(groups.values())
 
 
 def _support(items: list[dict[str, Any]], originals_extant: bool) -> tuple[int, bool]:
@@ -124,12 +144,22 @@ def _support(items: list[dict[str, Any]], originals_extant: bool) -> tuple[int, 
 
     best = (0, False)
     for backing in backing_by_value.values():
-        close = not originals_extant or (
-            any(_norm(it.get("source_type")) == "original" for it in backing)
-            and any(_norm(it.get("information_type")) == "primary" for it in backing)
+        non_authored = [it for it in backing if _norm(it.get("source_type")) != "authored"]
+        close = not originals_extant or any(
+            _norm(it.get("source_type")) == "original" and _norm(it.get("information_type")) == "primary" for it in non_authored
         )
         best = max(best, (min(_independent_sources(backing), 2), close))
     return best
+
+
+def _negative_search_has_scope(search: dict[str, Any]) -> bool:
+    """Negative searches must specify scope: years/date_range plus query or name forms."""
+    has_years = bool(_norm(search.get("date_range") or search.get("years")))
+    raw_forms = search.get("name_forms") or search.get("forms")
+    has_forms = (isinstance(raw_forms, list) and any(bool(_norm(f)) for f in raw_forms)) or bool(
+        _norm(search.get("query") or (raw_forms if isinstance(raw_forms, str) else ""))
+    )
+    return has_years and has_forms
 
 
 def _points(*shares: tuple[int, int, int]) -> int:
@@ -174,12 +204,18 @@ def evaluate_gps(  # noqa: C901 - Report each proof requirement against the same
     }
 
     # --- Component 1: Reasonably exhaustive research ---
-    # A search counts once, and only with a repository and a result.
-    log = {
-        tuple(sorted((str(k), _norm(v)) for k, v in s.items())): s
-        for s in searches_list
-        if _repository(s) and _result(s) in _FOUND | _NOT_FOUND
-    }.values()
+    # A search counts once, with a repository and result; negative searches also need scope (years + query/forms).
+    bare_negatives = 0
+    log_entries: dict[tuple[tuple[str, str], ...], dict[str, Any]] = {}
+    for s in searches_list:
+        res_text = _result(s)
+        if not (_repository(s) and res_text in _FOUND | _NOT_FOUND):
+            continue
+        if res_text in _NOT_FOUND and not _negative_search_has_scope(s):
+            bare_negatives += 1
+            continue
+        log_entries[tuple(sorted((str(k), _norm(v)) for k, v in s.items()))] = s
+    log = log_entries.values()
     positive_searches = [s for s in log if _result(s) in _FOUND]
     negative_searches = [s for s in log if _result(s) in _NOT_FOUND]
     distinct_repos = {_repository(s) for s in log}
@@ -188,6 +224,11 @@ def evaluate_gps(  # noqa: C901 - Report each proof requirement against the same
     if not searches_list:
         missing_requirements.append("Add a research log (`searches`) documenting repositories consulted.")
     else:
+        if bare_negatives:
+            missing_requirements.append(
+                f"{bare_negatives} negative search(es) lack scope (`date_range`/`years` and `query`/`name_forms`) "
+                "and were not counted."
+            )
         if len(log) < 3:
             missing_requirements.append(
                 "Log at least 3 different searches, each with a `repository` and a `result` "
@@ -242,16 +283,32 @@ def evaluate_gps(  # noqa: C901 - Report each proof requirement against the same
     unresolved_conflicts = 0
     namesake_warnings = 0
 
+    known_source_ids = {
+        _norm(it.get("source_id"))
+        for it in assertions_list
+        if _norm(it.get("source_id")) and _norm(it.get("source_type")) != "authored"
+    }
     for ctype, items in by_claim.items():
         values = sorted({value.lower() for it in items if (value := _claim_value(it))})
 
         if len(values) > 1:
-            all_resolved = all(_is_yes(it.get("resolved")) and _is_text(it.get("resolution_rationale"), 10) for it in items)
-            reason = (
-                "Conflict documented with resolution rationale."
-                if all_resolved
-                else f"Unresolved conflicting values for '{ctype}': {', '.join(values)}"
-            )
+            has_rationale = all(_is_yes(it.get("resolved")) and _is_text(it.get("resolution_rationale"), 10) for it in items)
+            cited_res_ids = {
+                _norm(sid)
+                for it in items
+                if isinstance(it.get("resolution_source_ids"), list)
+                for sid in it["resolution_source_ids"]
+                if _norm(sid) in known_source_ids
+            }
+            all_resolved = has_rationale and bool(cited_res_ids)
+            if all_resolved:
+                reason = "Conflict documented with resolution rationale and supporting source IDs."
+            elif has_rationale:
+                reason = (
+                    f"Conflict for '{ctype}' lacks `resolution_source_ids` naming the ledger sources the resolution rests on."
+                )
+            else:
+                reason = f"Unresolved conflicting values for '{ctype}': {', '.join(values)}"
             conflicts.append({"claim_type": ctype, "values": values, "resolved": all_resolved, "reason": reason})
             if not all_resolved:
                 unresolved_conflicts += 1

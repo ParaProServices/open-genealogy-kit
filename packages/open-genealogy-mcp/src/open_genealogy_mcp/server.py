@@ -112,15 +112,22 @@ ASSERTION_FIELDS: dict[str, Any] = {
     "evidence_type": _one_of("direct", "indirect", "negative"),
     "analysis": {"type": "string", "description": "The researcher's notes on this statement."},
     "source_id": {"type": "string", "description": "The same id for all statements from one source."},
+    "repository": {"type": "string", "description": "Archive, library or website holding the record."},
+    "collection": {"type": "string", "description": "Record group, series or collection name."},
+    "page": {"type": "string", "description": "Page, folio, sheet, film or entry locator."},
     "derived_from": {
         "type": "string",
         "description": "source_id of the record that this index, transcript or abstract was made from.",
     },
     "resolved": {
         "type": "boolean",
-        "description": "True if a conflict with another value is settled; needs a resolution_rationale.",
+        "description": "True if a conflict with another value is settled; needs resolution_rationale and resolution_source_ids.",
     },
     "resolution_rationale": _TEXT,
+    "resolution_source_ids": {
+        **_TEXTS,
+        "description": "Non-authored ledger source_ids supporting the conflict resolution.",
+    },
     "is_namesake_link": {
         "type": "boolean",
         "description": "True if the statement joins two records of one name to one person.",
@@ -130,6 +137,10 @@ SEARCH_FIELDS: dict[str, Any] = {
     "repository": {"type": "string", "description": "Archive, library or website."},
     "collection": _TEXT,
     "query": {"type": "string", "description": "What was searched for, so that two searches can be told apart."},
+    "date_range": {"type": "string", "description": "Years or date span searched (required for negative searches)."},
+    "years": {"type": "string", "description": "Alternate year span field for negative search scope."},
+    "name_forms": {**_TEXTS, "description": "Name spelling variants searched."},
+    "forms": {**_TEXTS, "description": "Alternate name-variants list."},
     "result": _one_of("positive", "negative"),
 }
 CLAIM_FIELDS: dict[str, Any] = {
@@ -168,6 +179,10 @@ VERIFIER_FIELDS: dict[str, Any] = {
     "recommended_status": _STATUS,
     "checked_citations": {**_TEXTS, "description": "Citations of the claim that the verifier has read."},
     "discrepancies": {**_TEXTS, "description": "What does not agree with the claim."},
+    "model_family": {
+        "type": "string",
+        "description": "Optional verifier model family recorded for cross-family audit trail.",
+    },
     "notes": _TEXT,
 }
 _WHEN = {"type": "string", "description": "A year or a GEDCOM date, such as 1850 or BET 1849 AND 1851."}
@@ -995,6 +1010,10 @@ def build_tool_definitions(
                         "description": "A category of the catalogue, such as census, vital, church, newspapers, land, military or immigration.",
                     },
                     "api_only": {"type": "boolean", "default": False},
+                    "summary": {
+                        "type": "boolean",
+                        "description": "One short record per archive instead of the full entry. When left out, short records are used automatically once the full list is longer than many chat apps take.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -1186,8 +1205,16 @@ def build_tool_definitions(
                                 required=["operations"],
                             ),
                             "reasoning": {"type": "string", "minLength": 1},
-                            "evidence_refs": {**_TEXTS, "minItems": 1, "description": "Local citation, record or event IDs."},
+                            "evidence_refs": {
+                                **_TEXTS,
+                                "description": "Local citation, record or event IDs (may be empty only when unlinking unsourced candidate links).",
+                            },
                             "expected_revision": _TEXT,
+                            "verifier_packet": _object(VERIFIER_FIELDS),
+                            "misread_correction": _object(
+                                {"citation_id": _TEXT, "corrected_reading": _TEXT},
+                                required=["citation_id", "corrected_reading"],
+                            ),
                         },
                         required=["delta", "reasoning", "evidence_refs"],
                     ),
@@ -1302,16 +1329,22 @@ class GenealogyMCPServer:
             if fmt not in ("markdown", "html"):
                 raise InvalidToolParamsError("Choose markdown or html.")
         elif name == "workspace_propose_edit" and self.enable_workspace_proposals:
-            _check_allowed_keys(args, ("delta", "reasoning", "evidence_refs", "expected_revision"))
+            _check_allowed_keys(
+                args, ("delta", "reasoning", "evidence_refs", "expected_revision", "verifier_packet", "misread_correction")
+            )
             if not isinstance(args.get("delta"), dict) or "operations" not in args["delta"]:
                 raise InvalidToolParamsError("Provide a delta with operations.")
             _require_str(args.get("reasoning"), "reasoning")
-            if not isinstance(args.get("evidence_refs"), list) or not args["evidence_refs"]:
-                raise InvalidToolParamsError("Provide a non-empty list of evidence_refs.")
+            if not isinstance(args.get("evidence_refs"), list):
+                raise InvalidToolParamsError("Provide a list of evidence_refs.")
             if args.get("expected_revision") is not None and not re.fullmatch(
                 r"[a-f0-9]{16}", _require_str(args["expected_revision"], "expected_revision")
             ):
                 raise InvalidToolParamsError("Use a workspace revision from workspace_summary.")
+            if args.get("verifier_packet") is not None and not isinstance(args["verifier_packet"], dict):
+                raise InvalidToolParamsError("verifier_packet must be an object.")
+            if args.get("misread_correction") is not None and not isinstance(args["misread_correction"], dict):
+                raise InvalidToolParamsError("misread_correction must be an object.")
         else:
             raise UnknownToolError(f"Unknown tool: {name}")
 
@@ -1337,6 +1370,8 @@ class GenealogyMCPServer:
                 reasoning=args["reasoning"],
                 evidence_refs=args["evidence_refs"],
                 expected_revision=args.get("expected_revision"),
+                verifier_packet=args.get("verifier_packet"),
+                misread_correction=args.get("misread_correction"),
             )
         except (sqlite3.Error, ValueError, OSError, TypeError, RuntimeError) as exc:
             # A parser or SQLite error could contain a path, a stored value or arbitrary input.
@@ -1710,11 +1745,30 @@ class GenealogyMCPServer:
             return kit.land_records.build_land_search_links(**filters)
 
         if name == "archives_list_open":
-            _check_allowed_keys(args, {"region", "category", "api_only"})
+            _check_allowed_keys(args, {"region", "category", "api_only", "summary"})
             region = _require_str(args["region"], "region") if args.get("region") is not None else None
             category = _require_str(args["category"], "category") if args.get("category") is not None else None
             api_only = _require_bool(args.get("api_only", False), "api_only")
-            return kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
+            summary = _require_bool(args["summary"], "summary") if args.get("summary") is not None else None
+            listed = kit.archives.list_open_archives(region=region, category=category, api_only=api_only)
+            full_size = len(json.dumps(listed, ensure_ascii=False, separators=(",", ":")))
+            if summary is True or (summary is None and full_size > MAX_PAGE_CHARS):
+                keep = ("id", "name", "region", "categories", "tier", "access_mode", "automation_allowed")
+                listed["archives"] = [{key: entry[key] for key in keep if key in entry} for entry in listed["archives"]]
+                listed["summary"] = True
+                if summary is True and full_size <= MAX_PAGE_CHARS:
+                    listed["summary_note"] = (
+                        "Each archive shows its main facts only, as requested (summary=true). "
+                        "For full records, pass summary=false, filter by region or category so the slice fits, "
+                        "or run: open-genealogy archives list (package open-genealogy-kit)."
+                    )
+                else:
+                    listed["summary_note"] = (
+                        "The full list is longer than many chat apps take, so each archive shows its main facts only. "
+                        "Filter by region or category for full records, pass summary=false when your client accepts the full answer, "
+                        "or run: open-genealogy archives list (package open-genealogy-kit)."
+                    )
+            return listed
 
         if name == "archives_build_search_urls":
             _check_allowed_keys(args, {"surname", "given_name", "birth_year", "location", "region"})

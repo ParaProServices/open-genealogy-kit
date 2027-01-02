@@ -1086,6 +1086,22 @@ def _require_local_path(value: str | Path) -> tuple[Path, Path]:
     return path, resolved
 
 
+def _write_exclusive(output: Path, data: bytes) -> None:
+    """Create a file on volumes without hard links, preserving any existing destination."""
+    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+
+
 def export_gedcom_file(
     tree: GedcomTree,
     output_path: str | Path,
@@ -1150,20 +1166,7 @@ def export_gedcom_file(
             except OSError as exc:
                 if exc.errno not in _LINK_UNSUPPORTED:
                     raise
-                # Some filesystems cannot make hard links: publish by exclusive create instead.
-                fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-                try:
-                    try:
-                        with os.fdopen(fd, "wb", closefd=False) as stream:
-                            stream.write(data)
-                            stream.flush()
-                            os.fsync(fd)
-                    finally:
-                        os.close(fd)
-                except BaseException:
-                    # A half-written destination would block a later export without overwrite.
-                    output.unlink(missing_ok=True)
-                    raise
+                _write_exclusive(output, data)
     finally:
         if cleanup:
             tmp.unlink(missing_ok=True)

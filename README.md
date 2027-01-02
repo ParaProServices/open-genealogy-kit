@@ -38,7 +38,7 @@ Check the referenced records before editing. A missing citation is a warning. Th
 
 Keep editing in Gramps or maintaining your tree in [webtrees](https://webtrees.net/gedcom/). Run the kit on an export before you share it or after you import another branch. Compare two exports to spot changes, check where the evidence runs out, then review the original records before making corrections in your genealogy app.
 
-- **Local by default.** The first install may download packages. After installation the CLI and read-only MCP server can audit GEDCOM 5.5.1 and 7.0 files and browse 67 archives and directories offline. Both packages use the Python standard library. Live public archive queries require explicit opt-in.
+- **Local by default.** The first install may download packages. After installation the CLI and read-only MCP server can audit GEDCOM 5.5.1 and 7.0 files and browse 102 archives and directories offline. Both packages use the Python standard library. Live public archive queries require explicit opt-in.
 - **Review before sharing.** By default the kit hides people who may be living, including those with unknown birth dates and no death evidence. The 110-year rule is a precaution. Inspect the report for sensitive relationships and places. A cloud assistant has its own data handling policies.
 - **Limits.** The kit flags possible duplicates and gaps. It cannot prove a relationship, correct the source GEDCOM or keep an atlas in sync with later edits. Export again after a change.
 
@@ -167,7 +167,7 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `dna_shared_cm_relationships` | Yes | Offline Shared cM Project v4 (March 2020) relative likelihoods, half-relationships, and endogamy warnings; not posterior probabilities |
 | `dna_check_xdna_path` | Yes | Verify biological validity of X-chromosome inheritance paths (no `M -> M` hops) |
 | `citation_format` | Yes | Evidence Explained-style footnotes, short notes, and source list entries, with a list of the details still missing (10 source types incl. `dawes_roll`) |
-| `archives_list_open` | Yes | Browse 67 archives and directories in 19 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
+| `archives_list_open` | Yes | Browse 102 archives and directories in 21 countries with terms, automation verdict, gotchas & rate limits (five are paid sites, listed so that nobody automates them) |
 | `archives_build_search_urls` | Yes | Generate search links for a name (or the start page where a site has no linkable search), without a network call |
 | `land_search_links` | Yes | Build offline BLM GLO land patent, NARA land-entry file, Five Tribes allotment, and county deed links with citation stubs |
 | `epistemic_audit_claim` | Yes | Grade Epistemic Schema v2 (`status` x `basis` + `parent_kind`), blind second-agent verification, and namesake disambiguation |
@@ -179,7 +179,9 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `workspace_propose_edit` | `--workspace` + `--enable-workspace-proposals` | **Writes a pending proposal only** (offline, stdio only with both flags). Decisions stay in the local CLI. |
 | `archives_query_public` | `--online` only | Opt-in allowlisted HTTPS queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata) |
 
-All 6 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`, `export-places-bundle`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
+[Share one family question](docs/FAMILY-BRICK-WALL.md) with relatives. Divide searches, review a private copy and compare claims offline.
+
+All 7 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`, `export-places-bundle`, `family-brick-wall`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
 
 ## Archive catalogue
 
@@ -190,11 +192,12 @@ column joins multiple categories with semicolons, automation shows the catalogue
 decision, and url points to the homepage. Formula-like cells get a leading
 apostrophe. The default output remains JSON.
 
-**Coverage (67 Sources, 19 Countries)**
+**Coverage (102 Sources, 21 Countries)**
 
 Every entry has a tier (A+ to D; D means that automated access is forbidden or refused), an automation verdict and the date on which its official page was last read (`verified_date`). Trove and FactGrid could not be opened live in the review of 2026-12-25; they keep the date of the check before it and were compared with archived copies of their pages.
 - **US & Five Tribes / Oklahoma**: NARA Catalog AWS S3 bulk + API v2, NARA 1950 Census S3, **Dawes / Five Civilized Tribes NAIDs** (`608958`, `251747`, `617283`, `649436`, `652462`, `650814`, `559520`), **Guion Miller Eastern Cherokee NAIDs** (`301643`, `300330`, `300329`), Library of Congress / Chronicling America, Oklahoma Historical Society Indian Pioneer Histories, Oklahoma Digital Prairie, BLM GLO, WikiTree.
 - **UK, Ireland, Canada & Australia**: UK National Archives Discovery API, Trove (NLA), National Archives of Ireland 1926 Census (CC BY 4.0), Library & Archives Canada Census Exports (CSV files, downloaded by a person), IrishGenealogy.ie (link-out only).
+- **Added 2026-12-31 (Americas, UK and Ireland, Oceania, enslaved and marginalised history; issue #51)**: Library and Archives Canada genealogy portal, NARA Access to Archival Databases (AAD), NARA Freedmen records, Discover Freedmen (FamilySearch), Enslaved.org, SlaveVoyages, Digital Public Library of America, Reclaim The Records, Internet Archive genealogy collection, GRO England and Wales historic indexes, PRONI, National Records of Scotland, Papers Past (NZ), Archives New Zealand, Hemeroteca Nacional Digital de Mexico (UNAM), Archivo General de la Nacion (Argentina) and the British Library Endangered Archives Programme. Six are held for manual review (hold) and three refuse or block scripted requests; only the Internet Archive is marked allow.
 - **Continental Europe, Global Gazetteers, Latin America, Asia & Africa**: Open Archives / Open Archieven (NL), Riksarkivet (Sweden), Wikidata (CC0), GeoNames (CC BY), Getty Vocabularies TGN/ULAN/AAT (CC0), Who's On First, DBpedia, National Archives of Korea OpenAPI, plus curated discovery links for Mexico AGN, Brazil DIBRARQ, Chile, Japan, India, Singapore, and South Africa.
 - **Strict ToS Compliance**: Sites that forbid or refuse automated access (`FreeBMD`, `FreeCEN`, `FreeREG`, `ScotlandsPeople`, `Portale Antenati`, `Matricula Online`, `Archion`, `Geneanet`, `Filae`, `Ancestry`, `MyHeritage`, `Find a Grave`, `Ellis Island`) are hard-blocked (`automation_prohibited: true`) and never scraped. FamilySearch and Linkpendium allow links but forbid scraping and bulk copying: the kit only builds links for a person to open.
 

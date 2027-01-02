@@ -26,7 +26,14 @@ from ._workspace_questions import render_questions
 from ._workspace_research import _json as _json
 from ._workspace_research import _now as _now
 from ._workspace_research import decision, required
-from .epistemic import compute_revision
+from .epistemic import (
+    _is_substantive_text,
+    _normalize_actor_id,
+    _refuse_unknown_fields,
+    compute_revision,
+    evaluate_blind_verification,
+)
+from .gedcom_writer import _LINK_UNSUPPORTED, _write_exclusive
 from .pii_guard import _is_link as _is_link
 from .privacy import is_likely_living, redact_person
 
@@ -42,6 +49,7 @@ WINDOWS_ACL_NOTE = (
 )
 _GENESIS = "0" * 64
 _WINDOWS = os.name == "nt"
+_WINDOWS_LINK_UNSUPPORTED = {1, 50}  # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
 
 # Records and facts belong to the batch that supplied them. A later import
 # can refer to an older entity without taking ownership of its canonical data.
@@ -287,8 +295,22 @@ def build_questions_report(
         return render_questions(db, root_entity_id, fmt, living_cutoff, redact_living is not False)
 
 
-def write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None:
+def _publish_new_report(temp: Path, target: Path) -> None:
+    try:
+        try:
+            os.link(temp, target)
+        except OSError as exc:
+            if exc.errno not in _LINK_UNSUPPORTED and getattr(exc, "winerror", None) not in _WINDOWS_LINK_UNSUPPORTED:
+                raise
+            _write_exclusive(target, temp.read_bytes())
+    except FileExistsError:
+        raise FileExistsError("Output already exists. Use --force to replace an existing report file.") from None
+
+
+def write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None:
     """Publish only a finished UTF-8 file in the destination directory."""
+    if type(force) is not bool:
+        raise ValueError("force must be a boolean.")
     workspace = _workspace_path(db_path)
     raw = str(output)
     if "\0" in raw or raw.replace("/", "\\").startswith(("\\\\", "\\??\\")):
@@ -312,6 +334,8 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
             prefix = previous.read(128).replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\n\r")
         if prefix.startswith((b"0 HEAD", b"SQLite format 3")):
             raise ValueError("A report cannot replace a GEDCOM or SQLite file.")
+        if not force:
+            raise FileExistsError("Output already exists. Use --force to replace an existing report file.")
     temp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=parent, delete=False) as temp:
@@ -319,7 +343,10 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
             temp.write(report)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, target)
+        if force:
+            os.replace(temp_name, target)
+        else:
+            _publish_new_report(Path(temp_name), target)
     finally:
         if temp_name is not None:
             Path(temp_name).unlink(missing_ok=True)
@@ -894,6 +921,77 @@ def _redacted_preview(preview: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _validate_misread_correction(misread_correction: dict[str, Any] | None, *, has_high_unlinks: bool) -> dict[str, str] | None:
+    if misread_correction is None:
+        return None
+    if not isinstance(misread_correction, dict):
+        raise ValueError("misread_correction must be a JSON object.")
+    _refuse_unknown_fields("misread_correction", misread_correction, ("citation_id", "corrected_reading"))
+    if not has_high_unlinks:
+        raise ValueError("misread_correction is only allowed when unlinking or downgrading a high-confidence relationship.")
+    citation_id = required(misread_correction.get("citation_id"), "misread_correction.citation_id")
+    corrected_reading = required(misread_correction.get("corrected_reading"), "misread_correction.corrected_reading")
+    if not _is_substantive_text(corrected_reading, 15):
+        raise ValueError("misread_correction.corrected_reading must be a substantive explanation (at least 15 chars).")
+    return {"citation_id": citation_id, "corrected_reading": corrected_reading}
+
+
+def _verify_high_confidence_unlinks(
+    db: sqlite3.Connection,
+    unlinked: list[tuple[str, str, list[str]]],
+    rationale: dict[str, Any],
+    proposer_id: str,
+    verifier_packet: dict[str, Any] | None,
+    misread_correction: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Enforce D2/D3 refutation evidence (new record OR misread re-reading) and blind second check."""
+    blind_audits: list[dict[str, Any]] = []
+    for rel_id, prior_status, prior_cits in unlinked:
+        new_cits = [ref for ref in rationale["evidence_refs"] if ref.startswith("C") and ref not in prior_cits]
+        valid_cits: list[str] = []
+        if new_cits:
+            placeholders = ",".join("?" for _ in new_cits)
+            valid_cits = [
+                r["citation_id"]
+                for r in db.execute(
+                    f"SELECT citation_id, source_type FROM citations WHERE citation_id IN ({placeholders}) AND active=1",
+                    new_cits,
+                )
+                if r["source_type"] in {"original", "derivative"}
+            ]
+        if not valid_cits and isinstance(misread_correction, dict):
+            mc_cid = str(misread_correction.get("citation_id") or "").strip()
+            mc_reading = str(misread_correction.get("corrected_reading") or "")
+            if mc_cid in prior_cits and mc_cid in rationale["evidence_refs"] and _is_substantive_text(mc_reading, 15):
+                row = db.execute("SELECT source_type FROM citations WHERE citation_id=? AND active=1", (mc_cid,)).fetchone()
+                if row and row["source_type"] in {"original", "derivative"}:
+                    valid_cits = [mc_cid]
+        if not valid_cits or not _is_substantive_text(rationale["reasoning"], 15):
+            raise ValueError(
+                f"Unlinking {prior_status} relationship {rel_id} requires either a new original/derivative refuting "
+                "citation or a documented misread_correction on the existing citation, plus a substantive rationale."
+            )
+        if verifier_packet is None:
+            raise ValueError(f"Unlinking {prior_status} relationship {rel_id} requires a blind second verification packet.")
+        blind_audit = evaluate_blind_verification(
+            {
+                "claim_id": f"unlink:{rel_id}",
+                "status": "documented",
+                "basis": "primary_record",
+                "citations": valid_cits,
+                "author_id": proposer_id,
+            },
+            verifier_packet,
+        )
+        if not blind_audit["accepted"]:
+            raise ValueError(
+                f"Blind second verification failed for unlinking {rel_id}: "
+                + "; ".join(issue["message"] for issue in blind_audit["issues"])
+            )
+        blind_audits.append(blind_audit)
+    return blind_audits
+
+
 def propose_edit(
     db_path: str | Path,
     delta: dict[str, Any] | None = None,
@@ -905,6 +1003,8 @@ def propose_edit(
     expected_revision: str | None = None,
     entity_id: str | None = None,
     changes: dict[str, Any] | None = None,
+    verifier_packet: dict[str, Any] | None = None,
+    misread_correction: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stage a validated delta. Allocate only a proposal ID, never an entity, link or citation."""
     proposer_id = required(proposer_id, "proposer_id")
@@ -920,8 +1020,19 @@ def propose_edit(
         base = _meta(db)["current_revision"]
         if expected_revision is not None and expected_revision != base:
             return _conflict(expected_revision, base)
-        rationale = decision(db, reasoning, evidence_refs)
         plan = plan_edits(db, delta)
+        if evidence_refs == [] and plan.all_unsourced_candidate_unlinks():
+            rationale: dict[str, Any] = {"reasoning": required(reasoning, "reasoning"), "evidence_refs": []}
+        else:
+            rationale = decision(db, reasoning, evidence_refs)
+        validated_misread = _validate_misread_correction(
+            misread_correction, has_high_unlinks=bool(plan.unlinked_high_confidence)
+        )
+        blind_audits = _verify_high_confidence_unlinks(
+            db, plan.unlinked_high_confidence, rationale, proposer_id, verifier_packet, validated_misread
+        )
+        if validated_misread is not None:
+            rationale = {**rationale, "misread_correction": validated_misread}
         preview = _json({**plan.diff(), **rationale})
         proposal_id = _new_id(db, "P")
         db.execute(
@@ -935,7 +1046,7 @@ def propose_edit(
                 base,
                 _json(delta),
                 preview,
-                _json([issue for audit in plan.grades for issue in audit["issues"]]),
+                _json([*(issue for audit in plan.grades for issue in audit["issues"]), *plan.warnings]),
             ),
         )
         event = _append_event(
@@ -948,7 +1059,7 @@ def propose_edit(
             delta={"op": "propose_edit", "delta": delta, "preview_sha256": _sha256(preview)},
             inverse_delta={},
             payload=rationale,
-            epistemic_audit={"claims": plan.grades},
+            epistemic_audit={"claims": plan.grades, "blind_verifications": blind_audits},
         )
         diff = _preview(_proposal(db, proposal_id), base)
         return {
@@ -1014,15 +1125,30 @@ def _review_proposal(
         base, current = row["base_revision"], _meta(db)["current_revision"]
         if approve and base != current:
             return _conflict(base, current)
+        if (
+            approve
+            and row["proposer_kind"] == "agent"
+            and _normalize_actor_id(row["proposer_id"]).casefold() == _normalize_actor_id(reviewer).casefold()
+        ):
+            raise ValueError("An agent cannot approve its own proposal; require an independent human reviewer.")
         # A stale proposal can still be rejected after the referenced batch has been retired.
         staged = json.loads(row["staging_payload"])
+        plan = plan_edits(db, json.loads(row["delta_json"])) if approve else None
+        effective_refs = staged["evidence_refs"] if evidence_refs is None else evidence_refs
         if not approve and evidence_refs is None:
             rationale = {"reasoning": required(reasoning, "reasoning"), "evidence_refs": staged["evidence_refs"]}
+        elif (
+            plan is not None
+            and plan.all_unsourced_candidate_unlinks()
+            and isinstance(effective_refs, list)
+            and not effective_refs
+        ):
+            rationale = {"reasoning": required(reasoning, "reasoning"), "evidence_refs": []}
         else:
-            rationale = decision(db, reasoning, staged["evidence_refs"] if evidence_refs is None else evidence_refs)
+            rationale = decision(db, reasoning, effective_refs)
         state = "approved" if approve else "rejected"
         if approve:
-            plan = plan_edits(db, json.loads(row["delta_json"]))
+            assert plan is not None
             if _json({**plan.diff(), **staged}) != row["dry_run_diff_json"]:
                 raise ValueError("The current fields do not match the staged preview.")
             for prefix, key in plan.allocations:

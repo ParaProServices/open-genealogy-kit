@@ -217,6 +217,28 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(result["counts"]["new_entities"], 1)
         self.assertEqual(result["counts"]["pending_duplicates"], 1)
 
+    def test_validate_gedcom_duplicate_groups_seed_pending_candidates(self):
+        # Soundex-equal given names a year apart pair through the namesake matcher, but the
+        # 1880 vs 1884 endpoints of the validate_gedcom group are only reachable through it.
+        result = self.read_text(
+            "0 @P@ INDI\n1 NAME John /Smith/\n1 BIRT\n2 DATE 1880\n0 @Q@ INDI\n1 NAME Jon /Smith/\n1 BIRT\n2 DATE 1882\n"
+            "0 @R@ INDI\n1 NAME Jean /Smith/\n1 BIRT\n2 DATE 1884\n"
+        )
+        pairs = self.rows("SELECT source_detector, ruling FROM duplicate_resolutions")
+        self.assertEqual(result["counts"]["pending_duplicates"], 3)
+        self.assertEqual({p["ruling"] for p in pairs}, {"pending_review"})
+        self.assertEqual(
+            {p["source_detector"] for p in pairs},
+            {"soundex_and_date", "validate_gedcom"},
+        )
+
+    def test_diff_trees_matches_seed_pending_candidates(self):
+        self.read_text("0 @P@ INDI\n1 NAME John /Smith/\n1 BIRT\n2 DATE 1880\n")
+        result = self.read_text("0 @P@ INDI\n1 NAME Jon /Smith/\n1 BIRT\n2 DATE 1883\n")
+        pairs = self.rows("SELECT source_detector, ruling FROM duplicate_resolutions")
+        self.assertEqual(result["counts"]["pending_duplicates"], 1)
+        self.assertEqual(pairs, [{"source_detector": "diff_trees", "ruling": "pending_review"}])
+
     def test_export_privacy_stubs_and_numbered_labels_do_not_create_spurious_soundex_pairs(self):
         names = (
             "Living",

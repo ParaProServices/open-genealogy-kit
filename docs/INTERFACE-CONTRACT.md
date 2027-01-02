@@ -1,7 +1,7 @@
 # Interface Contract: `open_genealogy` Core <-> `open_genealogy_mcp` & Multi-Host Plugins
 
 Version: `0.2.0` (2026-12-29).
-The [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog (67 sources total) and, with GEDCOM export, bring the server to 19 offline read-only tools.
+The [land records additions](LAND-RECORDS.md) add 6 manual sources to the catalog, which held 67 sources before #51 and 84 after it, and, with GEDCOM export, bring the server to 19 offline read-only tools.
 Every function of `open_genealogy` that builds a result returns JSON-serializable `dict[str, Any]` (or a dataclass providing `.to_dict()`) so both CLI (`--json`) and MCP tools share one deterministic contract with zero duplicate business logic. Small helpers return a plain value, as printed below.
 
 Section 1 prints every public function with its real signature; arguments after `*` must be named. `test_audit_core_contract.py` compares them with the code.
@@ -92,14 +92,14 @@ Section 1 prints every public function with its real signature; arguments after 
 ### `gps.py`
 - `evaluate_gps(subject: str, assertions: list[dict[str, Any]], searches: list[dict[str, Any]] | None = None, *, originals_extant: bool = True) -> dict[str, Any]`
   - Checks a research ledger against this kit's minimum for the Genealogical Proof Standard. The five components are named as the Board for Certification of Genealogists names them (https://bcgcertification.org/ethics-standards/):
-    1. Reasonably exhaustive research: at least 3 different searches, each with a repository and a result, in at least 2 repositories.
-    2. Complete and accurate source citations: every assertion has a citation without open places and a classification (Original/Derivative/Authored x Primary/Secondary/Undetermined x Direct/Indirect/Negative). Every claim has an original record and some primary information; `originals_extant=False` drops this last check when the originals were destroyed.
-    3. Thorough analysis and correlation: every assertion has an analysis note, and every claim has one value that rests on at least 2 independent sources.
-    4. Resolution of conflicting evidence: every conflict within a `claim_type` has `resolved` and a `resolution_rationale`, and every namesake link has at least 2 independent sources.
+    1. Reasonably exhaustive research: at least 3 different searches, each with a repository and a result, in at least 2 repositories. A negative search (`result="negative"`) counts only when it also records search scope (`date_range` or `years`, plus `query` or `name_forms`/`forms`).
+    2. Complete and accurate source citations: every assertion has a citation without open places and a classification (Original/Derivative/Authored x Primary/Secondary/Undetermined x Direct/Indirect/Negative). Every claim has at least one non-authored assertion that is both `original` and `primary`; `originals_extant=False` drops this last check when the originals were destroyed.
+    3. Thorough analysis and correlation: every assertion has an analysis note, and every claim has one value that rests on at least 2 independent non-authored sources.
+    4. Resolution of conflicting evidence: every conflict within a `claim_type` has `resolved`, a substantive `resolution_rationale`, and `resolution_source_ids` naming at least one non-authored `source_id` in the ledger; every namesake link has at least 2 independent non-authored sources.
     5. Soundly written conclusion based on the strongest evidence: never assessed (`passed` is `null`). A person writes it.
-  - Assertion fields: `claim_type`, `value`, `citation`, `source_type`, `information_type`, `evidence_type`, `analysis`. Where they apply: `source_id`, `derived_from` (the `source_id` of the record that an index, transcript or abstract was made from), `resolved`, `resolution_rationale`, `is_namesake_link`.
-  - Search fields: `repository` (or `collection`, `archive`) and `result` (`positive` or `negative`).
-  - Entries with the same `source_id` or the same citation, or linked by `derived_from`, are one source. The code cannot see that two websites show the same record: whoever fills the ledger gives both entries the same `source_id`. Authored works, such as online trees, count only with primary information.
+  - Assertion fields: `claim_type`, `value`, `citation`, `source_type`, `information_type`, `evidence_type`, `analysis`. Where they apply: `source_id`, `derived_from` (the `source_id` of the record that an index, transcript or abstract was made from), `repository`, `collection`, `page`, `resolved`, `resolution_rationale`, `resolution_source_ids`, `is_namesake_link`.
+  - Search fields: `repository` (or `collection`, `archive`), `result` (`positive` or `negative`), and for negative searches: `date_range` or `years`, plus `query` or `name_forms`/`forms`.
+  - Entries with the same `source_id`, the same citation, the same structured `(repository, collection, page)` locator, or linked by `derived_from`, are one source. The code cannot see that two differently worded citations without structured locators show the same record: whoever fills the ledger gives both entries the same `source_id` or structured locator. Authored works (such as online trees, genealogies, and compiled histories) never count as independent sources, even if labeled with primary information.
   - `gps_ready` means ready to write the conclusion, not proven. `score_pct` is the share of the checks that are met, not a measure of proof.
   - The check cannot see whether the research was exhaustive, whether a citation is accurate, whether two citations lead back to one origin, or whether two claim types contradict each other (`birth_year` and `birth_date`).
   - Returns `{"subject": str, "gps_ready": bool, "score_pct": int, "elements": list[dict], "conflicts": list[dict], "missing_requirements": list[str], "proof_argument_outline": str}`.
@@ -111,6 +111,15 @@ Section 1 prints every public function with its real signature; arguments after 
 - `check_xdna_inheritance(path: list[str]) -> dict[str, Any]`
   - Validates whether an X-chromosome inheritance path (sequence of `"M"`/`"F"` from tester to ancestor) is biologically possible (no consecutive `"M" -> "M"` father-to-son transfers).
   - The size of the answer does not follow the size of `path`. `blocked_hops` lists at most `MAX_REPORTED_BLOCKED_HOPS` hops, earliest first, and `blocked_hops_truncated` is True when there were more; `blocked_hop_count` is always the number found in the whole path, and `possible` is read from that count. `explanation` writes the path out in full up to `MAX_PATH_STEPS_WRITTEN_OUT` entries and otherwise names how many there were. A path of ordinary length is answered exactly as before.
+
+### `claim_check.py`
+- `parse_report(text: str) -> list[Any]`
+- `parse_catalogue(text: str) -> dict[str, Any]`
+- `check_claim(subject: str, field: str, value: str, citations: Sequence[str], catalogue: Mapping[str, Mapping[str, Any]], *, record_type: str | None = None, quote: str | None = None, online: bool = False) -> dict[str, Any]`
+- `check_report(claims: list[Any], catalogue: Mapping[str, Mapping[str, Any]], *, online: bool = False) -> dict[str, Any]`
+  - Pass a JSON list or Markdown with fenced `claims` blocks to `parse_report`. Supply an independently reviewed JSON object to `parse_catalogue`. Duplicate keys are invalid.
+  - Each report row requires string `subject`, `field`, `value`, `record_type` and a list of citation IDs in `citations`. An optional `quote` must occur verbatim in the transcript. The one-claim helper can also check just the subject and field when no type is supplied.
+  - The catalogue maps IDs to records with `record_id`, `subject`, `record_type`, string `fields` and optional `transcript`, or to a single `derived_from` ID. Circular and missing targets contribute no evidence. Use opaque IDs. Online checks run only catalogue-supplied lookups via `query_open_archive`. See the kit README for the schema and example.
 
 ### `citations.py`
 - `format_citation(source_type: str, fields: dict[str, Any]) -> dict[str, Any]`
@@ -165,6 +174,7 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
 - `grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]` — Epistemic Schema v2 (`status` x `basis` + `parent_kind`) with anti-inflation rules. Empty citations (`{}`, `"n/a"`) do not count.
 - `evaluate_blind_verification(claim: dict[str, Any], verifier_packet: dict[str, Any]) -> dict[str, Any]` — enforces strict `author_id != verifier_id` and `blind=True`. `checked_citations` must be citations of the claim.
 - `evaluate_disambiguation(ledger_entry: dict[str, Any]) -> dict[str, Any]` — blocks premature namesake merges (`<2` corroborating facts or unexplained conflicts). Birth and death may be years, GEDCOM dates or ranges. A candidate has `birth_year` or `birth_date`, `death_year` or `death_date`, or is a person as `parse_gedcom` or `search_people` returns one; state all else as a fact.
+- `assess_proof_checklist(*, action: str, independent_non_authored_sources: int = 0, has_original_primary: bool = False, originals_extant: bool = True, authored_only: bool = False, unresolved_conflicts: int = 0, blind_verified: bool = False, human_approved: bool = False, prior_status: str = "candidate", has_refuting_evidence: bool = False) -> dict[str, Any]` — self-reported checklist helper for unified promotion (`lead`..`confirmed`) and removal (`rollback`..`refute_confirmed`) levels; never returns `allowed`.
 - `summarize_negative_coverage(entries: list[dict[str, Any]]) -> dict[str, Any]` — negative-search log coverage, duplicate detection, and gap tracking.
 - `compute_revision(snapshot: dict[str, Any]) -> str` — SHA-256 revision of a ledger (16 hex digits) for optimistic concurrency control.
 - `apply_atomic_delta(snapshot: dict[str, Any], delta: dict[str, Any], *, expected_revision: str | None = None, dry_run: bool = False) -> dict[str, Any]` — checks and applies a change to a ledger in memory, all or nothing. A wrong `expected_revision` gives `ok: false` and `error: "occ_conflict"`.
@@ -202,8 +212,8 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - Records cited GPS evidence and a GPS snapshot without changing canonical person fields; returns assertion, citation, evaluation and event IDs.
 - `record_negative_search(db_path: str | Path, entity_id: str, *, archive_id: str, collection: str, query: str, date_range: str = "", status: str = "partial", hits: int = 0, notes: str = "", reviewer: str = "local", reasoning: str | None = None, evidence_refs: list[str] | None = None) -> dict[str, Any]`
   - Logs search coverage and negative-search gaps; returns search and event IDs.
-- `propose_edit(db_path: str | Path, delta: dict[str, Any] | None = None, *, reasoning: str, evidence_refs: list[str], proposer_id: str = "local", proposer_kind: str = "human", expected_revision: str | None = None, entity_id: str | None = None, changes: dict[str, Any] | None = None) -> dict[str, Any]`
-  - Stages a validated delta without mutating research tables and returns a pending `proposal_id` and `dry_run_diff`.
+- `propose_edit(db_path: str | Path, delta: dict[str, Any] | None = None, *, reasoning: str, evidence_refs: list[str], proposer_id: str = "local", proposer_kind: str = "human", expected_revision: str | None = None, entity_id: str | None = None, changes: dict[str, Any] | None = None, verifier_packet: dict[str, Any] | None = None, misread_correction: dict[str, Any] | None = None) -> dict[str, Any]`
+  - Stages a validated delta without mutating research tables and returns a pending `proposal_id` and `dry_run_diff`. Removing a `documented`, `strongly_supported`, or `verified` relationship requires a blind `verifier_packet` and either a new `original`/`derivative` refuting citation or a `misread_correction` on the existing citation; removing an unsourced `candidate` relationship allows `evidence_refs=[]`. In the local CLI, `reviewer` on `approve_proposal` is a self-reported string (agent self-approval is blocked, while calling apps supply authenticated human confirmation—either per change or via a standing permission recorded when the signed-in person connected the assistant, paired with backups and rewind/undo via `undo_event`—never self-asserted by a model).
 - `diff_proposal(db_path: str | Path, proposal_id: str) -> dict[str, Any]`
   - Returns the private preview for a staged proposal and whether its base revision is stale.
 - `workspace_list_proposals(db_path: str | Path, *, state: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]`
@@ -218,8 +228,8 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - Records a human identity ruling for an active pending pair; refuses `same_person` without at least 2 independent non-name facts.
 - `build_questions_report(db_path: str | Path, root_entity_id: str | None = None, fmt: str = "markdown", living_cutoff: int = 110, redact_living: bool = True) -> str`
   - Renders prioritized research questions in Markdown or HTML from one read-only snapshot. See [edit formats and examples](WORKSPACE-AND-INGESTION.md).
-- `write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None`
-  - Publishes a UTF-8 questions report atomically to a separate local file, refusing workspace, sidecar, GEDCOM, SQLite, symlink and network paths.
+- `write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None`
+  - Publishes a UTF-8 questions report atomically to a separate local file, refusing workspace, sidecar, GEDCOM, SQLite, symlink and network paths. Replacing an existing file requires `force=True`.
 
 ### `ingest.py`
 - `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`
@@ -246,7 +256,7 @@ Every command writes one UTF-8 JSON object to stdout by default. `--json` reques
 
 With `--json` or `--format json`, exit 1 or 2 gives one object such as `{"ok":false,"error":"…"}` on stderr. `error` is a string. Some failures add details such as `candidates`, `blocking_event_ids` or delta `issues`. Without an explicit JSON request, argument errors include usage text. Runtime errors still use JSON.
 
-`--strict` checks the entire result. `audit` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
+`--strict` checks the entire result. `audit`, `claim-check` and `validate` fail it on `ok: false` (errors, excluding warnings alone). `vault-validate` and `disambiguate-check` use `valid`. `epistemic-check` uses `valid` or, with a verifier packet, `accepted`. `pii-scan` requires both `clean` and `complete`. `export-places-bundle LEDGER -o DIRECTORY` always redacts; use `--force` to replace an existing bundle, and with `--strict` any withheld record gives exit code 3 and an anonymous summary without writing files.
 
 - `open-genealogy export-gedcom [FILE] -o OUTPUT --gedcom-version {5.5.1,7.0} [--root XREF] [--direction {ancestors,descendants,both}] [--max-generations N] [--living-cutoff YEARS] [--reference-year YEAR] [--no-redact] [--overwrite]`
   - The living cutoff is at least 110 years. Both `--no-redact` and `--overwrite` require their full spelling. The source is always protected. The JSON report goes to standard output.
@@ -300,8 +310,11 @@ The following keys identify each result. See the module descriptions above for t
 | `export-atlas` | `ok`, `output_path`, `bytes_written`, `redact_living`, `root_xref`, `summary` |
 | `export-gedcom` | `ok`, `output_path`, `bytes_written`, `version`, `redact_living`, `counts`, `redacted_individuals`, `warnings` |
 | `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
+| `claim-check REPORT --catalogue FILE [--online]` | `ok` and ordered `claims` with citation IDs by reason. A conflicting field wins over support (`contradicted`). Otherwise an exact match is `supported`, resolved records without support are `unsupported`, and no usable record is `unverifiable`. Duplicate or unusable citations fail strict mode even alongside support. The independence score counts distinct supporting record IDs divided by supporting citations, or zero without support. |
 | `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
 | `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
+| `brick-wall prepare` | `saved`, `withheld` after local terminal review and confirmation of a fresh output file |
+| `brick-wall merge` | `review`, `searches`, `challenge_target`, `source_groups`, `conflicts`, `candidates`, `claims` in a [read-only comparison](FAMILY-BRICK-WALL.md) |
 | `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |
 | `vault-validate` | `valid`, `notes_checked`, `issue_count`, `issues`, `issues_truncated` |
 | `pii-scan` | `clean`, `complete`, `files_scanned`, `finding_count`, `findings` |

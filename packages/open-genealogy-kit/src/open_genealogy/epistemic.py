@@ -75,7 +75,16 @@ _STATUS_RANK = {name: idx for idx, name in enumerate(EPISTEMIC_STATUSES)}
 
 # The fields of each JSON object. Remarks go into "notes".
 _CLAIM_FIELDS = ("claim_id", "status", "basis", "parent_kind", "citations", "author_id", "notes")
-_PACKET_FIELDS = ("verifier_id", "blind", "verdict", "recommended_status", "checked_citations", "discrepancies", "notes")
+_PACKET_FIELDS = (
+    "verifier_id",
+    "blind",
+    "verdict",
+    "recommended_status",
+    "checked_citations",
+    "discrepancies",
+    "model_family",
+    "notes",
+)
 _NAMESAKE_FIELDS = (
     "candidate_a",
     "candidate_b",
@@ -142,12 +151,60 @@ def _word_sets(value: Any) -> list[frozenset[str]]:
 def _repeats_a_cited_wording(cited: Any, checked: Any) -> bool:
     """Whether any checked citation repeats the wording of one the claim rests on, either way round.
 
-    The checked citations are read once. Read from inside a comprehension over the claim's own
-    citations instead, they are rebuilt for every one of those, so a claim resting on many citations
-    costs a rereading of the whole checked list for each of them.
+    Single-token IDs match only when the entire cited field is that token (``one <= other``);
+    multi-word citations require matching at least half of the cited words (minimum 2).
     """
     checked_sets = _word_sets(checked)
-    return any(one <= other or other <= one for one in _word_sets(cited) for other in checked_sets)
+    return any(
+        one <= other or (other <= one and len(other) >= max(2, (len(one) + 1) // 2))
+        for one in _word_sets(cited)
+        for other in checked_sets
+    )
+
+
+def _is_substantive_text(value: str, min_chars: int = 10) -> bool:
+    """True when ``value`` carries a substantive explanation rather than a trivial token."""
+    text = value.strip().lower()
+    return len(text) >= min_chars and len({c for c in text if c.isalnum()}) >= 5
+
+
+def _distinct_citations(citations: list[Any]) -> list[str]:
+    """Deduplicate citations by normalized alphanumeric wording while preserving order."""
+    seen: set[str] = set()
+    distinct: list[str] = []
+    for item in citations:
+        folded = _fold_text(json.dumps(item, sort_keys=True) if isinstance(item, dict) else str(item))
+        key = " ".join(re.findall(r"\w+", folded)) or folded.strip()
+        if key and key not in seen:
+            seen.add(key)
+            distinct.append(key)
+    return distinct
+
+
+def _biological_chronology_issue(child: dict[str, Any], parent: dict[str, Any]) -> str | None:
+    """Return an error message when biological parent/child dates are strictly impossible."""
+    child_b = _year_range(_written_date(child, "birth"))
+    if child_b is None:
+        return None
+    parent_b = _year_range(_written_date(parent, "birth"))
+    if parent_b is not None and parent_b[0] >= child_b[1]:
+        return "Biological parent birth cannot be in or after child birth."
+    parent_d = _year_range(_written_date(parent, "death"))
+    if parent_d is not None and parent_d[1] < child_b[0] - 1:
+        return "Biological parent death precedes child birth by more than 1 year."
+    return None
+
+
+def _biological_chronology_warning(child: dict[str, Any], parent: dict[str, Any]) -> str | None:
+    """Return a kit-heuristic warning when biological parent age at child's birth is under 12 years."""
+    child_b = _year_range(_written_date(child, "birth"))
+    parent_b = _year_range(_written_date(parent, "birth"))
+    if child_b is None or parent_b is None:
+        return None
+    gap = child_b[1] - parent_b[0]
+    if 0 < gap < 12:
+        return "Biological parent age under 12 years (kit heuristic conflict; verify dates and explain before confirmation)."
+    return None
 
 
 def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
@@ -195,6 +252,7 @@ def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
 
     effective_status = status if status in EPISTEMIC_STATUSES else "candidate"
     clean_citations = [c for c in citations if _has_information(c)]
+    distinct_citation_count = len(_distinct_citations(clean_citations))
 
     if status in _HIGH_STATUSES and not clean_citations:
         issues.append(
@@ -205,6 +263,16 @@ def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
             }
         )
         effective_status = "candidate"
+
+    if status in _HIGH_STATUSES and basis == "multi_source_corroborated" and distinct_citation_count < 2:
+        issues.append(
+            {
+                "code": "insufficient_independent_citations",
+                "severity": "error",
+                "message": "Basis 'multi_source_corroborated' requires at least 2 distinct source citations.",
+            }
+        )
+        effective_status = "likely" if distinct_citation_count == 1 else "candidate"
 
     if status == "verified" and basis in _WEAK_BASES | {"derivative_index"}:
         issues.append(
@@ -255,7 +323,7 @@ def grade_epistemic_claim(claim: dict[str, Any]) -> dict[str, Any]:
         "effective_status": effective_status,
         "basis": basis,
         "parent_kind": parent_kind,
-        "citation_count": len(clean_citations),
+        "citation_count": distinct_citation_count,
         "issues": issues,
     }
 
@@ -410,7 +478,9 @@ def evaluate_blind_verification(  # noqa: C901 - Collect all verification failur
         effective_status = recommended
 
     has_errors = any(i["severity"] == "error" for i in issues)
-    return {
+    raw_mf = verifier_packet.get("model_family")
+    model_family = _normalize_actor_id(raw_mf) if isinstance(raw_mf, str) else ""
+    result: dict[str, Any] = {
         "claim_id": claim_audit["claim_id"],
         "accepted": (not has_errors) and verdict == "confirm",
         "verdict": verdict,
@@ -421,6 +491,9 @@ def evaluate_blind_verification(  # noqa: C901 - Collect all verification failur
         "discrepancy_count": len(discrepancies),
         "issues": issues,
     }
+    if model_family:
+        result["model_family"] = model_family
+    return result
 
 
 def _facts(value: Any) -> list[Any]:
@@ -492,12 +565,12 @@ def evaluate_disambiguation(ledger_entry: dict[str, Any]) -> dict[str, Any]:
                     "message": "Merging namesakes as 'same_person' requires at least 2 independent corroborating facts beyond name.",
                 }
             )
-        if conflicting_facts and not conflict_explanation:
+        if conflicting_facts and not _is_substantive_text(conflict_explanation, 10):
             issues.append(
                 {
                     "code": "unexplained_conflict_on_merge",
                     "severity": "error",
-                    "message": "Cannot rule 'same_person' with unexplained date/fact conflicts.",
+                    "message": "Cannot rule 'same_person' without a substantive explanation of date/fact conflicts.",
                 }
             )
     elif ruling == "distinct" and not conflicting_facts:
@@ -810,6 +883,27 @@ def apply_atomic_delta(  # noqa: C901 - Check all operations against a single st
                     }
                 )
                 continue
+            if parent_kind == "biological" and (
+                chrono_msg := _biological_chronology_issue(people[child_id], people[parent_id])
+            ):
+                issues.append(
+                    {
+                        "code": "chronologically_impossible_parent",
+                        "severity": "error",
+                        "message": chrono_msg,
+                    }
+                )
+                continue
+            if parent_kind == "biological" and (
+                warn_msg := _biological_chronology_warning(people[child_id], people[parent_id])
+            ):
+                issues.append(
+                    {
+                        "code": "young_biological_parent_conflict",
+                        "severity": "warning",
+                        "message": warn_msg,
+                    }
+                )
             audit = grade_epistemic_claim(
                 {
                     "claim_id": f"link:{child_id}->{parent_id}",
@@ -888,6 +982,173 @@ def apply_delta_file(
             _atomic_write_json(path, result["snapshot"], indent=2, ensure_ascii=False)
             result["written_to"] = str(path)
     return result
+
+
+PROMOTION_PROOF_LEVELS: tuple[str, ...] = (
+    "lead",
+    "supported",
+    "documented",
+    "proven",
+    "confirmed",
+)
+
+DELETION_PROOF_LEVELS: tuple[str, ...] = (
+    "rollback",
+    "prune_lead",
+    "refute_supported",
+    "refute_documented",
+    "refute_confirmed",
+)
+
+_PROMOTION_ACTIONS = frozenset({"promote_person", "promote_parent", "promote_event", "merge_entity"})
+_DELETION_ACTIONS = frozenset({"rollback_event", "delete_link", "delete_person", "unmerge_entity"})
+
+
+def _require_strict_bool(value: Any, name: str) -> bool:
+    if type(value) is not bool:
+        raise ValueError(f"{name} must be a boolean.")
+    return value
+
+
+def _require_non_negative_int(value: Any, name: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer.")
+    return value
+
+
+def _assess_promotion_checklist(
+    act: str,
+    independent_non_authored_sources: int,
+    has_original_primary: bool,
+    originals_extant: bool,
+    authored_only: bool,
+    unresolved_conflicts: int,
+    blind_verified: bool,
+    human_approved: bool,
+) -> dict[str, Any]:
+    missing_steps: list[str] = []
+    if authored_only or independent_non_authored_sources == 0:
+        missing_steps.append("authored_or_unsourced_lead_only")
+    else:
+        if independent_non_authored_sources < 2:
+            missing_steps.append("fewer_than_two_independent_sources")
+        if originals_extant and not has_original_primary:
+            missing_steps.append("missing_original_primary_record")
+    if unresolved_conflicts > 0:
+        missing_steps.append("unresolved_conflicts")
+    if not blind_verified:
+        missing_steps.append("missing_blind_second_verification")
+    if not human_approved:
+        missing_steps.append("human_approval_required")
+
+    if authored_only or independent_non_authored_sources == 0:
+        level = "lead"
+    elif independent_non_authored_sources < 2 or (originals_extant and not has_original_primary) or unresolved_conflicts > 0:
+        level = "supported"
+    elif not blind_verified:
+        level = "documented"
+    elif not human_approved:
+        level = "proven"
+    else:
+        level = "confirmed"
+
+    return {
+        "action": act,
+        "kind": "promotion",
+        "level": level,
+        "self_reported_only": True,
+        "enforceable_only_from_records": True,
+        "human_decision_required": True,
+        "missing_steps": missing_steps,
+    }
+
+
+def _assess_deletion_checklist(
+    act: str,
+    prior_status: str,
+    has_refuting_evidence: bool,
+    blind_verified: bool,
+    human_approved: bool,
+) -> dict[str, Any]:
+    missing_steps: list[str] = []
+    if not isinstance(prior_status, str):
+        raise ValueError("prior_status must be a string.")
+    prior = prior_status.strip().lower()
+    if prior not in EPISTEMIC_STATUSES:
+        raise ValueError(f"Unsupported prior_status {prior_status!r}; expected one of {list(EPISTEMIC_STATUSES)}.")
+    if act == "rollback_event":
+        level = "rollback"
+    elif act == "unmerge_entity":
+        level = "refute_confirmed"
+        if not has_refuting_evidence:
+            missing_steps.append("missing_distinguishing_conflict_evidence")
+    elif prior == "verified":
+        level = "refute_confirmed"
+        if not has_refuting_evidence:
+            missing_steps.append("missing_refuting_evidence")
+        if not blind_verified:
+            missing_steps.append("missing_blind_second_verification")
+    elif prior in ("documented", "strongly_supported"):
+        level = "refute_documented"
+        if not has_refuting_evidence:
+            missing_steps.append("missing_refuting_evidence")
+        if not blind_verified:
+            missing_steps.append("missing_blind_second_verification")
+    elif prior == "likely":
+        level = "refute_supported"
+        if not has_refuting_evidence:
+            missing_steps.append("missing_refuting_evidence")
+    else:
+        level = "prune_lead"
+    if not human_approved:
+        missing_steps.append("human_approval_required")
+    return {
+        "action": act,
+        "kind": "deletion",
+        "level": level,
+        "self_reported_only": True,
+        "enforceable_only_from_records": True,
+        "human_decision_required": True,
+        "missing_steps": missing_steps,
+    }
+
+
+def assess_proof_checklist(
+    *,
+    action: str,
+    independent_non_authored_sources: int = 0,
+    has_original_primary: bool = False,
+    originals_extant: bool = True,
+    authored_only: bool = False,
+    unresolved_conflicts: int = 0,
+    blind_verified: bool = False,
+    human_approved: bool = False,
+    prior_status: str = "candidate",
+    has_refuting_evidence: bool = False,
+) -> dict[str, Any]:
+    """Compute a self-reported strict-proof checklist for promotions or deletions.
+
+    Never returns ``allowed`` because caller booleans are unverified; workspace operations
+    compute and enforce proof levels directly from stored citations, blind verification packets,
+    and review records.
+    """
+    if not isinstance(action, str):
+        raise ValueError("action must be a string.")
+    act = action.strip().lower()
+    sources = _require_non_negative_int(independent_non_authored_sources, "independent_non_authored_sources")
+    conflicts = _require_non_negative_int(unresolved_conflicts, "unresolved_conflicts")
+    orig_primary = _require_strict_bool(has_original_primary, "has_original_primary")
+    extant = _require_strict_bool(originals_extant, "originals_extant")
+    authored = _require_strict_bool(authored_only, "authored_only")
+    blind = _require_strict_bool(blind_verified, "blind_verified")
+    approved = _require_strict_bool(human_approved, "human_approved")
+    refuting = _require_strict_bool(has_refuting_evidence, "has_refuting_evidence")
+
+    if act in _PROMOTION_ACTIONS:
+        return _assess_promotion_checklist(act, sources, orig_primary, extant, authored, conflicts, blind, approved)
+    if act in _DELETION_ACTIONS:
+        return _assess_deletion_checklist(act, prior_status, refuting, blind, approved)
+    raise ValueError(f"Unsupported strict proof action {action!r}.")
 
 
 def _require_finite_number(val: Any, name: str) -> float:

@@ -1252,6 +1252,33 @@ def _land_events(records: dict[str, dict[str, Any]]) -> Iterator[dict[str, Any]]
                 }
 
 
+def _duplicate_candidate_groups(
+    individuals: dict[str, dict[str, Any]],
+    undated: set[str] | frozenset[str] = frozenset(),
+) -> list[list[tuple[int, str]]]:
+    """Runs of namesakes whose birth years lie at most 2 apart, as (birth_year, xref) per person.
+
+    Shared by :func:`validate_gedcom` and the importer so both surface the same candidates.
+    """
+    buckets: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+    for xref, person in individuals.items():
+        surname = _fold_text(person.get("surname", ""))
+        given = _fold_text(person.get("given_name", "")).split(" ")[0]
+        if xref not in undated and surname and given and person.get("birth_year") is not None:
+            buckets[surname, soundex(given) or given].append((person["birth_year"], xref))
+    groups: list[list[tuple[int, str]]] = []
+    for group in buckets.values():
+        group.sort()
+        start = 0
+        for end in range(1, len(group) + 1):
+            if end < len(group) and group[end][0] - group[end - 1][0] <= 2:
+                continue
+            if end - start > 1:
+                groups.append(group[start:end])
+            start = end
+    return groups
+
+
 def validate_gedcom(  # noqa: C901 - Run relationship and date checks against the same privacy view.
     tree: GedcomTree,
     *,
@@ -1467,25 +1494,11 @@ def validate_gedcom(  # noqa: C901 - Run relationship and date checks against th
 
     # 4. Potential duplicates: same surname, similar given name, birth years at most 2 apart.
     # One issue for each group: 1,000 namesakes make 499,500 pairs.
-    buckets: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
-    for xref, person in tree.individuals.items():
-        surname = _fold_text(person.get("surname", ""))
-        given = _fold_text(person.get("given_name", "")).split(" ")[0]
-        if xref not in undated and surname and given and person.get("birth_year") is not None:
-            buckets[surname, soundex(given) or given].append((person["birth_year"], xref))
-
-    for group in buckets.values():
-        group.sort()
-        start = 0
-        for end in range(1, len(group) + 1):
-            if end < len(group) and group[end][0] - group[end - 1][0] <= 2:
-                continue
-            if end - start > 1:
-                (year, xref), *others = group[start:end]
-                years, xrefs = (", ".join(str(member[i]) for member in others) for i in (0, 1))
-                message = f"Possible duplicate of {xrefs} (similar name and birth years {year} vs {years})"
-                add("warning", "duplicate_candidate", xref, message)
-            start = end
+    for group in _duplicate_candidate_groups(tree.individuals, undated):
+        (year, xref), *others = group
+        years, xrefs = (", ".join(str(member[i]) for member in others) for i in (0, 1))
+        message = f"Possible duplicate of {xrefs} (similar name and birth years {year} vs {years})"
+        add("warning", "duplicate_candidate", xref, message)
 
     errors = sum(1 for item in issues if item["severity"] == "error")
     warnings = sum(1 for item in issues if item["severity"] == "warning")

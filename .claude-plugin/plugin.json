@@ -1,7 +1,7 @@
 {
   "name": "open-genealogy-kit",
   "version": "0.2.0",
-  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 6 Agent Skills (GEDCOM 5.5.1/7.0, 110-year living redaction, GPS proof standard, Shared cM v4 DNA, Evidence Explained citations, open public archives, grounded places export).",
+  "description": "Privacy-first open-source genealogy toolkit, read-only MCP server, and 7 Agent Skills (GEDCOM 5.5.1/7.0, 110-year living redaction, GPS proof standard, Shared cM v4 DNA, Evidence Explained citations, open public archives, grounded places export).",
   "author": {
     "name": "ParaProServices"
   },
