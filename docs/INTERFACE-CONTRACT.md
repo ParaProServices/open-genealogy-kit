@@ -302,6 +302,8 @@ The following keys identify each result. See the module descriptions above for t
 | `export-places-bundle` | `ok`, `written`, `exported_count`, `held_back_count`, `reasons` |
 | `epistemic-check` | `valid` and `effective_status` for a claim, or `accepted` for blind verification |
 | `disambiguate-check` | `valid`, `recommended_ruling`, `issues` |
+| `brick-wall prepare` | `saved`, `withheld` after local terminal review and confirmation of a fresh output file |
+| `brick-wall merge` | `review`, `searches`, `challenge_target`, `source_groups`, `conflicts`, `candidates`, `claims` in a [read-only comparison](FAMILY-BRICK-WALL.md) |
 | `coverage-report` | `total_entries`, `by_status`, `duplicate_searches`, `open_gaps` |
 | `vault-validate` | `valid`, `notes_checked`, `issue_count`, `issues`, `issues_truncated` |
 | `pii-scan` | `clean`, `complete`, `files_scanned`, `finding_count`, `findings` |

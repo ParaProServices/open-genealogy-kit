@@ -179,7 +179,9 @@ The [opt-in SQLite workspace](docs/WORKSPACE-AND-INGESTION.md) keeps GEDCOM expo
 | `workspace_propose_edit` | `--workspace` + `--enable-workspace-proposals` | **Writes a pending proposal only** (offline, stdio only with both flags). Decisions stay in the local CLI. |
 | `archives_query_public` | `--online` only | Opt-in allowlisted HTTPS queries (LoC Chronicling America, Open Archives NL, WikiTree, Wikidata) |
 
-All 6 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`, `export-places-bundle`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
+[Share one family question](docs/FAMILY-BRICK-WALL.md) with relatives. Divide searches, review a private copy and compare claims offline.
+
+All 7 Agent Skills (`genealogy-research-suite`, `gedcom-audit-and-privacy`, `gps-proof-argument`, `dna-cm-analysis`, `evidence-citations`, `export-places-bundle`, `family-brick-wall`) are bundled both in `skills/` and as MCP `skill://<name>/SKILL.md` resources.
 
 ## Archive catalogue
 
