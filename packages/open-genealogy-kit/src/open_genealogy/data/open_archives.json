@@ -1,6 +1,6 @@
 {
-  "catalog_version": "0.5.0",
-  "verified_date": "2026-12-31",
+  "catalog_version": "0.6.0",
+  "verified_date": "2027-01-01",
   "description": "Curated catalog of genealogy archives, datasets and directories with terms of use, caching, rate-limit and automation flags. Five are paid sites (tier D).",
   "archives": [
     {
@@ -2558,6 +2558,526 @@
       "cache_policy": "manual_tos_review",
       "license_tos": "Issue describes free IIIF digitised archival collections across Africa, Asia, the Caribbean and Latin America. 2026-12-31 check: eap.bl.uk answered a scripted request with HTTP 202 and an empty body (bot challenge), so the IIIF endpoints and reuse terms are unverified. Hold until checked in a browser",
       "verified_date": "2026-12-31",
+      "automation_decision": "hold",
+      "licence_scope": "manual_tos_review"
+    },
+    {
+      "id": "the_ancestor_hunt_newspapers",
+      "name": "The Ancestor Hunt — Free Online Historical Newspapers Directory",
+      "region": "GLOBAL",
+      "tier": "C",
+      "categories": [
+        "directory",
+        "newspapers",
+        "research_guides",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://theancestorhunt.com/newspaper-research-links.html",
+      "api_base_url": null,
+      "docs_url": "https://theancestorhunt.com/newspaper-research-links.html",
+      "search_url_template": "https://theancestorhunt.com/newspaper-research-links.html",
+      "allowed_hosts": [
+        "theancestorhunt.com"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Curated directory of 89,000+ free online historical newspaper titles across the US, Canada, and Europe (Kenneth R. Marks). 2027-01-01 check: HTTP 200; link out only, then search the underlying library or state archive portal",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "dan_munz_global_sources_directory",
+      "name": "Dan Munz — Global Genealogy Sources Directory (JSON)",
+      "region": "GLOBAL",
+      "tier": "C",
+      "categories": [
+        "directory",
+        "research_guides",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://gist.github.com/danmunz/85b7725536aed8730d5b7f25018d78c2",
+      "api_base_url": null,
+      "docs_url": "https://gist.github.com/danmunz/85b7725536aed8730d5b7f25018d78c2",
+      "search_url_template": "https://gist.github.com/danmunz/85b7725536aed8730d5b7f25018d78c2",
+      "allowed_hosts": [
+        "gist.github.com"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Community-compiled JSON directory of 1,531 genealogy sources across 116 countries with search guidance and repository provenance. 2027-01-01 check: HTTP 200; preserve upstream repository attributions when citing resources discovered via this directory; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "gateway_oklahoma_history",
+      "name": "The Gateway to Oklahoma History",
+      "region": "US-OK",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical",
+        "native_american",
+        "tribal",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://gateway.okhistory.org/",
+      "api_base_url": null,
+      "docs_url": "https://gateway.okhistory.org/",
+      "search_url_template": "https://gateway.okhistory.org/",
+      "allowed_hosts": [
+        "gateway.okhistory.org"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free digitized Oklahoma and Indian Territory historical newspapers (1840s-1920s+), photographs, and maps hosted by the Oklahoma Historical Society and UNT. 2027-01-01 check: HTTP 200; check item-level rights and link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "ok2explore_vital",
+      "name": "OK2Explore — Oklahoma Birth and Death Index",
+      "region": "US-OK",
+      "tier": "B",
+      "categories": [
+        "vital"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://ok2explore.health.ok.gov/",
+      "api_base_url": null,
+      "docs_url": "https://ok2explore.health.ok.gov/",
+      "search_url_template": "https://ok2explore.health.ok.gov/",
+      "allowed_hosts": [
+        "ok2explore.health.ok.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Official Oklahoma State Department of Health public vital-record index for historical births and deaths (recent events restricted by statute). 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "carlisle_indian_school_drc",
+      "name": "Carlisle Indian School Digital Resource Center",
+      "region": "US",
+      "tier": "B",
+      "categories": [
+        "native_american",
+        "tribal",
+        "archival",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://carlisleindian.dickinson.edu/student_records",
+      "api_base_url": null,
+      "docs_url": "https://carlisleindian.dickinson.edu/student_records",
+      "search_url_template": "https://carlisleindian.dickinson.edu/student_records",
+      "allowed_hosts": [
+        "carlisleindian.dickinson.edu"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free digitized student files, correspondence, home agencies, and parent names from NARA RG 75 hosted by Dickinson College. 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "kshs_digital_newspapers",
+      "name": "Kansas Historical Society — Kansas Digital Newspaper Program",
+      "region": "US-KS",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://www.kansashistory.gov/p/kansas-digital-newspaper-program/16126",
+      "api_base_url": null,
+      "docs_url": "https://www.kansashistory.gov/p/kansas-digital-newspaper-program/16126",
+      "search_url_template": "https://www.kansashistory.gov/p/kansas-digital-newspaper-program/16126",
+      "allowed_hosts": [
+        "www.kansashistory.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Official Kansas Historical Society portal indexing digitized Kansas historical newspapers (including open-content titles). 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "ohio_memory_newspapers",
+      "name": "Ohio Memory — Ohio History Connection Digital Collections",
+      "region": "US-OH",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://ohiomemory.org/",
+      "api_base_url": null,
+      "docs_url": "https://ohiomemory.org/",
+      "search_url_template": "https://ohiomemory.org/",
+      "allowed_hosts": [
+        "ohiomemory.org"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free collaborative digital library of Ohio historical newspapers, portraits, and manuscripts by Ohio History Connection and State Library of Ohio. 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "ny_state_military_museum_cw",
+      "name": "New York State Military Museum — Civil War Infantry Rosters",
+      "region": "US-NY",
+      "tier": "B",
+      "categories": [
+        "military",
+        "historical",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://museum.dmna.ny.gov/unit-history/conflict/us-civil-war-1861-1865/rosters-new-york-volunteers-during-civil-war/rosters-new-york-infantry-regiments-during-civil-war",
+      "api_base_url": null,
+      "docs_url": "https://museum.dmna.ny.gov/unit-history/conflict/us-civil-war-1861-1865/rosters-new-york-volunteers-during-civil-war/rosters-new-york-infantry-regiments-during-civil-war",
+      "search_url_template": "https://museum.dmna.ny.gov/unit-history/conflict/us-civil-war-1861-1865/rosters-new-york-volunteers-during-civil-war/rosters-new-york-infantry-regiments-during-civil-war",
+      "allowed_hosts": [
+        "museum.dmna.ny.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Official New York State Division of Military and Naval Affairs digitized Civil War regimental rosters and muster-in rolls (Annual Reports of the Adjutant-General). 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "shsmo_missouri_newspapers",
+      "name": "State Historical Society of Missouri — Digital Newspaper Project",
+      "region": "US-MO",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://shsmo.org/collections/newspapers/mdnp",
+      "api_base_url": null,
+      "docs_url": "https://shsmo.org/collections/newspapers/mdnp",
+      "search_url_template": "https://shsmo.org/collections/newspapers/mdnp",
+      "allowed_hosts": [
+        "shsmo.org"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free digitized Missouri historical newspapers hosted by the State Historical Society of Missouri. 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "mo_digital_heritage_deaths",
+      "name": "Missouri Digital Heritage — Historical Death Certificates",
+      "region": "US-MO",
+      "tier": "B",
+      "categories": [
+        "vital"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://s1.sos.mo.gov/records/archives/archivesmvc/deathcertificates",
+      "api_base_url": null,
+      "docs_url": "https://s1.sos.mo.gov/records/archives/archivesmvc/deathcertificates",
+      "search_url_template": "https://s1.sos.mo.gov/records/archives/archivesmvc/deathcertificates",
+      "allowed_hosts": [
+        "s1.sos.mo.gov"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free official Missouri State Archives index and scans of historical Missouri death certificates (1910+ rolling release). 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "portal_to_texas_history",
+      "name": "The Portal to Texas History (University of North Texas)",
+      "region": "US-TX",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://texashistory.unt.edu/",
+      "api_base_url": null,
+      "docs_url": "https://texashistory.unt.edu/",
+      "search_url_template": "https://texashistory.unt.edu/",
+      "allowed_hosts": [
+        "texashistory.unt.edu"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free digitized Texas newspapers, maps, directories, yearbooks, and manuscripts hosted by the University of North Texas Libraries. 2027-01-01 check: HTTP 200; check item-level rights and link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "the_gazette_uk_ie",
+      "name": "The Gazette — Official Public Record (London, Edinburgh & Belfast)",
+      "region": "UK",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical",
+        "military",
+        "probate"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://www.thegazette.co.uk/",
+      "api_base_url": null,
+      "docs_url": "https://www.thegazette.co.uk/",
+      "search_url_template": "https://www.thegazette.co.uk/",
+      "allowed_hosts": [
+        "www.thegazette.co.uk"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Official UK public record (London, Edinburgh, and Belfast Gazettes) covering military commissions, estate/probate notices, insolvencies, and naturalizations. 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "tailte_eireann_archives",
+      "name": "Tailte Eireann Archives — Irish Valuation Revision Books",
+      "region": "IE",
+      "tier": "B",
+      "categories": [
+        "land",
+        "archival",
+        "historical"
+      ],
+      "access_mode": "manual_only",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://tailte.ie/our-archives/collections/",
+      "api_base_url": null,
+      "docs_url": "https://tailte.ie/our-archives/collections/",
+      "search_url_template": null,
+      "allowed_hosts": [
+        "tailte.ie"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Official Irish Valuation Office (Tailte Eireann) archive covering post-Griffith's Valuation Revision Books from the mid-1850s onward. 2027-01-01 check: HTTP 200; collections guide only (records are consulted in person by appointment, not via an online name search)",
+      "gotchas": [
+        "Valuation Revision Books for the Republic of Ireland are consulted in person by appointment at Tailte Eireann rather than through a free online name search."
+      ],
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "irish_military_archives_mspc",
+      "name": "Military Archives of Ireland — Military Service Pensions Collection",
+      "region": "IE",
+      "tier": "B",
+      "categories": [
+        "military",
+        "archival",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "link_out_only",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://www.militaryarchives.ie/en/online-collections/military-service-pensions-collection/search-the-mspc",
+      "api_base_url": null,
+      "docs_url": "https://www.militaryarchives.ie/en/online-collections/military-service-pensions-collection/search-the-mspc",
+      "search_url_template": "https://www.militaryarchives.ie/en/online-collections/military-service-pensions-collection/search-the-mspc",
+      "allowed_hosts": [
+        "www.militaryarchives.ie"
+      ],
+      "auth": "none",
+      "rate_limit_rpm": 10,
+      "cache_policy": "link_out_only",
+      "license_tos": "Free official Irish Defence Forces Military Archives searchable pension files (1916-1923) with sworn statements by veterans, dependents, and witnesses. 2027-01-01 check: HTTP 200; link out only",
+      "verified_date": "2027-01-01",
+      "automation_decision": "manual-only",
+      "licence_scope": "link_out_only"
+    },
+    {
+      "id": "nyc_municipal_archives_vital",
+      "name": "NYC Municipal Archives — Historical Vital Records",
+      "region": "US-NY",
+      "tier": "B",
+      "categories": [
+        "vital",
+        "archival"
+      ],
+      "access_mode": "web_search_url",
+      "status": "manual_tos_review_required",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://a860-historicalvitalrecords.nyc.gov/",
+      "api_base_url": null,
+      "docs_url": "https://a860-historicalvitalrecords.nyc.gov/",
+      "search_url_template": "https://a860-historicalvitalrecords.nyc.gov/",
+      "allowed_hosts": [
+        "a860-historicalvitalrecords.nyc.gov"
+      ],
+      "auth": "manual_review",
+      "rate_limit_rpm": 0,
+      "cache_policy": "manual_tos_review",
+      "license_tos": "Official New York City Municipal Archives digitized birth, marriage, and death certificates. 2027-01-01 check: scripted request received HTTP 403 (bot wall), so reuse terms were not verified automatically. Open manually in a browser",
+      "verified_date": "2027-01-01",
+      "automation_decision": "hold",
+      "licence_scope": "manual_tos_review"
+    },
+    {
+      "id": "nys_historic_newspapers",
+      "name": "NYS Historic Newspapers",
+      "region": "US-NY",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical"
+      ],
+      "access_mode": "web_search_url",
+      "status": "manual_tos_review_required",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://www.nyshistoricnewspapers.org/",
+      "api_base_url": null,
+      "docs_url": "https://www.nyshistoricnewspapers.org/",
+      "search_url_template": "https://www.nyshistoricnewspapers.org/",
+      "allowed_hosts": [
+        "www.nyshistoricnewspapers.org"
+      ],
+      "auth": "manual_review",
+      "rate_limit_rpm": 0,
+      "cache_policy": "manual_tos_review",
+      "license_tos": "Free digitized New York State county newspapers hosted by the Northern New York Library Network. 2027-01-01 check: scripted request received HTTP 403 (bot wall). Open manually in a browser",
+      "verified_date": "2027-01-01",
+      "automation_decision": "hold",
+      "licence_scope": "manual_tos_review"
+    },
+    {
+      "id": "ohio_history_death_index",
+      "name": "Ohio History Connection — Death Record Index",
+      "region": "US-OH",
+      "tier": "B",
+      "categories": [
+        "vital"
+      ],
+      "access_mode": "web_search_url",
+      "status": "manual_tos_review_required",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://resources.ohiohistory.org/death/index.php",
+      "api_base_url": null,
+      "docs_url": "https://resources.ohiohistory.org/death/index.php",
+      "search_url_template": "https://resources.ohiohistory.org/death/index.php",
+      "allowed_hosts": [
+        "resources.ohiohistory.org"
+      ],
+      "auth": "manual_review",
+      "rate_limit_rpm": 0,
+      "cache_policy": "manual_tos_review",
+      "license_tos": "Free Ohio History Connection index to Ohio death certificates (1913-1944). 2027-01-01 check: scripted request received HTTP 403 (bot wall). Open manually in a browser",
+      "verified_date": "2027-01-01",
+      "automation_decision": "hold",
+      "licence_scope": "manual_tos_review"
+    },
+    {
+      "id": "villanova_digital_library_irish",
+      "name": "Villanova University Digital Library — Irish-American Newspapers",
+      "region": "US-PA",
+      "tier": "B",
+      "categories": [
+        "newspapers",
+        "historical",
+        "immigration"
+      ],
+      "access_mode": "web_search_url",
+      "status": "manual_tos_review_required",
+      "automation_allowed": false,
+      "automation_prohibited": false,
+      "homepage": "https://digital.library.villanova.edu/",
+      "api_base_url": null,
+      "docs_url": "https://digital.library.villanova.edu/",
+      "search_url_template": "https://digital.library.villanova.edu/",
+      "allowed_hosts": [
+        "digital.library.villanova.edu"
+      ],
+      "auth": "manual_review",
+      "rate_limit_rpm": 0,
+      "cache_policy": "manual_tos_review",
+      "license_tos": "Free Villanova University Falvey Library digitized Irish-American and Catholic historical newspapers. 2027-01-01 check: scripted request received HTTP 403 (bot wall). Open manually in a browser",
+      "verified_date": "2027-01-01",
       "automation_decision": "hold",
       "licence_scope": "manual_tos_review"
     }

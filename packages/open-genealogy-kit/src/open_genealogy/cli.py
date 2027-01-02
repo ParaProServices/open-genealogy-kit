@@ -22,13 +22,14 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Never
 
-from . import __version__
+from . import __version__, _brick_wall
 from . import workspace as ws
 from ._installation import _doctor, _read_sample
 from .ahnentafel import build_ahnentafel_tracker, render_ahnentafel_markdown
 from .archives import build_archive_search_urls, list_open_archives, query_open_archive
 from .atlas import build_atlas_payload, export_atlas_html, render_atlas_html
 from .citations import SUPPORTED_SOURCE_TYPES, format_citation
+from .claim_check import check_report, parse_catalogue, parse_report
 from .dna import analyze_shared_cm, check_xdna_inheritance
 from .epistemic import (
     _refuse_unknown_fields,
@@ -635,6 +636,11 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_places.add_argument("--force", action="store_true", help="Replace an existing places bundle")
     p_places.add_argument("--strict", action="store_true", help="Write nothing and exit 3 if any record is held back")
 
+    p_claim = sub.add_parser("claim-check", help="Check an agent report against a local source catalogue", allow_abbrev=False)
+    p_claim.add_argument("report", help="JSON list or Markdown with fenced claims blocks")
+    p_claim.add_argument("--catalogue", required=True, help="Independent JSON citation catalogue")
+    p_claim.add_argument("--online", action="store_true", help="Verify configured archive lookups via approved APIs")
+
     # epistemic-check
     p_epi = sub.add_parser(
         "epistemic-check", help="Audit an Epistemic Schema v2 claim or blind verifier JSON file", allow_abbrev=False
@@ -672,6 +678,15 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     p_del.add_argument("delta_json", help="Path to delta operations JSON file")
     p_del.add_argument("--expected-revision", default=None)
     p_del.add_argument("--dry-run", action="store_true")
+
+    wall = sub.add_parser("brick-wall", allow_abbrev=False, help="Review a shared family question offline")
+    wall_sub = wall.add_subparsers(dest="action", required=True)
+    prepare = wall_sub.add_parser("prepare", allow_abbrev=False, help="Review and save a new local exchange file")
+    prepare.add_argument("draft", type=Path)
+    prepare.add_argument("-o", "--output", required=True, type=Path)
+    merge = wall_sub.add_parser("merge", allow_abbrev=False, help="Compare replies against the current local plan")
+    merge.add_argument("plan", type=Path)
+    merge.add_argument("replies", type=Path, nargs="*")
 
     p_ws = sub.add_parser("workspace", allow_abbrev=False, help="Manage a private local SQLite research workspace")
     ws_sub = p_ws.add_subparsers(dest="workspace_cmd", required=True)
@@ -754,11 +769,11 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     questions.add_argument("--living-cutoff", type=_living_cutoff, default=110)
     questions.add_argument("--no-redact", action="store_true", help="Show living people and private search text")
 
-    for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis):
+    for command in (p_val, p_audit, p_vault, p_pii, p_epi, p_dis, p_claim):
         command.add_argument(
             "--strict", action="store_true", help="End with exit code 3 when the answer reports a problem (default: 0)"
         )
-    for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values()):
+    for command in (parser, *sub.choices.values(), *arch_sub.choices.values(), *ws_sub.choices.values(), prepare, merge):
         command.add_argument(
             "--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Compact JSON, overriding --format"
         )
@@ -969,6 +984,10 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
             )
         elif args.command == "export-places-bundle":
             result = export_places_bundle(args.ledger_json, args.output, force=args.force, strict=args.strict)
+        elif args.command == "claim-check":
+            result = check_report(
+                parse_report(_read_text(args.report)), parse_catalogue(_read_text(args.catalogue)), online=args.online
+            )
         elif args.command == "epistemic-check":
             payload = json.loads(_read_text(args.claim_json))
             if isinstance(payload, dict) and "verifier_packet" in payload:
@@ -996,6 +1015,11 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - Dispatch the
             )
         elif args.command == "pii-scan":
             result = scan_path_for_pii(args.target, denylist=args.denylist, max_file_bytes=MAX_GEDCOM_BYTES)
+        elif args.command == "brick-wall":
+            if args.action == "prepare":
+                result = _brick_wall.prepare(args.draft, args.output)
+            else:
+                result = _brick_wall.merge(args.plan, args.replies)
         elif args.command == "workspace":
             result = _workspace_command(args)
             if args.workspace_cmd == "questions" and args.output is None and not args.as_json:

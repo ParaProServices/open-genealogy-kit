@@ -370,7 +370,7 @@ class TestWave3CoreHardening(unittest.TestCase):
             [
                 {"repository": "R1", "collection": "C1", "result": "positive"},
                 {"repository": "R2", "collection": "C2", "result": "positive"},
-                {"repository": "R3", "collection": "C3", "result": "negative"},
+                {"repository": "R3", "collection": "C3", "date_range": "1845-1855", "query": "Subject", "result": "negative"},
             ],
             originals_extant=False,
         )

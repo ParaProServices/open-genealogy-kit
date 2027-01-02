@@ -44,12 +44,60 @@ In Python, pass the tree from `parse_gedcom` to `export_gedcom_text` for a repor
 
 For your own tree, supply the path or run `open-genealogy audit` in a directory with exactly one `.ged` file. Use `--json` for compact machine-readable output and JSON argument errors. `validate` returns up to 25 issues by default. Continue with `--offset` using `pagination.next_offset`.
 
-In scripts, `--strict` makes `audit`, `validate`, `vault-validate`, `pii-scan`, `epistemic-check` and `disambiguate-check` end with exit code 3 when they report a problem. Without it they end with 0 on a completed check.
+In scripts, `--strict` makes `audit`, `validate`, `vault-validate`, `pii-scan`, `claim-check`, `epistemic-check` and `disambiguate-check` end with exit code 3 when they report a problem. Without it they end with 0 on a completed check.
 
 ```bash
 open-genealogy validate family.ged --strict
 open-genealogy pii-scan family.ged --strict
 ```
+
+## Check an agent report against your records
+
+Keep the source catalogue separate from the report. Use stable, opaque IDs and include only
+fields you verified directly. For example, save this invented catalogue as `sources.json`.
+
+```json
+{
+  "register": {
+    "record_id": "R1", "subject": "P1", "record_type": "birth",
+    "fields": {"year": "1850"}, "transcript": "Year: 1850"
+  },
+  "index": {"derived_from": "register"}
+}
+```
+
+Save this list as `claims.json`. A Markdown report can embed the same list in one or more
+triple-backtick blocks tagged `claims`. The checker reads only those blocks in order.
+
+```json
+[
+  {"subject":"P1","field":"year","value":"1850","record_type":"birth","quote":"Year: 1850","citations":["register"]},
+  {"subject":"P1","field":"year","value":"1850","record_type":"birth","citations":["register","index"]},
+  {"subject":"P1","field":"parent","value":"P2","record_type":"birth","citations":["register"]},
+  {"subject":"P1","field":"year","value":"1850","record_type":"birth","citations":["unknown"]}
+]
+```
+
+```bash
+open-genealogy claim-check claims.json --catalogue sources.json
+```
+
+The first claim passes. The second has one independent record for two supporting citations
+(score 0.5). The third has no recorded parent. The last citation is unresolved. Add `--strict` to exit with 3 when a claim needs review. Keeping just the first claim gives exit code 0.
+
+Use single-valued string fields and the expected record type. Matching is exact after trimming
+edge whitespace. An optional quote must also occur in the transcript. This checks consistency
+with the supplied records and cannot authenticate a transcription or infer a relationship
+from prose. A derived citation contains only `derived_from`. Copies may also share a record ID.
+Cycles cannot supply evidence. The output lists citation IDs, so avoid names in IDs.
+
+The default is offline. To confirm a record URL in search results, add a `lookup` to a source
+in your trusted catalogue, for example
+`{"archive_id":"loc_chronicling_america","query":{"q":"fixture"},"url":"https://example.org/record"}`.
+Replace the example with a reviewed public query and the exact URL returned by the archive.
+Only use `--online` if the query is safe to share. The existing archive API client enforces
+the archive policy. No report URL is fetched directly. A missing match is unresolved.
+For `manual_verification`, check the archive yourself. Records without a lookup stay local.
 
 ## License
 

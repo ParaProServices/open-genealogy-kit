@@ -39,7 +39,13 @@ class TestGpsEvaluator(unittest.TestCase):
         searches = [
             {"repository": "Example State Archives", "collection": "1880 Census", "result": "positive"},
             {"repository": "Riverbend Parish", "collection": "Baptism Register", "result": "positive"},
-            {"repository": "Example County Courthouse", "collection": "Vital Births 1870-1875", "result": "negative"},
+            {
+                "repository": "Example County Courthouse",
+                "collection": "Vital Births 1870-1875",
+                "date_range": "1870-1875",
+                "query": "Samuel Alder",
+                "result": "negative",
+            },
         ]
         res = evaluate_gps("Samuel Alder birth year", assertions, searches)
         self.assertTrue(res["gps_ready"])
@@ -101,6 +107,7 @@ class TestGpsEvaluator(unittest.TestCase):
                 "analysis": "Contemporaneous household report.",
                 "resolved": True,
                 "resolution_rationale": "1880 census is closest to event and matches 1871 baptism.",
+                "resolution_source_ids": ["s1", "s3"],
             },
             {
                 "claim_type": "birth_year",
@@ -113,6 +120,7 @@ class TestGpsEvaluator(unittest.TestCase):
                 "analysis": "Later informant rounded age.",
                 "resolved": True,
                 "resolution_rationale": "Later informant age rounding explains 3-year discrepancy.",
+                "resolution_source_ids": ["s1", "s3"],
             },
         ]
         baptism = {
@@ -124,7 +132,13 @@ class TestGpsEvaluator(unittest.TestCase):
         searches = [
             {"repository": "Repo A", "collection": "Census", "result": "positive"},
             {"repository": "Repo B", "collection": "Church", "result": "positive"},
-            {"repository": "Repo C", "collection": "Probate", "result": "negative"},
+            {
+                "repository": "Repo C",
+                "collection": "Probate",
+                "date_range": "1870-1885",
+                "query": "Samuel Alder",
+                "result": "negative",
+            },
         ]
         res = evaluate_gps("Samuel Alder resolved conflict", [*assertions, baptism], searches)
         self.assertTrue(res["gps_ready"])
@@ -141,7 +155,13 @@ class TestGpsVerdicts(unittest.TestCase):
     SEARCHES = [
         {"repository": "County courthouse", "collection": "deeds", "result": "positive"},
         {"repository": "State archives", "collection": "census", "result": "positive"},
-        {"repository": "Parish", "collection": "baptisms", "result": "negative"},
+        {
+            "repository": "Parish",
+            "collection": "baptisms",
+            "date_range": "1865-1880",
+            "query": "Samuel Alder",
+            "result": "negative",
+        },
     ]
 
     @staticmethod
@@ -253,7 +273,11 @@ class TestGpsVerdicts(unittest.TestCase):
                 self.assertIn("NEEDS WORK", res["proof_argument_outline"])
 
     def test_sound_ledgers_are_ready(self) -> None:
-        settled = {"resolved": "yes", "resolution_rationale": "Two records made at the time agree."}
+        settled = {
+            "resolved": "yes",
+            "resolution_rationale": "Two records made at the time agree.",
+            "resolution_source_ids": ["b1", "b2"],
+        }
         unnamed = {"analysis": "The census does not say who gave the information."}
         found = [{**s, "result": "found"} for s in self.SEARCHES]
         sound = {

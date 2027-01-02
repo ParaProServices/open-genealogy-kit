@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "case": 77,
+  "round": 1,
+  "active": true,
+  "question": "Who was the father of Fenn Vale in Millwick in 1842?",
+  "people": [
+    {
+      "id": 1,
+      "name": "Fenn Vale",
+      "birth_year": 1842
+    },
+    {
+      "id": 2,
+      "name": "Orin Vale",
+      "birth_year": 1811
+    },
+    {
+      "id": 3,
+      "name": "Iven Vale",
+      "birth_year": 1810
+    },
+    {
+      "id": 4,
+      "name": "Pell Vale",
+      "birth_year": 1812
+    }
+  ],
+  "facts": [
+    {
+      "source_id": 1,
+      "kind": "record",
+      "citation": "Millwick school roll 1850, line 8",
+      "claim": "Fenn Vale, born 1842, lived at East Mill.",
+      "confidence": "high"
+    },
+    {
+      "source_id": 10,
+      "kind": "tree",
+      "citation": "Vale tree 1, entry 6",
+      "claim": "Iven was Fenn's father.",
+      "candidate": 3,
+      "stance": "for",
+      "confidence": "low"
+    },
+    {
+      "source_id": 11,
+      "derived_from": 10,
+      "kind": "tree",
+      "citation": "Vale tree 2, entry 6",
+      "claim": "Iven was Fenn's father.",
+      "candidate": 3,
+      "stance": "for",
+      "confidence": "low"
+    },
+    {
+      "source_id": 12,
+      "derived_from": 11,
+      "kind": "tree",
+      "citation": "Vale tree 3, entry 6",
+      "claim": "Iven was Fenn's father.",
+      "candidate": 3,
+      "stance": "for",
+      "confidence": "low"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "helper": 1,
+      "role": "search",
+      "record_set": "Birth register",
+      "place": "Millwick",
+      "start": 1842,
+      "end": 1842,
+      "forms": [
+        "Fenn Vale",
+        "Fen Vale"
+      ]
+    },
+    {
+      "id": 2,
+      "helper": 2,
+      "role": "challenge",
+      "record_set": "Estate files",
+      "place": "Millwick",
+      "start": 1842,
+      "end": 1860,
+      "forms": [
+        "Fenn Vale",
+        "Fen Vale"
+      ]
+    },
+    {
+      "id": 3,
+      "helper": 1,
+      "role": "search",
+      "record_set": "Parish index",
+      "place": "Millwick",
+      "start": 1841,
+      "end": 1843,
+      "forms": [
+        "Fenn Vale",
+        "Fen Vale"
+      ]
+    },
+    {
+      "id": 4,
+      "helper": 1,
+      "role": "search",
+      "record_set": "Town directory",
+      "place": "Millwick",
+      "start": 1842,
+      "end": 1842,
+      "forms": [
+        "Fenn Vale",
+        "Fen Vale"
+      ]
+    },
+    {
+      "id": 5,
+      "helper": 1,
+      "role": "search",
+      "record_set": "School admissions",
+      "place": "Millwick",
+      "start": 1848,
+      "end": 1850,
+      "forms": [
+        "Fenn Vale",
+        "Fen Vale"
+      ]
+    }
+  ],
+  "results": []
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added the [family-brick-wall skill](docs/FAMILY-BRICK-WALL.md), a reviewed JSON handoff and an offline comparison of relatives' findings.
+
 ## [0.2.0](https://github.com/ParaProServices/open-genealogy-kit/releases/tag/v0.2.0) — 2026-12-29
 
 - Added [GEDCOM export](https://github.com/ParaProServices/open-genealogy-kit/issues/5) for full trees and directional ancestor/descendant branches in GEDCOM 5.5.1 and 7.0 via Python (`export_gedcom_text`, `export_gedcom_file`), CLI (`open-genealogy export-gedcom`) and the read-only MCP tool (`gedcom_export_gedcom`). Living and restricted people are redacted by default with fresh record identifiers; `--no-redact` retains vendor fields and citation details for private transfers.
