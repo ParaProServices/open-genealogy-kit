@@ -26,7 +26,7 @@ from ._workspace_questions import render_questions
 from ._workspace_research import _json as _json
 from ._workspace_research import _now as _now
 from ._workspace_research import decision, required
-from .epistemic import compute_revision
+from .epistemic import _is_substantive_text, _normalize_actor_id, compute_revision
 from .pii_guard import _is_link as _is_link
 from .privacy import is_likely_living, redact_person
 
@@ -922,6 +922,23 @@ def propose_edit(
             return _conflict(expected_revision, base)
         rationale = decision(db, reasoning, evidence_refs)
         plan = plan_edits(db, delta)
+        for rel_id, prior_status, prior_cits in plan.unlinked_high_confidence:
+            new_cits = [ref for ref in rationale["evidence_refs"] if ref.startswith("C") and ref not in prior_cits]
+            has_record_refutation = False
+            if new_cits:
+                placeholders = ",".join("?" for _ in new_cits)
+                has_record_refutation = any(
+                    r["source_type"] in {"original", "derivative"}
+                    for r in db.execute(
+                        f"SELECT source_type FROM citations WHERE citation_id IN ({placeholders}) AND active=1",
+                        new_cits,
+                    )
+                )
+            if not has_record_refutation or not _is_substantive_text(rationale["reasoning"], 15):
+                raise ValueError(
+                    f"Unlinking {prior_status} relationship {rel_id} requires a new original/derivative refuting "
+                    "citation not already supporting the link and a substantive refutation rationale."
+                )
         preview = _json({**plan.diff(), **rationale})
         proposal_id = _new_id(db, "P")
         db.execute(
@@ -1014,6 +1031,12 @@ def _review_proposal(
         base, current = row["base_revision"], _meta(db)["current_revision"]
         if approve and base != current:
             return _conflict(base, current)
+        if (
+            approve
+            and row["proposer_kind"] == "agent"
+            and _normalize_actor_id(row["proposer_id"]).casefold() == _normalize_actor_id(reviewer).casefold()
+        ):
+            raise ValueError("An agent cannot approve its own proposal; require an independent human reviewer.")
         # A stale proposal can still be rejected after the referenced batch has been retired.
         staged = json.loads(row["staging_payload"])
         if not approve and evidence_refs is None:

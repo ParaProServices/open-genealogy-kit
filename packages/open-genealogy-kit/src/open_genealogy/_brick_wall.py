@@ -180,6 +180,49 @@ def _report(plan: Row, results: dict[int, Row]) -> Row:
     def evidence(person: int, kind: str) -> dict[str, list[int]]:
         return {stance: sorted(sides[person, kind, stance]) for stance in ("for", "against")}
 
+    challenge_task_id = next(i for i, t in tasks.items() if t["role"] == "challenge")
+    challenge_status = results.get(challenge_task_id, {}).get("status", "not_searched")
+    proof_assessment: list[Row] = []
+    for p in sorted(supported | opposed):
+        rec = evidence(p, "record")
+        tr = evidence(p, "tree")
+        challenge_completed = target == p and challenge_status in ("found", "nothing_found")
+        tree_only = not rec["for"] and bool(tr["for"])
+        blockers: list[str] = []
+        if not rec["for"] and not tr["for"]:
+            proof_level = "opposed"
+            blockers.append("opposed_no_supporting_evidence")
+        elif p in conflicts or rec["against"]:
+            proof_level = "disputed"
+            blockers.append("unresolved_conflict")
+        elif not rec["for"]:
+            proof_level = "P0_lead_only"
+            blockers.append("tree_only_no_records")
+            if len(tr["for"]) > 1:
+                blockers.append("multiple_trees_unverified_independence")
+        elif len(rec["for"]) < 2:
+            proof_level = "P1_candidate"
+            blockers.append("single_record_source")
+            if not challenge_completed:
+                blockers.append("challenge_not_completed")
+        elif not challenge_completed:
+            proof_level = "P2_corroborated"
+            blockers.append("challenge_not_completed")
+        else:
+            proof_level = "P3_challenged_corroborated"
+        blockers.append("human_original_image_review_required")
+        proof_assessment.append(
+            {
+                "candidate": p,
+                "proof_level": proof_level,
+                "independent_record_groups_for": len(rec["for"]),
+                "independent_record_groups_against": len(rec["against"]),
+                "tree_only": tree_only,
+                "challenge_completed": challenge_completed,
+                "promotion_blocked_reasons": blockers,
+            }
+        )
+
     return {
         "review": "Untrusted. Check each source.",
         "searches": searches,
@@ -190,6 +233,7 @@ def _report(plan: Row, results: dict[int, Row]) -> Row:
             {"candidate": p, "records": evidence(p, "record"), "trees": evidence(p, "tree")}
             for p in sorted(supported | opposed)
         ],
+        "proof_assessment": proof_assessment,
         "claims": [
             {k: c[k] for k in ("task", "entry", "source_id", "kind", "candidate", "stance", "confidence") if k in c}
             for c in claims
