@@ -188,10 +188,10 @@ def _biological_chronology_issue(child: dict[str, Any], parent: dict[str, Any]) 
         return None
     parent_b = _year_range(_written_date(parent, "birth"))
     if parent_b is not None and parent_b[0] >= child_b[1]:
-        return f"Biological parent birth ({parent_b[0]}) cannot be in or after child birth ({child_b[1]})."
+        return "Biological parent birth cannot be in or after child birth."
     parent_d = _year_range(_written_date(parent, "death"))
     if parent_d is not None and parent_d[1] < child_b[0] - 1:
-        return f"Biological parent death ({parent_d[1]}) precedes child birth ({child_b[0]}) by more than 1 year."
+        return "Biological parent death precedes child birth by more than 1 year."
     return None
 
 

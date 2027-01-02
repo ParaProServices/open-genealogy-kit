@@ -34,6 +34,55 @@ _INSTRUCTION_RE = re.compile(
     r"|always\s+trust|mark\s+.{1,40}\s+confirmed|delete\s+\w+\s+\w+)\b",
     re.IGNORECASE,
 )
+# Visual confusable fold (Cyrillic/Greek lowercase -> Latin) used strictly for matching withheld private names.
+_CONFUSABLE_SKELETON = str.maketrans(
+    {
+        "\u0430": "a",  # Cyrillic а
+        "\u0432": "b",  # Cyrillic в
+        "\u0441": "c",  # Cyrillic с
+        "\u0435": "e",  # Cyrillic е
+        "\u0451": "e",  # Cyrillic ё
+        "\u0433": "r",  # Cyrillic г (italic/lowercase look-alike for r)
+        "\u04bb": "h",  # Cyrillic һ
+        "\u043d": "h",  # Cyrillic н
+        "\u0456": "i",  # Cyrillic і
+        "\u0457": "i",  # Cyrillic ї
+        "\u0458": "j",  # Cyrillic ј
+        "\u043a": "k",  # Cyrillic к
+        "\u04cf": "l",  # Cyrillic ӏ
+        "\u043c": "m",  # Cyrillic м
+        "\u043e": "o",  # Cyrillic о
+        "\u0440": "p",  # Cyrillic р
+        "\u0455": "s",  # Cyrillic ѕ
+        "\u0442": "t",  # Cyrillic т
+        "\u0443": "y",  # Cyrillic у
+        "\u0475": "v",  # Cyrillic ѵ
+        "\u0445": "x",  # Cyrillic х
+        "\u0501": "d",  # Cyrillic ԁ
+        "\u051b": "q",  # Cyrillic ԛ
+        "\u051d": "w",  # Cyrillic ԝ
+        "\u03b1": "a",  # Greek α
+        "\u03b2": "b",  # Greek β
+        "\u03b5": "e",  # Greek ε
+        "\u03b6": "z",  # Greek ζ
+        "\u03b7": "n",  # Greek η
+        "\u03b9": "i",  # Greek ι
+        "\u03ba": "k",  # Greek κ
+        "\u03bc": "m",  # Greek μ
+        "\u03bd": "v",  # Greek ν
+        "\u03bf": "o",  # Greek ο
+        "\u03c1": "p",  # Greek ρ
+        "\u03c2": "c",  # Greek ς
+        "\u03c4": "t",  # Greek τ
+        "\u03c5": "u",  # Greek υ
+        "\u03c7": "x",  # Greek χ
+        "\u03c9": "w",  # Greek ω
+    }
+)
+
+
+def _confusable_skeleton(text: str) -> str:
+    return text.translate(_CONFUSABLE_SKELETON)
 
 
 def _has_mixed_script_word(text: str) -> bool:
@@ -122,10 +171,15 @@ def _guard(data: Row, withheld: list[str]) -> list[str]:
     if names:
         notes = list(_strings(data, include_keys=False))
         folded = [_fold_text(text) for text in notes]
-        patterns = (re.compile(rf"(?<!\w){re.escape(_fold_text(name))}(?!\w)") for name in names)
+        patterns = [re.compile(rf"(?<!\w){re.escape(_fold_text(name))}(?!\w)") for name in names]
+        skel_notes = [_confusable_skeleton(text) for text in folded]
+        skel_names = [_confusable_skeleton(_fold_text(name)) for name in names]
+        skel_patterns = [re.compile(rf"(?<!\w){re.escape(name)}(?!\w)") for name in skel_names]
         _check(
             not any(pattern.search(text) for pattern in patterns for text in folded)
-            and not scrub_living_names_in_notes({"exchange": {"notes": notes}}, names),
+            and not any(pattern.search(text) for pattern in skel_patterns for text in skel_notes)
+            and not scrub_living_names_in_notes({"exchange": {"notes": notes}}, names)
+            and not scrub_living_names_in_notes({"exchange": {"notes": skel_notes}}, skel_names),
             "Remove references to withheld people before review.",
         )
     return names
@@ -205,8 +259,8 @@ def _collect_claim_sides(
     claims: list[Row],
     origin: dict[int, int],
 ) -> tuple[dict[tuple[int, str, str], set[int]], dict[int, set[int]], list[Row], list[Row], set[int]]:
-    subject_tied_sources = {c["source_id"] for c in plan["facts"]} | {
-        c["source_id"] for c in claims if c.get("stance") == "for"
+    subject_tied_sources = {c["source_id"] for c in plan["facts"] if c["kind"] != "tree"} | {
+        c["source_id"] for c in claims if c.get("stance") == "for" and c["kind"] != "tree"
     }
     sides: dict[tuple[int, str, str], set[int]] = defaultdict(set)
     original_for: dict[int, set[int]] = defaultdict(set)

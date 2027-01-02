@@ -26,7 +26,13 @@ from ._workspace_questions import render_questions
 from ._workspace_research import _json as _json
 from ._workspace_research import _now as _now
 from ._workspace_research import decision, required
-from .epistemic import _is_substantive_text, _normalize_actor_id, compute_revision, evaluate_blind_verification
+from .epistemic import (
+    _is_substantive_text,
+    _normalize_actor_id,
+    _refuse_unknown_fields,
+    compute_revision,
+    evaluate_blind_verification,
+)
 from .pii_guard import _is_link as _is_link
 from .privacy import is_likely_living, redact_person
 
@@ -894,6 +900,21 @@ def _redacted_preview(preview: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _validate_misread_correction(misread_correction: dict[str, Any] | None, *, has_high_unlinks: bool) -> dict[str, str] | None:
+    if misread_correction is None:
+        return None
+    if not isinstance(misread_correction, dict):
+        raise ValueError("misread_correction must be a JSON object.")
+    _refuse_unknown_fields("misread_correction", misread_correction, ("citation_id", "corrected_reading"))
+    if not has_high_unlinks:
+        raise ValueError("misread_correction is only allowed when unlinking or downgrading a high-confidence relationship.")
+    citation_id = required(misread_correction.get("citation_id"), "misread_correction.citation_id")
+    corrected_reading = required(misread_correction.get("corrected_reading"), "misread_correction.corrected_reading")
+    if not _is_substantive_text(corrected_reading, 15):
+        raise ValueError("misread_correction.corrected_reading must be a substantive explanation (at least 15 chars).")
+    return {"citation_id": citation_id, "corrected_reading": corrected_reading}
+
+
 def _verify_high_confidence_unlinks(
     db: sqlite3.Connection,
     unlinked: list[tuple[str, str, list[str]]],
@@ -983,11 +1004,14 @@ def propose_edit(
             rationale: dict[str, Any] = {"reasoning": required(reasoning, "reasoning"), "evidence_refs": []}
         else:
             rationale = decision(db, reasoning, evidence_refs)
-        blind_audits = _verify_high_confidence_unlinks(
-            db, plan.unlinked_high_confidence, rationale, proposer_id, verifier_packet, misread_correction
+        validated_misread = _validate_misread_correction(
+            misread_correction, has_high_unlinks=bool(plan.unlinked_high_confidence)
         )
-        if misread_correction is not None:
-            rationale = {**rationale, "misread_correction": misread_correction}
+        blind_audits = _verify_high_confidence_unlinks(
+            db, plan.unlinked_high_confidence, rationale, proposer_id, verifier_packet, validated_misread
+        )
+        if validated_misread is not None:
+            rationale = {**rationale, "misread_correction": validated_misread}
         preview = _json({**plan.diff(), **rationale})
         proposal_id = _new_id(db, "P")
         db.execute(

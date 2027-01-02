@@ -951,3 +951,169 @@ def test_r2_prepush_review_hardening_bypasses_and_scripts(tmp_path: Path) -> Non
     p_ok["facts"][0]["citation"] = "County Archive Box Y-14, Folder 2"
     p_ok["facts"][0]["claim"] = "O\u02bcBrien Hawai\u02bbi \u5c71\u7530\u305f\u308d\u3046 listed in Box Y-14."
     assert _brick_wall.merge(_write_json(tmp_path, "pok.json", p_ok), [])["warnings"][0] == "Challenge not done."
+
+
+def test_r3_tree_source_cannot_tie_unlinked_against_namesake(tmp_path: Path) -> None:
+    """Fix 1: subject_link pointing to a kind='tree' source must NOT tie an unlinked namesake against record."""
+    plan = _base_plan()
+    plan["facts"].append(
+        {
+            "source_id": 10,
+            "kind": "tree",
+            "citation": "Online user tree 404 (unsourced)",
+            "candidate": 3,
+            "stance": "for",
+            "claim": "Lists Caleb Alder as father.",
+            "confidence": "low",
+        }
+    )
+    reply = deepcopy(plan)
+    reply["results"] = [
+        {
+            "task": 1,
+            "helper": 1,
+            "status": "found",
+            "findings": [
+                {
+                    "source_id": 21,
+                    "kind": "original_image",
+                    "citation": "Oakhaven Parish Register 1844, folio 11",
+                    "candidate": 2,
+                    "stance": "for",
+                    "claim": "Bram Alder son of Orin Alder.",
+                    "confidence": "high",
+                },
+                {
+                    "source_id": 22,
+                    "kind": "original_image",
+                    "citation": "Oakhaven Probate Book 7, 1879, p. 4",
+                    "candidate": 2,
+                    "stance": "for",
+                    "claim": "Orin Alder leaves farm to son Bram Alder.",
+                    "confidence": "high",
+                },
+            ],
+        },
+        {
+            "task": 2,
+            "helper": 2,
+            "target": 2,
+            "status": "found",
+            "receipt": {
+                "query": "Bram Alder",
+                "place": "Oakhaven",
+                "start": 1840,
+                "end": 1885,
+                "control_hit": "Found Orin Alder probate 1879.",
+            },
+            "findings": [
+                {
+                    "source_id": 99,
+                    "kind": "original_image",
+                    "citation": "Briarford Census 1851, dist 9",
+                    "candidate": 2,
+                    "stance": "against",
+                    "claim": "Unrelated Orin Alder in Briarford had no son Bram.",
+                    "confidence": "medium",
+                    "subject_link": {"source_id": 10, "basis": "Attempted link via online tree."},
+                }
+            ],
+        },
+    ]
+    report = _brick_wall.merge(_write_json(tmp_path, "p_tree.json", plan), [_write_json(tmp_path, "r_tree.json", reply)])
+    assert len(report["context_against"]) == 1
+    assert report["context_against"][0]["source_id"] == 99
+    by_cand = {row["candidate"]: row for row in report["proof_assessment"]}
+    assert by_cand[2]["proof_level"] == "proven"
+
+
+def test_r3_chronology_error_contains_no_birth_or_death_years() -> None:
+    """Fix 2: biological chronology hard-error messages must never echo raw birth/death years."""
+    snap_birth = {
+        "people": {
+            "P0001": {"id": "P0001", "name": "Bram Alder", "birth_year": 1844, "parents": []},
+            "P0002": {"id": "P0002", "name": "Later Alder", "birth_year": 1850, "parents": []},
+        },
+        "sources": {},
+        "claims": {},
+    }
+    res_b = apply_atomic_delta(
+        snap_birth,
+        {"operations": [{"op": "link_parent", "child_id": "P0001", "parent_id": "P0002", "parent_kind": "biological"}]},
+    )
+    assert res_b["ok"] is False
+    msg_b = " ".join(i["message"] for i in res_b["issues"])
+    assert "1844" not in msg_b and "1850" not in msg_b
+
+    snap_death = {
+        "people": {
+            "P0001": {"id": "P0001", "name": "Bram Alder", "birth_year": 1844, "parents": []},
+            "P0002": {"id": "P0002", "name": "Earlier Alder", "birth_year": 1790, "death_year": 1830, "parents": []},
+        },
+        "sources": {},
+        "claims": {},
+    }
+    res_d = apply_atomic_delta(
+        snap_death,
+        {"operations": [{"op": "link_parent", "child_id": "P0001", "parent_id": "P0002", "parent_kind": "biological"}]},
+    )
+    assert res_d["ok"] is False
+    msg_d = " ".join(i["message"] for i in res_d["issues"])
+    assert "1844" not in msg_d and "1830" not in msg_d
+
+
+def test_r3_wholly_cyrillic_or_greek_lookalike_first_name_of_withheld_person_blocked(tmp_path: Path) -> None:
+    """Fix 3: Cyrillic/Greek confusable skeleton matches withheld private names while real Cyrillic names still pass."""
+    plan = _base_plan()
+    plan["people"].extend(
+        [
+            {"id": 5, "name": "Mara Thorne", "birth_year": 2015, "restriction": "private"},
+            {"id": 6, "name": "Pete Thorne", "birth_year": 2017, "restriction": "private"},
+        ]
+    )
+    for spoof in ("\u041c\u0430\u0433\u0430 Thorne", "Thorne, \u041c\u0430\u0433\u0430", "\u03a1\u03b5\u03c4\u03b5 Thorne"):
+        bad = deepcopy(plan)
+        bad["facts"][0]["claim"] = f"Note mentions {spoof} at North Meadow."
+        with pytest.raises(ValueError, match="withheld"):
+            _brick_wall.merge(_write_json(tmp_path, "p_spoof.json", bad), [])
+    ok_plan = deepcopy(plan)
+    ok_plan["facts"][0]["claim"] = (
+        "Witness \u041c\u0430\u0440\u0438\u044f \u0418\u0432\u0430\u043d\u043e\u0432\u0430 signed the register."
+    )
+    assert _brick_wall.merge(_write_json(tmp_path, "p_cyr_ok.json", ok_plan), [])["warnings"][0] == "Challenge not done."
+
+
+def test_r3_misread_correction_strict_validation_and_gated_to_high_unlinks(tmp_path: Path) -> None:
+    """Fix 4: misread_correction rejects unknown keys, invalid types, and non-high-unlink proposals."""
+    db = tmp_path / "mc_strict.sqlite"
+    ged = tmp_path / "synth.ged"
+    ged.write_text(SYNTHETIC_GEDCOM, encoding="utf8")
+    ws.init_workspace(db)
+    import_gedcom(db, ged)
+
+    # Extra/unknown field on update_entity MUST be rejected
+    with pytest.raises(ValueError, match="unknown|unsupported|unrecognized|misread_correction"):
+        ws.propose_edit(
+            db,
+            {"operations": [{"op": "update_entity", "entity_id": "E000001", "changes": {"name": "Bram X. Alder"}}]},
+            reasoning="Updating middle initial from census.",
+            evidence_refs=["R000001"],
+            proposer_id="agent-alpha",
+            proposer_kind="agent",
+            misread_correction={"evil_extra_key": "injected", "citation_id": "NOT_A_CIT"},
+        )
+
+    # Valid misread_correction keys on a non-high-unlink proposal MUST also be rejected
+    with pytest.raises(ValueError, match="misread_correction|high-confidence"):
+        ws.propose_edit(
+            db,
+            {"operations": [{"op": "update_entity", "entity_id": "E000001", "changes": {"name": "Bram X. Alder"}}]},
+            reasoning="Updating middle initial from census.",
+            evidence_refs=["R000001"],
+            proposer_id="agent-alpha",
+            proposer_kind="agent",
+            misread_correction={
+                "citation_id": "C000001",
+                "corrected_reading": "Re-read original scan carefully under 4x zoom.",
+            },
+        )
