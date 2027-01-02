@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -17,6 +18,7 @@ from .gedcom import (
     MAX_GEDCOM_BYTES,
     MAX_MATCH_CANDIDATES,
     GedcomTree,
+    _duplicate_candidate_groups,
     _extract_text_with_cont,
     _Node,
     _parse_event,
@@ -24,6 +26,7 @@ from .gedcom import (
     _read_records,
     _restriction,
     decode_gedcom,
+    diff_trees,
     soundex,
 )
 from .privacy import _FamilyLinks, _fold_text, _is_restricted, redact_person
@@ -268,6 +271,11 @@ class _Batch:
     link_citations: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
     truncated: bool = False
+    proposed_by_name: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    proposed_by_sound_and_year: dict[tuple[str, str, int], list[dict[str, Any]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    unimported_ids: set[str] = field(default_factory=set)
 
     def _existing(self, record: _Record, key: str) -> list[str]:
         rows = self.db.execute(
@@ -304,7 +312,9 @@ class _Batch:
                 self._pending(record, other, "ambiguous_external_id")
             self.truncated |= len(matches) > MAX_MATCH_CANDIDATES
 
-    def _pending(self, record: _Record, other_id: str, detector: str, other: sqlite3.Row | None = None) -> None:
+    def _pending(
+        self, record: _Record, other_id: str, detector: str, other: sqlite3.Row | dict[str, Any] | None = None
+    ) -> None:
         assert record.entity_id is not None
         pair = sorted((record.entity_id, other_id))
         if self.db.execute("SELECT 1 FROM duplicate_resolutions WHERE entity_a=? AND entity_b=? AND active=1", pair).fetchone():
@@ -337,6 +347,41 @@ class _Batch:
             ),
         )
         self.counts["pending_duplicates"] += 1
+
+    def _index_unimported_people(self) -> None:
+        # Proposal-created people have no indexed import row. Read them once per batch.
+        for entity_id, canonical in self.db.execute(
+            """SELECT e.entity_id, e.canonical_json FROM entities e
+               WHERE e.kind='INDI' AND e.active=1
+                 AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.entity_id=e.entity_id AND r.active=1)
+               ORDER BY e.entity_id"""
+        ):
+            person = json.loads(canonical)
+            name, sounds = _name_keys(person)
+            if name is None:
+                continue
+            candidate = {
+                "entity_id": entity_id,
+                "name_key": name,
+                "birth_year": person.get("birth_year"),
+                "death_year": person.get("death_year"),
+            }
+            self.unimported_ids.add(entity_id)
+            self.proposed_by_name[name].append(candidate)
+            if sounds is not None:
+                for year_field in ("birth_year", "death_year"):
+                    year = candidate[year_field]
+                    if type(year) is int:
+                        self.proposed_by_sound_and_year[sounds, year_field, year].append(candidate)
+
+    def _proposed_namesakes(self, record: _Record, name: str, sounds: str | None) -> Iterator[dict[str, Any]]:
+        yield from self.proposed_by_name.get(name, ())
+        if sounds is not None:
+            for year_field in ("birth_year", "death_year"):
+                year = record.canonical.get(year_field)
+                if type(year) is int:
+                    for near in range(year - 2, year + 3):
+                        yield from self.proposed_by_sound_and_year.get((sounds, year_field, near), ())
 
     def _namesakes(self, record: _Record, name: str, sounds: str | None) -> None:
         if self.counts["pending_duplicates"] >= MAX_PENDING_DUPLICATES_PER_IMPORT:
@@ -375,7 +420,16 @@ class _Batch:
                 "budget": MAX_MATCH_CANDIDATES + 1,
             },
         )
-        for index, other in enumerate(rows):
+        candidates = [dict(other) for other in rows]
+        seen = {candidate["entity_id"] for candidate in candidates}
+        for other in self._proposed_namesakes(record, name, sounds):
+            other_id = other["entity_id"]
+            if other_id in seen or other_id not in self.unimported_ids:
+                continue
+            candidates.append({**other, "exact_match": int(other["name_key"] == name)})
+            seen.add(other_id)
+        candidates.sort(key=lambda candidate: (-candidate["exact_match"], candidate["entity_id"]))
+        for index, other in enumerate(candidates):
             if index == MAX_MATCH_CANDIDATES:
                 self.truncated = True
                 break
@@ -385,7 +439,77 @@ class _Batch:
             if self.truncated and self.counts["pending_duplicates"] == before >= MAX_PENDING_DUPLICATES_PER_IMPORT:
                 break
 
+    def _workspace_tree(self, version: str) -> GedcomTree:
+        """Active people and families the workspace held before this batch, keyed by entity ID."""
+
+        def rows(kind: str) -> dict[str, dict[str, Any]]:
+            return {
+                entity_id: json.loads(canonical)
+                for entity_id, canonical in self.db.execute(
+                    """SELECT entity_id, canonical_json FROM entities
+                       WHERE kind=? AND active=1 AND (created_batch_id IS NULL OR created_batch_id<>?)
+                       ORDER BY entity_id""",
+                    (kind, self.batch_id),
+                )
+            }
+
+        return GedcomTree(version=version, individuals=rows("INDI"), families=rows("FAM"))
+
+    def store_duplicate_candidates(self, tree: GedcomTree) -> None:
+        """Seed pending candidates from validate_gedcom duplicate groups and from diff_trees against the workspace."""
+
+        def usable(person: dict[str, Any]) -> bool:
+            # Placeholder names and numbered labels have no phonetic key; never seed them.
+            name, sounds = _name_keys(person)
+            return name is not None and sounds is not None
+
+        for group in _duplicate_candidate_groups(tree.individuals):
+            members = [
+                record
+                for _year, xref in group
+                if (record := self.by_xref.get(xref)) is not None
+                and record.kind == "INDI"
+                and record.entity_id is not None
+                and usable(record.canonical)
+            ]
+            for other in members[1:]:
+                if other.entity_id is not None:
+                    self._pending(
+                        members[0],
+                        other.entity_id,
+                        "validate_gedcom",
+                        {
+                            "birth_year": other.canonical.get("birth_year"),
+                            "death_year": other.canonical.get("death_year"),
+                        },
+                    )
+        workspace_tree = self._workspace_tree(tree.version)
+        if not workspace_tree.individuals:
+            return
+        report = diff_trees(tree, workspace_tree, redact_living=False)
+        for match in report["matched"]:
+            new_record = self.by_xref.get(match["xref_a"])
+            other_id = match["xref_b"]
+            other_person = workspace_tree.individuals.get(other_id) or {}
+            if (
+                new_record is None
+                or new_record.kind != "INDI"
+                or new_record.entity_id is None
+                or new_record.entity_id == other_id
+                or not usable(new_record.canonical)
+                or not usable(other_person)
+            ):
+                continue
+            self._pending(
+                new_record,
+                other_id,
+                "diff_trees",
+                {"birth_year": other_person.get("birth_year"), "death_year": other_person.get("death_year")},
+            )
+        self.truncated |= bool(report.get("truncated"))
+
     def store_records(self, records: list[_Record], text: str, roots: list[_Node]) -> None:
+        self._index_unimported_people()
         uses = Counter((r.kind, key) for r in records for key in r.keys)
         for ordinal, (record, original) in enumerate(zip(records, _original_text(text, roots), strict=True)):
             record.record_id = ws._new_id(self.db, "R")
@@ -444,6 +568,8 @@ class _Batch:
                     for (tag, value), identity in record.ids.items()
                 ),
             )
+            if record.entity_id is not None:
+                self.unimported_ids.discard(record.entity_id)
             if name:
                 self._namesakes(record, name, sounds)
         self.counts["import_records"] = len(records)
@@ -632,6 +758,7 @@ def import_gedcom(
             ),
         )
         batch.store_records(records, text, roots)
+        batch.store_duplicate_candidates(tree)
         batch.store_evidence(records)
         batch.store_relationships(tree)
         counts = {

@@ -360,7 +360,7 @@ def _workspace_command(args: argparse.Namespace) -> dict[str, Any]:  # noqa: C90
     if cmd == "questions":
         report = ws.build_questions_report(args.db, args.root, args.format, args.living_cutoff, not args.no_redact)
         if args.output is not None:
-            ws.write_questions_report(args.db, args.output, report)
+            ws.write_questions_report(args.db, args.output, report, force=args.force)
         return {
             "ok": True,
             "format": args.format,
@@ -765,6 +765,7 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     questions.add_argument("--root", help="Limit to this canonical person and their ancestors")
     questions.add_argument("--format", choices=("markdown", "html"), default="markdown")
     questions.add_argument("--output", "-o", help="Write a local report atomically")
+    questions.add_argument("--force", action="store_true", help="Replace an existing report file")
     questions.add_argument("--living-cutoff", type=_living_cutoff, default=110)
     questions.add_argument("--no-redact", action="store_true", help="Show living people and private search text")
 

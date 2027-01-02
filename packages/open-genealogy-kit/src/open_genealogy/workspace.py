@@ -33,6 +33,7 @@ from .epistemic import (
     compute_revision,
     evaluate_blind_verification,
 )
+from .gedcom_writer import _LINK_UNSUPPORTED, _write_exclusive
 from .pii_guard import _is_link as _is_link
 from .privacy import is_likely_living, redact_person
 
@@ -48,6 +49,7 @@ WINDOWS_ACL_NOTE = (
 )
 _GENESIS = "0" * 64
 _WINDOWS = os.name == "nt"
+_WINDOWS_LINK_UNSUPPORTED = {1, 50}  # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
 
 # Records and facts belong to the batch that supplied them. A later import
 # can refer to an older entity without taking ownership of its canonical data.
@@ -293,8 +295,22 @@ def build_questions_report(
         return render_questions(db, root_entity_id, fmt, living_cutoff, redact_living is not False)
 
 
-def write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None:
+def _publish_new_report(temp: Path, target: Path) -> None:
+    try:
+        try:
+            os.link(temp, target)
+        except OSError as exc:
+            if exc.errno not in _LINK_UNSUPPORTED and getattr(exc, "winerror", None) not in _WINDOWS_LINK_UNSUPPORTED:
+                raise
+            _write_exclusive(target, temp.read_bytes())
+    except FileExistsError:
+        raise FileExistsError("Output already exists. Use --force to replace an existing report file.") from None
+
+
+def write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None:
     """Publish only a finished UTF-8 file in the destination directory."""
+    if type(force) is not bool:
+        raise ValueError("force must be a boolean.")
     workspace = _workspace_path(db_path)
     raw = str(output)
     if "\0" in raw or raw.replace("/", "\\").startswith(("\\\\", "\\??\\")):
@@ -318,6 +334,8 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
             prefix = previous.read(128).replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\n\r")
         if prefix.startswith((b"0 HEAD", b"SQLite format 3")):
             raise ValueError("A report cannot replace a GEDCOM or SQLite file.")
+        if not force:
+            raise FileExistsError("Output already exists. Use --force to replace an existing report file.")
     temp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=parent, delete=False) as temp:
@@ -325,7 +343,10 @@ def write_questions_report(db_path: str | Path, output: str | Path, report: str)
             temp.write(report)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, target)
+        if force:
+            os.replace(temp_name, target)
+        else:
+            _publish_new_report(Path(temp_name), target)
     finally:
         if temp_name is not None:
             Path(temp_name).unlink(missing_ok=True)

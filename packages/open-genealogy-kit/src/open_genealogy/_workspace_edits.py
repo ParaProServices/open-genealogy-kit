@@ -16,9 +16,11 @@ from .epistemic import (
     _refuse_unknown_fields,
     _would_create_parent_cycle,
 )
-from .gedcom import _NEGATIVE_MARKERS, parse_genealogy_date
+from .gedcom import _NEGATIVE_MARKERS, parse_gedcom, parse_genealogy_date
+from .privacy import _FamilyLinks, redact_person
 
 _PERSON_FIELDS = {"name", "given_name", "surname", "sex", "birth_year", "death_year", "research_status"}
+_LIFE_FIELDS = {"birth", "birth_year", "christening", "death", "death_year", "burial", "cremation", "events"}
 _EVENT_TAGS = {
     "birth": "BIRT",
     "death": "DEAT",
@@ -475,7 +477,57 @@ def plan_edits(db: sqlite3.Connection, delta: dict[str, Any] | None) -> Plan:
     return plan
 
 
-def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str) -> None:
+def _linked_record_mask(raw_node: str, gedcom_version: str) -> str | None:
+    """Read a linked export's own evidence when no import-time mask was retained."""
+    raw_text = json.loads(raw_node).get("raw_text")
+    if not isinstance(raw_text, str):
+        return "Living"
+    tree = parse_gedcom(f"0 HEAD\n1 GEDC\n2 VERS {gedcom_version}\n{raw_text}\n0 TRLR\n")
+    if len(tree.individuals) != 1:
+        return "Living"
+    view = redact_person(next(iter(tree.individuals.values())))
+    return view["name"] if view["redacted"] else None
+
+
+def _refresh_redaction(db: sqlite3.Connection, changed: dict[str, bool]) -> None:
+    """Refresh edited people against the final family snapshot, keeping linked evidence."""
+    individuals = {
+        person_id: json.loads(canonical)
+        for person_id, canonical in db.execute("SELECT entity_id, canonical_json FROM entities WHERE kind='INDI' AND active=1")
+    }
+    families = {
+        family_id: json.loads(canonical)
+        for family_id, canonical in db.execute("SELECT entity_id, canonical_json FROM entities WHERE kind='FAM' AND active=1")
+    }
+    seen_alive = _FamilyLinks(individuals, families).seen_alive
+    for entity_id, life_changed in changed.items():
+        if entity_id not in individuals:
+            continue
+        view = redact_person(individuals[entity_id], seen_alive=seen_alive.get(entity_id))
+        canonical_mask = view["name"] if view["redacted"] else None
+        records = db.execute(
+            """SELECT r.record_id, r.redaction, r.raw_node_json, b.gedcom_version,
+                      r.batch_id=e.created_batch_id AND r.origin_entity_id=e.entity_id AS original
+               FROM import_records r JOIN import_batches b USING(batch_id) JOIN entities e USING(entity_id)
+               WHERE r.entity_id=? AND r.active=1""",
+            (entity_id,),
+        ).fetchall()
+        for record_id, cached, raw_node, version, original in records:
+            # A reviewed life correction can supersede the source of the canonical record.
+            # A linked export or a restricted record still contributes independent evidence.
+            if cached == "Private":
+                continue
+            source_mask = cached
+            if original and life_changed:
+                source_mask = None
+            elif not original and cached is None:
+                source_mask = _linked_record_mask(raw_node, version)
+            fresh = canonical_mask or source_mask if original else source_mask
+            if fresh != cached:
+                db.execute("UPDATE import_records SET redaction=? WHERE record_id=?", (fresh, record_id))
+
+
+def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str) -> bool:
     key, before, after = change["entity_id"], change["before"], change["after"]
     if before is None:
         person = after.copy()
@@ -484,6 +536,7 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
             "INSERT INTO entities(entity_id,kind,canonical_json,research_status,updated_rev) VALUES (?,'INDI',?,?,?)",
             (key, _json(person), stage, revision),
         )
+        return False  # A new person has no linked import records.
     else:
         row = db.execute("SELECT * FROM entities WHERE entity_id=? AND active=1", (key,)).fetchone()
         if not row:
@@ -494,7 +547,7 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
             raise ValueError("The entity no longer matches the reviewed change.")
         if after is None:
             db.execute("UPDATE entities SET deleted=1,updated_rev=? WHERE entity_id=? AND active=1", (revision, key))
-            return
+            return False
         for field_name in before.keys() - after.keys():
             person.pop(field_name)
         person.update(after)
@@ -503,6 +556,7 @@ def _apply_entity(db: sqlite3.Connection, change: dict[str, Any], revision: str)
             "UPDATE entities SET canonical_json=?,research_status=?,updated_rev=? WHERE entity_id=?",
             (_json(person), stage, revision, key),
         )
+        return str(row["kind"]) == "INDI"
 
 
 def _apply_relationship(db: sqlite3.Connection, change: dict[str, Any]) -> None:
@@ -556,10 +610,14 @@ def _apply_citation(db: sqlite3.Connection, change: dict[str, Any], event_id: st
 
 def apply_changes(db: sqlite3.Connection, changes: list[dict[str, Any]], event: dict[str, str]) -> None:
     """Apply only the compiler's changes or the hash-verified inverse. No client-supplied SQL."""
+    edited_people: dict[str, bool] = {}
     for change in changes:
         kind = change["kind"]
         if kind == "entity":
-            _apply_entity(db, change, event["current_revision"])
+            if _apply_entity(db, change, event["current_revision"]):
+                key, before, after = change["entity_id"], change["before"], change["after"]
+                life_changed = any(before.get(field) != after.get(field) for field in _LIFE_FIELDS)
+                edited_people[key] = edited_people.get(key, False) or life_changed
         elif kind == "relationship":
             _apply_relationship(db, change)
         elif kind == "citation":
@@ -583,3 +641,5 @@ def apply_changes(db: sqlite3.Connection, changes: list[dict[str, Any]], event: 
                     db.execute("UPDATE assertions SET citation_id=? WHERE assertion_id=?", (cid, aid))
         else:
             raise ValueError("Invalid workspace change.")
+    if edited_people:
+        _refresh_redaction(db, edited_people)

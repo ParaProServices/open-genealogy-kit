@@ -12,7 +12,32 @@ from datetime import date
 from ._workspace_research import coverage, gps_ledger
 from .ahnentafel import _table_cell
 from .epistemic import summarize_negative_coverage
-from .privacy import redact_person
+from .privacy import _BIRTH_TAGS, _extract_latest_year, redact_person
+
+
+def _record_latest_birth(raw: str) -> tuple[int | None, bool]:
+    """Latest possible birth year of one imported GEDCOM record, read from its stored node."""
+    try:
+        node = json.loads(raw)
+    except ValueError:
+        return None, False
+    if not isinstance(node, dict):
+        return None, False
+    latest: int | None = None
+    children = node.get("children")
+    for child in children if isinstance(children, list) else []:
+        if not isinstance(child, dict) or str(child.get("tag") or "").upper() not in _BIRTH_TAGS:
+            continue
+        details = child.get("children")
+        for detail in details if isinstance(details, list) else []:
+            if not isinstance(detail, dict) or str(detail.get("tag") or "").upper() != "DATE":
+                continue
+            year, open_ended = _extract_latest_year(detail.get("value"))
+            if open_ended:
+                return None, True
+            if year is not None:
+                latest = year if latest is None else max(latest, year)
+    return latest, False
 
 
 def _people(db: sqlite3.Connection, cutoff: int, redact: bool) -> dict[str, str]:
@@ -23,6 +48,14 @@ def _people(db: sqlite3.Connection, cutoff: int, redact: bool) -> dict[str, str]
            FROM entities e LEFT JOIN import_records r ON r.entity_id=e.entity_id AND r.active=1
            WHERE e.kind='INDI' AND e.active=1 GROUP BY e.entity_id ORDER BY e.entity_id"""
     )
+    linked: dict[str, list[str]] = defaultdict(list)
+    if redact and cutoff > 110:
+        for key, raw in db.execute(
+            """SELECT entity_id, raw_node_json FROM import_records
+               WHERE active=1 AND entity_id IS NOT NULL AND death_year IS NULL ORDER BY record_id"""
+        ):
+            linked[key].append(raw)
+    threshold = date.today().year - cutoff
     for row in rows:
         key = row["entity_id"]
         if not re.fullmatch(r"E[0-9]{6,}", key):
@@ -30,8 +63,17 @@ def _people(db: sqlite3.Connection, cutoff: int, redact: bool) -> dict[str, str]
         person = json.loads(row["canonical_json"])
         if redact:
             name = row["hidden"] or redact_person(person, max_lifespan=cutoff)["name"]
-            if cutoff > 110 and row["latest_birth"] is not None and row["latest_birth"] > date.today().year - cutoff:
-                name = "Living"
+            if cutoff > 110:
+                latest = row["latest_birth"]
+                for raw in linked.get(key, ()):
+                    year, open_ended = _record_latest_birth(raw)
+                    if open_ended:
+                        latest = threshold + 1
+                        break
+                    if year is not None:
+                        latest = year if latest is None else max(latest, year)
+                if latest is not None and latest > threshold:
+                    name = "Living"
         else:
             name = person["name"]
         labels[key] = f"{' '.join(name.split()) or 'Unnamed'} ({key})"
@@ -80,6 +122,59 @@ _CLAIMS = {
 }
 
 
+def _duplicate_representatives(db: sqlite3.Connection) -> dict[str, str]:
+    """Group duplicate candidates without combining distinct or opposite-sex people."""
+    roots: dict[str, str] = {}
+    members: dict[str, set[str]] = {}
+    conflicts: dict[str, set[str]] = defaultdict(set)
+    sexes: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        root = key
+        while (parent := roots.get(root, root)) != root:
+            root = parent
+        while key != root:
+            nxt = roots.get(key, key)
+            roots[key] = root
+            key = nxt
+        return root
+
+    candidates = []
+    for a, b, ruling, sex_a, sex_b in db.execute(
+        """SELECT d.entity_a, d.entity_b, d.ruling,
+                  upper(json_extract(a.canonical_json, '$.sex')),
+                  upper(json_extract(b.canonical_json, '$.sex'))
+           FROM duplicate_resolutions d JOIN entities a ON a.entity_id=d.entity_a
+             JOIN entities b ON b.entity_id=d.entity_b
+           WHERE d.active=1 AND a.active=1 AND b.active=1
+             AND d.ruling IN ('distinct','same_person','pending_review')
+           ORDER BY d.ruling='pending_review', d.entity_a, d.entity_b"""
+    ):
+        if ruling == "distinct":
+            conflicts[a].add(b)
+            conflicts[b].add(a)
+            continue
+        for key, sex in ((a, sex_a), (b, sex_b)):
+            if sex in ("M", "F"):
+                sexes[key] = sex
+            members.setdefault(key, {key})
+        candidates.append((a, b))
+    for a, b in candidates:
+        left, right = find(a), find(b)
+        if left == right or (left in sexes and right in sexes and sexes[left] != sexes[right]):
+            continue
+        if conflicts[left] & members[right]:
+            continue
+        if len(members[left]) < len(members[right]):
+            left, right = right, left
+        roots[right] = left
+        members[left].update(members.pop(right))
+        conflicts[left].update(conflicts.pop(right, ()))
+        if right in sexes:
+            sexes[left] = sexes.pop(right)
+    return {key: find(key) for key in list(roots)}
+
+
 def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bool) -> dict[str, list[str]]:  # noqa: C901 - Collect prioritized research questions from one snapshot.
     people = _people(db, cutoff, redact)
     parents: dict[str, set[str]] = defaultdict(set)
@@ -98,12 +193,16 @@ def _questions(db: sqlite3.Connection, root: str | None, cutoff: int, redact: bo
                 ranks[child] = rank
             if rank == ranks[child]:
                 parents[child].add(parent)
+    representatives = _duplicate_representatives(db)
     depths = _generations(parents, people, root)
     walls, conflicts, missing, gaps, duplicates = [], [], [], [], []
     for key in sorted(depths, key=lambda k: (depths[k], k)):
         label = people[key]
-        if len(parents[key]) < 2:
-            who = "both parents" if not parents[key] else "the missing parent"
+        # Two parents under a pending or same_person duplicate ruling may be one person, so
+        # they fill a single parent slot and the child still asks for the missing parent.
+        slots = {representatives.get(parent, parent) for parent in parents[key]}
+        if len(slots) < 2:
+            who = "both parents" if not slots else "the missing parent"
             walls.append(
                 f"Generation {depths[key]} · {label} — Who can identify {who}? "
                 "Does anyone have a birth entry, letter or family register naming them?"

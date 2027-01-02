@@ -228,8 +228,8 @@ Each JSON object has a fixed set of fields. Another name is refused, and the mes
   - Records a human identity ruling for an active pending pair; refuses `same_person` without at least 2 independent non-name facts.
 - `build_questions_report(db_path: str | Path, root_entity_id: str | None = None, fmt: str = "markdown", living_cutoff: int = 110, redact_living: bool = True) -> str`
   - Renders prioritized research questions in Markdown or HTML from one read-only snapshot. See [edit formats and examples](WORKSPACE-AND-INGESTION.md).
-- `write_questions_report(db_path: str | Path, output: str | Path, report: str) -> None`
-  - Publishes a UTF-8 questions report atomically to a separate local file, refusing workspace, sidecar, GEDCOM, SQLite, symlink and network paths.
+- `write_questions_report(db_path: str | Path, output: str | Path, report: str, *, force: bool = False) -> None`
+  - Publishes a UTF-8 questions report atomically to a separate local file, refusing workspace, sidecar, GEDCOM, SQLite, symlink and network paths. Replacing an existing file requires `force=True`.
 
 ### `ingest.py`
 - `import_gedcom(db_path: str | Path, source_path: str | Path, *, platform: str = "auto", reviewer: str = "local") -> dict[str, Any]`

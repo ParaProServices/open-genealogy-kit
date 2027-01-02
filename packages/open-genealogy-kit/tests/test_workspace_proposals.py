@@ -1,5 +1,6 @@
 """Synthetic workspace lifecycle, decision integrity, privacy, and rollback contracts."""
 
+import errno
 import hashlib
 import json
 import os
@@ -10,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from open_genealogy import _workspace_edits as edits
+from open_genealogy import ingest
 from open_genealogy import workspace as ws
+from open_genealogy._workspace_questions import _duplicate_representatives
+from open_genealogy._workspace_research import _collapse_compatible_dates
 from open_genealogy.cli import main
 from open_genealogy.epistemic import summarize_negative_coverage
 from open_genealogy.ingest import import_gedcom
@@ -430,6 +435,30 @@ def test_cycles_across_proposed_links_are_refused(db):
     assert ws.workspace_summary(db)["counts"]["relationships"] == 1
 
 
+def test_compatible_date_refinements_do_not_open_a_gps_conflict(db):
+    ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="2 FEB 1871",
+        source_citation="Fictional parish register of Example Valley, page 2.",
+        **REVIEW,
+    )
+    assert "conflicting evidence for date of birth" not in ws.build_questions_report(db, root_entity_id=SUBJECT)
+    ws.record_gps_assertion(
+        db,
+        SUBJECT,
+        claim_type="birth_date",
+        value="3 MAR 1872",
+        source_citation="Fictional civil register of Example Valley, page 3.",
+        **REVIEW,
+    )
+    assert "conflicting evidence for date of birth" in ws.build_questions_report(db, root_entity_id=SUBJECT)
+    result = json.loads(rows(db, "SELECT result_json FROM gps_evaluations ORDER BY eval_id DESC LIMIT 1")[0]["result_json"])
+    conflict = next(item for item in result["conflicts"] if item["claim_type"] == "birth_date")
+    assert conflict["values"] == ["1871", "3 mar 1872"]
+
+
 def test_unexplained_date_conflict_prevents_same_person_ruling(db):
     pending = ws.propose_edit(
         db, entity_id="E000003", changes={"birth_year": 1895}, reasoning="Check an alternative date.", evidence_refs=REFS
@@ -446,6 +475,128 @@ def test_unexplained_date_conflict_prevents_same_person_ruling(db):
         **REVIEW,
         conflict_explanation="The later date is a registration date in the fictional transcript.",
     )["ok"]
+
+
+@pytest.mark.parametrize(("sex_a", "sex_b"), [("M", "F"), ("F", "M")])
+def test_same_person_requires_explanation_for_conflicting_sex(db, sex_a, sex_b):
+    for key, sex in ((SUBJECT, sex_a), ("E000003", sex_b)):
+        pending = ws.propose_edit(
+            db, entity_id=key, changes={"sex": sex}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+        )
+        ws.approve_proposal(db, pending["proposal_id"], **REVIEW)
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The register recorded the sex of the wrong sibling.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert f"sex: {sex_a} vs {sex_b}" in audit["conflicting_facts"]
+
+
+@pytest.mark.parametrize(("sex_a", "sex_b"), [("M", "U"), ("F", "X"), ("M", "M")])
+def test_same_person_accepts_matching_or_unknown_sex_codes(db, sex_a, sex_b):
+    for key, sex in ((SUBJECT, sex_a), ("E000003", sex_b)):
+        pending = ws.propose_edit(
+            db, entity_id=key, changes={"sex": sex}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+        )
+        ws.approve_proposal(db, pending["proposal_id"], **REVIEW)
+    assert ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)[
+        "ok"
+    ]
+
+
+def test_same_person_refuses_entities_already_linked_as_parent_and_child(db):
+    pending = ws.propose_edit(
+        db,
+        {"op": "link_parent", "child_id": "E000003", "parent_id": SUBJECT},
+        reasoning="Linked the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, pending["proposal_id"], **REVIEW)["ok"]
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=FACTS, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=FACTS,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The parent link belongs to a different child of the same name.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert any(item.startswith("parent_child_link:") for item in audit["conflicting_facts"])
+
+
+def test_same_person_refuses_corroborating_birth_date_outside_both_candidates(db):
+    facts = [{"type": "birth_date", "value": "1895", "source_id": "register"}, FACTS[1]]
+    with pytest.raises(ValueError, match="unexplained"):
+        ws.resolve_duplicate(db, "D000001", ruling="same_person", corroborating_facts=facts, evidence_refs=REFS, **REVIEW)
+    assert ws.resolve_duplicate(
+        db,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=facts,
+        evidence_refs=REFS,
+        **REVIEW,
+        conflict_explanation="The certificate year was misread as 1895 in the fictional transcript.",
+    )["ok"]
+    audit = json.loads(rows(db, "SELECT disambiguation_audit_json FROM duplicate_resolutions")[0]["disambiguation_audit_json"])
+    assert any(item.startswith("birth_date_outside_candidates:") for item in audit["conflicting_facts"])
+
+
+@pytest.mark.parametrize(
+    ("changes", "line", "detector"),
+    [
+        ({"name": "Quincy Thistlewood", "birth_year": 1880}, "Quincy /Thistlewood/", "name"),
+        (
+            {"name": "John Smith", "given_name": "John", "surname": "Smith", "birth_year": 1880},
+            "Jon /Smyth/",
+            "soundex_and_date",
+        ),
+    ],
+)
+def test_import_matches_namesake_against_proposal_added_person(db, tmp_path, changes, line, detector):
+    proposal = ws.propose_edit(
+        db, {"op": "add_person", **changes}, reasoning="Transcribed the fictional register.", evidence_refs=REFS
+    )
+    added = proposal["dry_run_diff"]["added"][0]["entity_id"]
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    nl = chr(10)
+    source = tmp_path / "namesake.ged"
+    source.write_text(
+        nl.join(
+            [
+                "0 HEAD",
+                "1 SOUR FamilySearch",
+                "1 GEDC",
+                "2 VERS 7.0",
+                "0 @P@ INDI",
+                f"1 NAME {line}",
+                "1 BIRT",
+                "2 DATE 1881",
+                "0 TRLR",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    result = import_gedcom(db, source)
+    found = rows(
+        db,
+        "SELECT entity_a, entity_b, source_detector, ruling FROM duplicate_resolutions WHERE entity_a=? OR entity_b=?",
+        added,
+        added,
+    )
+    assert result["counts"]["pending_duplicates"] == 1
+    assert len(found) == 1 and added in (found[0]["entity_a"], found[0]["entity_b"])
+    assert found[0]["source_detector"] == detector and found[0]["ruling"] == "pending_review"
 
 
 def test_year_fields_replay_in_the_same_order_after_canonical_serialization(db):
@@ -618,6 +769,62 @@ def test_invalid_coverage_or_evidence_is_atomic(db):
     assert canonical(db) == before and ws.verify_audit_chain(db)["event_count"] == 1
 
 
+def test_missing_parent_wall_counts_duplicate_parent_pair_as_one_slot(tmp_path):
+    ged = (
+        "0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n"
+        "0 @P1@ INDI\n1 NAME John /Smith/\n1 BIRT\n2 DATE 1880\n1 FAMS @F1@\n"
+        "0 @P2@ INDI\n1 NAME Jon /Smith/\n1 BIRT\n2 DATE 1880\n1 FAMS @F1@\n"
+        "0 @P3@ INDI\n1 NAME Child /Smith/\n1 BIRT\n2 DATE 1905\n1 FAMC @F1@\n"
+        "0 @F1@ FAM\n1 HUSB @P1@\n1 WIFE @P2@\n1 CHIL @P3@\n0 TRLR\n"
+    )
+    facts = [
+        {"type": "birth_year", "value": "1880", "source_id": "register"},
+        {"type": "residence", "value": "Example Valley", "source_id": "directory"},
+    ]
+
+    def open_workspace(name):
+        path = tmp_path / name
+        source = tmp_path / f"{name}.ged"
+        source.write_text(ged, encoding="utf-8")
+        ws.init_workspace(path)
+        assert import_gedcom(path, source)["counts"]["pending_duplicates"] == 1
+        return path
+
+    def child_walls(path):
+        return [
+            line
+            for line in ws.build_questions_report(path).splitlines()
+            if "Child Smith" in line and "Who can identify" in line
+        ]
+
+    pending = open_workspace("pending.sqlite")
+    walls = child_walls(pending)
+    assert len(walls) == 1 and "the missing parent" in walls[0]
+
+    resolved = open_workspace("same.sqlite")
+    ws.resolve_duplicate(
+        resolved,
+        "D000001",
+        ruling="same_person",
+        corroborating_facts=facts,
+        evidence_refs=["R000001"],
+        **REVIEW,
+    )
+    walls = child_walls(resolved)
+    assert len(walls) == 1 and "the missing parent" in walls[0]
+
+    distinct = open_workspace("distinct.sqlite")
+    ws.resolve_duplicate(
+        distinct,
+        "D000001",
+        ruling="distinct_people",
+        corroborating_facts=[],
+        evidence_refs=["R000001"],
+        **REVIEW,
+    )
+    assert child_walls(distinct) == []
+
+
 def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, monkeypatch):
     monkeypatch.setattr("socket.socket", lambda *a, **k: pytest.fail("Reports must be offline"))
     ws.record_gps_assertion(db, SUBJECT, claim_type="birth_date", value="1873", source_citation="PrivateCitation", **REVIEW)
@@ -660,6 +867,87 @@ def test_questions_prioritize_nearby_walls_hide_private_text_and_close_gaps(db, 
     assert search["search_id"] not in ws.build_questions_report(db)
 
 
+def test_approved_edit_refreshes_cached_redaction_for_a_living_person(db):
+    def shown(key):
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == key)
+
+    assert shown(LIVING)["name"] == "Living" and shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 2
+    proposal = ws.propose_edit(
+        db,
+        entity_id=LIVING,
+        changes={"death_year": 2020},
+        reasoning="Transcribed the fictional death register.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert shown(LIVING)["name"] == "Secret Livetest" and not shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 1
+    assert ws.undo_event(db, approved["event_id"], **REVIEW)["ok"]
+    assert shown(LIVING)["name"] == "Living" and shown(LIVING)["redacted"]
+    assert ws.workspace_summary(db)["counts"]["redacted_living"] == 2
+
+
+def test_edit_preserves_family_context_redaction(tmp_path):
+    source = tmp_path / "family.ged"
+    nl = chr(10)
+    records = [
+        "0 HEAD",
+        "1 SOUR Gramps",
+        "1 GEDC",
+        "2 VERS 7.0",
+        "0 @P1@ INDI",
+        "1 NAME Parent /Synthetic/",
+        "1 FAMS @F1@",
+        "0 @P2@ INDI",
+        "1 NAME Child /Synthetic/",
+        "1 BIRT",
+        "2 DATE 2011",
+        "1 FAMC @F1@",
+        "0 @F1@ FAM",
+        "1 HUSB @P1@",
+        "1 CHIL @P2@",
+        "0 TRLR",
+    ]
+    source.write_text(nl.join(records) + nl, encoding="utf-8")
+    path = tmp_path / "family.sqlite"
+    ws.init_workspace(path)
+    import_gedcom(path, source)
+
+    def shown(key):
+        return next(item for item in ws.workspace_entities(path)["entities"] if item["entity_id"] == key)
+
+    parent = shown("E000001")
+    assert parent["name"] == "Living" and parent["redacted"]
+    proposal = ws.propose_edit(
+        path,
+        entity_id="E000001",
+        changes={"name": "Parent Exposed"},
+        reasoning="Transcribed the fictional register.",
+        evidence_refs=REFS,
+    )
+    ws.approve_proposal(path, proposal["proposal_id"], **REVIEW)
+    parent = shown("E000001")
+    assert parent["name"] == "Living" and parent["redacted"]
+
+
+def test_edit_preserves_cached_private_restriction(db):
+    def shown(key):
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == key)
+
+    assert rows(db, "SELECT redaction FROM import_records WHERE entity_id=?", "E000005") == [{"redaction": "Private"}]
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000005",
+        changes={"name": "Withheld Renamed"},
+        reasoning="Transcribed the fictional register.",
+        evidence_refs=REFS,
+    )
+    ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert rows(db, "SELECT redaction FROM import_records WHERE entity_id=?", "E000005") == [{"redaction": "Private"}]
+    assert shown("E000005")["redacted"]
+
+
 def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     source = tmp_path / "fiction2.ged"
     record = (
@@ -673,6 +961,32 @@ def test_living_cutoff_and_later_restricted_export_win(db, tmp_path):
     source.write_text(record + "2010\n0 TRLR\n", encoding="utf-8")
     import_gedcom(db, source)
     assert "Cinder" not in ws.build_questions_report(db)
+
+
+def test_custom_living_cutoff_uses_range_upper_bound_of_linked_records(db, tmp_path):
+    year = date.today().year
+    source = tmp_path / "fiction3.ged"
+    nl = chr(10)
+    head = nl.join(
+        [
+            "0 HEAD",
+            "1 SOUR FamilySearch",
+            "1 GEDC",
+            "2 VERS 7.0",
+            "0 @P@ INDI",
+            "1 _FSFTID ZZZZ-ZZ2",
+            "1 NAME Ember /Synthetic/",
+            "1 BIRT",
+            "2 DATE ",
+        ]
+    )
+    source.write_text(head + str(year - 120) + nl + "0 TRLR" + nl, encoding="utf-8")
+    import_gedcom(db, source)
+    source.write_text(head + f"BET {year - 120} AND {year - 114}" + nl + "0 TRLR" + nl, encoding="utf-8")
+    import_gedcom(db, source)
+    assert "Ember" in ws.build_questions_report(db)
+    assert "Ember" in ws.build_questions_report(db, living_cutoff=114)
+    assert "Ember" not in ws.build_questions_report(db, living_cutoff=115)
 
 
 def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path, monkeypatch):
@@ -699,8 +1013,217 @@ def test_atomic_report_output_guards_db_sidecars_input_and_network(db, tmp_path,
 
     monkeypatch.setattr(os, "replace", failed_replace)
     with pytest.raises(OSError):
-        ws.write_questions_report(db, output, "incomplete")
+        ws.write_questions_report(db, output, "incomplete", force=True)
     assert output.read_text() == "complete" and set(tmp_path.iterdir()) == files
+
+
+def test_non_force_report_write_refuses_if_target_appears_after_check(db, tmp_path, monkeypatch):
+    output = tmp_path / "questions.md"
+    files = set(tmp_path.iterdir())
+
+    def raced_link(source, target):
+        Path(target).write_text("racer", encoding="utf-8")
+        raise FileExistsError("target appeared")
+
+    monkeypatch.setattr(os, "link", raced_link)
+    with pytest.raises(FileExistsError, match="--force"):
+        ws.write_questions_report(db, output, "complete")
+    assert output.read_text(encoding="utf-8") == "racer"
+    assert set(tmp_path.iterdir()) == files | {output}
+
+
+def test_disjoint_date_claims_with_overlapping_spans_are_not_collapsed():
+    assertions = [
+        {"claim_type": "birth_date", "value": "1870"},
+        {"claim_type": "birth_date", "value": "1875"},
+        {"claim_type": "birth_date", "value": "BET 1860 AND 1880"},
+    ]
+    _collapse_compatible_dates(assertions)
+    assert [entry["value"] for entry in assertions] == ["1870", "1875", "BET 1860 AND 1880"]
+
+    compatible = [
+        {"claim_type": "birth_date", "value": "1872"},
+        {"claim_type": "birth_date", "value": "2 FEB 1872"},
+    ]
+    _collapse_compatible_dates(compatible)
+    assert [entry["value"] for entry in compatible] == ["1872", "1872"]
+
+
+def import_linked_records(db, tmp_path, linked_dates):
+    source = tmp_path / "linked.ged"
+    prefix = (
+        "0 HEAD\n1 SOUR FamilySearch\n1 GEDC\n2 VERS 7.0\n0 @P@ INDI\n"
+        "1 _FSFTID ZZZZ-ZZ3\n1 NAME Rowan /Imaginary/\n1 BIRT\n2 DATE "
+    )
+    source.write_text(prefix + "1890\n1 DEAT\n2 DATE 1960\n0 TRLR\n", encoding="utf-8")
+    import_gedcom(db, source)
+    source.write_text(prefix + linked_dates + "\n0 TRLR\n", encoding="utf-8")
+    assert import_gedcom(db, source)["counts"]["linked_entities"] == 1
+
+
+@pytest.mark.parametrize("retained_cache", [True, False])
+def test_unrelated_edit_keeps_living_evidence_from_a_linked_export(db, tmp_path, retained_cache):
+    import_linked_records(db, tmp_path, "1990")
+    if not retained_cache:
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE import_records SET redaction=NULL WHERE entity_id='E000006'")
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000006",
+        changes={"sex": "F"},
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    shown = next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == "E000006")
+    assert shown["redacted"] and shown["name"] == "Living"
+    assert "Rowan Imaginary" not in ws.build_questions_report(db)
+
+
+def test_undo_restores_the_canonical_mask_without_overwriting_linked_records(db, tmp_path):
+    import_linked_records(db, tmp_path, "1891\n1 DEAT\n2 DATE 1960")
+
+    def shown():
+        return next(item for item in ws.workspace_entities(db)["entities"] if item["entity_id"] == "E000006")["name"]
+
+    assert shown() == "Rowan Imaginary"
+    proposal = ws.propose_edit(
+        db,
+        entity_id="E000006",
+        changes={"birth_year": 2000},
+        reasoning="Reviewed a fictional conflicting birth entry.",
+        evidence_refs=REFS,
+    )
+    approved = ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)
+    assert shown() == "Living"
+    assert ws.undo_event(db, approved["event_id"], **REVIEW)["ok"]
+    assert shown() == "Rowan Imaginary"
+
+
+@pytest.mark.parametrize("right", ["5 MAR 1872", "5 FEB 1872"])
+def test_date_refinement_preserves_disagreeing_days_and_months(right):
+    original = ["1872", "2 FEB 1872", right]
+    assertions = [{"claim_type": "birth_date", "value": value} for value in original]
+    _collapse_compatible_dates(assertions)
+    assert [entry["value"] for entry in assertions] == original
+
+
+@pytest.mark.parametrize(
+    ("sexes", "pairs"),
+    [
+        (("M", "F", ""), [(0, 1, "pending_review")]),
+        (("M", "F", ""), [(0, 2, "pending_review"), (1, 2, "pending_review")]),
+        (("", "", ""), [(0, 2, "pending_review"), (1, 2, "pending_review"), (0, 1, "distinct")]),
+    ],
+)
+def test_duplicate_parent_slots_respect_recorded_differences(db, sexes, pairs):
+    ids = ["E000001", "E000002", "E000003"]
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("DELETE FROM duplicate_resolutions")
+        for entity_id, sex in zip(ids, sexes, strict=True):
+            canonical_person = person(db, entity_id)
+            canonical_person["sex"] = sex
+            conn.execute("UPDATE entities SET canonical_json=? WHERE entity_id=?", (json.dumps(canonical_person), entity_id))
+        for ordinal, (left, right, ruling) in enumerate(pairs):
+            conn.execute(
+                """INSERT INTO duplicate_resolutions (res_id,entity_a,entity_b,ruling,source_detector)
+                   VALUES (?,?,?,?, 'synthetic')""",
+                (f"D{ordinal + 1:06}", ids[left], ids[right], ruling),
+            )
+        reps = _duplicate_representatives(conn)
+        assert reps.get(ids[0], ids[0]) != reps.get(ids[1], ids[1])
+
+
+def test_import_indexes_people_without_an_import_record_once(db, tmp_path, monkeypatch):
+    name = "Aster Fictional"
+    proposal = ws.propose_edit(
+        db,
+        {"op": "add_person", "name": name, "birth_year": 1880},
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    calls = []
+    original = ingest._name_keys
+
+    def record_name_keys(entry):
+        if entry.get("name") == name:
+            calls.append(name)
+        return original(entry)
+
+    monkeypatch.setattr(ingest, "_name_keys", record_name_keys)
+    source = tmp_path / "batch.ged"
+    records = "".join(f"0 @Q{index}@ INDI\n1 NAME Fiction /Batch{index}/\n" for index in range(8))
+    source.write_text("0 HEAD\n1 SOUR Gramps\n1 GEDC\n2 VERS 7.0\n" + records + "0 TRLR\n", encoding="utf-8")
+    import_gedcom(db, source)
+    assert calls == [name]
+
+
+def test_edit_approval_reads_family_context_once(db, monkeypatch):
+    calls = []
+    original = edits._FamilyLinks
+
+    def record_context(people, families):
+        calls.append(None)
+        return original(people, families)
+
+    monkeypatch.setattr(edits, "_FamilyLinks", record_context)
+    proposal = ws.propose_edit(
+        db,
+        {
+            "operations": [
+                {"op": "update_entity", "entity_id": SUBJECT, "changes": {"sex": "M"}},
+                {"op": "update_entity", "entity_id": PARENT, "changes": {"sex": "F"}},
+            ]
+        },
+        reasoning="Reviewed the fictional register.",
+        evidence_refs=REFS,
+    )
+    assert ws.approve_proposal(db, proposal["proposal_id"], **REVIEW)["ok"]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("destination_appears", [False, True])
+@pytest.mark.parametrize("winerror", [None, 1, 50])
+def test_report_write_supports_filesystems_without_hard_links(db, tmp_path, monkeypatch, destination_appears, winerror):
+    output = tmp_path / "questions.md"
+
+    def unsupported_link(_source, _target):
+        if destination_appears:
+            output.write_text("Existing file", encoding="utf-8")
+        error = OSError(errno.EACCES if winerror is None else errno.EINVAL, "synthetic filesystem without hard links")
+        if winerror is not None:
+            error.winerror = winerror
+        raise error
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+    if destination_appears:
+        with pytest.raises(FileExistsError, match="--force"):
+            ws.write_questions_report(db, output, "First line\nSecond line\n")
+        assert output.read_bytes() == b"Existing file"
+    else:
+        ws.write_questions_report(db, output, "First line\nSecond line\n")
+        assert output.read_bytes() == b"First line\nSecond line\n"
+
+
+def test_questions_report_requires_force_to_replace_existing_file(db, tmp_path, capsys):
+    output = tmp_path / "questions.md"
+    output.write_text("unrelated", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="--force"):
+        ws.write_questions_report(db, output, "complete")
+    assert output.read_text(encoding="utf-8") == "unrelated"
+    with pytest.raises(ValueError, match="boolean"):
+        ws.write_questions_report(db, output, "complete", force=1)
+    ws.write_questions_report(db, output, "complete", force=True)
+    assert output.read_text(encoding="utf-8") == "complete"
+    assert main(["workspace", "questions", str(db), "-o", str(output)]) == 1
+    assert json.loads(capsys.readouterr().err)["error"] == (
+        "Output already exists. Use --force to replace an existing report file."
+    )
+    assert output.read_text(encoding="utf-8") == "complete"
+    assert main(["workspace", "questions", str(db), "-o", str(output), "--force"]) == 0
+    capsys.readouterr()
+    assert output.read_text(encoding="utf-8") == ws.build_questions_report(db)
 
 
 def test_report_allows_symlinked_ancestors_but_refuses_leaf_links(db, tmp_path):
